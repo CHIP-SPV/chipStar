@@ -112,6 +112,7 @@ set(RUNTIME_TESTS_MANUAL
   TestFix1693StringTableOffset.hip # needs program-scope globals, registered below
   TestFix1703ByteOffsetTable.hip # needs program-scope globals, registered below
   TestFix2269BackendDtorDeleteOnce.cpp # host-only, built without -xhip so no real backend starts
+  TestFix1841GraphNodeExecItemLeak.hip # finds libCHIP by dladdr, shared builds only
 
   TestFixVolatileLoadLowering.hip # compiled by TestFixVolatileLoadLoweringSPIRV.bash, not a test
   TestFixKokkosUnorderedMapInsert.hip # reference idiom only, see the comment below
@@ -251,6 +252,11 @@ endif()
 # Allocates over 8 GiB, so it must not run beside other tests.
 set_tests_properties(TestFix2312Memset3DSlicePitchTruncation PROPERTIES
   ENVIRONMENT "CHIP_UNRESTRICTED_ALLOC_SIZE=1" RUN_SERIAL TRUE)
+
+if(CHIP_BUILD_SHARED_LIBS)
+  add_hip_runtime_test(TestFix1841GraphNodeExecItemLeak.hip)
+  target_link_libraries(TestFix1841GraphNodeExecItemLeak ${CMAKE_DL_LIBS})
+endif()
 
 # The staleness probe needs several work-groups to make progress against each
 # other and skips on a device that cannot run it, for instance where Mesa
