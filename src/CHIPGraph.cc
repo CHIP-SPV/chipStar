@@ -578,11 +578,11 @@ CHIPGraphNodeGraph::CHIPGraphNodeGraph(const CHIPGraph *Graph)
 CHIPGraphNodeGraph::CHIPGraphNodeGraph(const CHIPGraphNodeGraph &Other)
     : CHIPGraphNode(Other), SubGraph_(new CHIPGraph(*Other.SubGraph_)) {}
 
-CHIPGraphNodeGraph::~CHIPGraphNodeGraph() { delete SubGraph_; }
+CHIPGraphNodeGraph::~CHIPGraphNodeGraph() { SubGraph_->release(); }
 
 void CHIPGraphNodeGraph::setGraph(const CHIPGraph *Graph) {
   auto *Clone = new CHIPGraph(*Graph);
-  delete SubGraph_;
+  SubGraph_->release();
   SubGraph_ = Clone;
 }
 
