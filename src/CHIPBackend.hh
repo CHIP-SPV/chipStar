@@ -2589,6 +2589,10 @@ public:
 
   virtual void finish() = 0;
 
+  /// Returns, and clears, the error of the first command on this queue that
+  /// terminated abnormally.
+  virtual hipError_t takeCommandError() { return hipSuccess; }
+
   /**
    * @brief Check if the queue is still actively executing
    *
