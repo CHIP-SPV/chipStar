@@ -444,7 +444,6 @@ ANY:
     hipConstantTestDeviceSymbol: ''
     hipDynamicShared2: ''
     unroll: ''
-    Unit_hipMemsetAsync_VerifyExecutionWithKernel: 'Failed'
     Unit_hipDeviceSynchronize_Functional: 'Failed'
     hipMemset_Unit_hipMemsetAsync_SetMemoryWithOffset_Helgrind: 'Failed'
     hipPromoteInt-rocmprim-device-scan: 'Failed'
