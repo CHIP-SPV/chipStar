@@ -157,3 +157,7 @@ set_tests_properties(TestFix1736Float2HalfRd PROPERTIES
 add_hip_test(TestFix2018BesselI1Neg.cpp)
 set_tests_properties(TestFix2018BesselI1Neg PROPERTIES
   PASS_REGULAR_EXPRESSION "PASSED")
+
+add_hip_test(TestFix2015DsqrtDouble.cpp)
+set_tests_properties(TestFix2015DsqrtDouble PROPERTIES
+  PASS_REGULAR_EXPRESSION "PASSED")
