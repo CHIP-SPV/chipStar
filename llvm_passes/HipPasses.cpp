@@ -42,7 +42,6 @@
 #include "HipPromoteInts.h"
 #include "HipLowerOverflowIntrinsics.h"
 #include "HipLowerPointerVectors.h"
-#include "HipSpirvFunctionReorderPass.h"
 #include "HipVerify.h"
 #include "HipCanonicalizeGEP.h"
 #include "HipCoalesceDuplicatePhiPreds.h"
@@ -4580,11 +4579,6 @@ llvmGetPassPluginInfo() {
                   // Standalone registration so opt can test the pass directly.
                   if (Name == "hip-tex-lowering") {
                     MPM.addPass(HipTextureLoweringPass());
-                    return true;
-                  }
-                  // Register SPIR-V function reorder pass as standalone
-                  if (Name == "hip-spirv-function-reorder") {
-                    MPM.addPass(HipSpirvFunctionReorderPass());
                     return true;
                   }
                   // Register unified HipVerify pass
