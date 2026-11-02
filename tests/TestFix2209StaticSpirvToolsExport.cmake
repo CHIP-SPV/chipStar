@@ -1,30 +1,4 @@
-# Reproduces #2209: a static CHIP exports -lSPIRV-Tools but neither installs
-# the archive nor exports a search path for it. Only generated files are
-# inspected; nothing is built.
-#
-# Invoked as:
-#   cmake -DCHIPSTAR_SOURCE_DIR=<chipStar source> -DLLVM_CONFIG_BIN=<llvm-config>
-#         -DGENERATOR=<generator> [-DOpenCL_LIBRARY=.. -DOpenCL_INCLUDE_DIR=..
-#         -DLevelZero_LIBRARY=.. -DCMAKE_MAKE_PROGRAM=.. -DLLVM_SPIRV=..
-#         -DCHIP_LLVM_USE_INTERGRATED_SPIRV=..]
-#         -P TestFix2209StaticSpirvToolsExport.cmake
-# CHIP_USE_NATIVE_VULKAN_SPIRV=ON only skips the test; it is not forwarded.
-
-if(NOT CHIPSTAR_SOURCE_DIR)
-  message(FATAL_ERROR "CHIPSTAR_SOURCE_DIR not set")
-endif()
-if(NOT GENERATOR)
-  set(GENERATOR "Ninja")
-endif()
-
-if(NOT EXISTS "${LLVM_CONFIG_BIN}")
-  message(STATUS "HIP_SKIP_THIS_TEST: no llvm-config at '${LLVM_CONFIG_BIN}'")
-  return()
-endif()
-if(CHIP_USE_NATIVE_VULKAN_SPIRV)
-  message(STATUS "HIP_SKIP_THIS_TEST: the nested configure would refetch VulkanMemoryAllocator")
-  return()
-endif()
+# Checks that a static CHIP installs libSPIRV-Tools.a beside libCHIP.a and exports its directory.
 
 string(RANDOM LENGTH 12 ALPHABET "abcdefghijklmnopqrstuvwxyz0123456789" SUFFIX)
 set(SCRATCH_DIR "$ENV{TMPDIR}")
@@ -66,9 +40,10 @@ function(check_case NAME ARCHIVE)
   endif()
 
   file(READ "${BUILD}/cmake_install.cmake" INSTALL_SCRIPT)
-  string(FIND "${INSTALL_SCRIPT}" "${ARCHIVE}" POS)
+  set(RULE "DESTINATION \"\${CMAKE_INSTALL_PREFIX}/lib\" TYPE FILE FILES \"${ARCHIVE}\"")
+  string(FIND "${INSTALL_SCRIPT}" "${RULE}" POS)
   if(POS EQUAL -1)
-    set(PROBLEMS "${PROBLEMS}\n  ${NAME}: cmake_install.cmake does not install ${ARCHIVE}")
+    set(PROBLEMS "${PROBLEMS}\n  ${NAME}: cmake_install.cmake lacks: ${RULE}")
   endif()
 
   file(GLOB_RECURSE EXPORTS "${BUILD}/CMakeFiles/Export/*CHIPTargets.cmake"
@@ -79,10 +54,11 @@ function(check_case NAME ARCHIVE)
   endif()
   foreach(EXPORT_FILE ${EXPORTS})
     file(READ "${EXPORT_FILE}" EXPORTED)
-    file(STRINGS "${EXPORT_FILE}" DIRS_LINE REGEX "INTERFACE_LINK_DIRECTORIES")
-    string(FIND "${DIRS_LINE}" "\${_IMPORT_PREFIX}/lib" POS)
-    if(POS EQUAL -1)
-      set(PROBLEMS "${PROBLEMS}\n  ${NAME}: ${EXPORT_FILE} INTERFACE_LINK_DIRECTORIES lacks \${_IMPORT_PREFIX}/lib: ${DIRS_LINE}")
+    set(DIRS "INTERFACE_LINK_DIRECTORIES \"\${_IMPORT_PREFIX}/lib")
+    string(FIND "${EXPORTED}" "${DIRS};" POS_SEMI)
+    string(FIND "${EXPORTED}" "${DIRS}\"" POS_QUOTE)
+    if(POS_SEMI EQUAL -1 AND POS_QUOTE EQUAL -1)
+      set(PROBLEMS "${PROBLEMS}\n  ${NAME}: ${EXPORT_FILE} lacks ${DIRS} terminated by ; or \"")
     endif()
     string(FIND "${EXPORTED}" "$<LINK_ONLY:SPIRV-Tools>" POS)
     if(POS EQUAL -1)
@@ -94,7 +70,7 @@ endfunction()
 
 set(FAILURES "")
 check_case(package "${PREFIX}/lib/libSPIRV-Tools.a" -DCMAKE_PREFIX_PATH=${PREFIX})
-check_case(source "external/spirv-tools/lib/libSPIRV-Tools.a" -DCMAKE_DISABLE_FIND_PACKAGE_SPIRV-Tools=ON)
+check_case(source "${SCRATCH_DIR}/build-source/external/spirv-tools/lib/libSPIRV-Tools.a" -DCMAKE_DISABLE_FIND_PACKAGE_SPIRV-Tools=ON)
 
 if(FAILURES)
   message(FATAL_ERROR "static SPIRV-Tools export problems:${FAILURES}\nscratch tree kept at ${SCRATCH_DIR}")
