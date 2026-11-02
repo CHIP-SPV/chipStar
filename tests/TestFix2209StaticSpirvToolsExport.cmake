@@ -1,5 +1,11 @@
 # Checks that a static CHIP installs libSPIRV-Tools.a beside libCHIP.a and exports its directory.
 
+# Cross-compiled trees run tests on a machine without the builder's llvm-config.
+if(NOT EXISTS "${LLVM_CONFIG_BIN}")
+  message(STATUS "HIP_SKIP_THIS_TEST: no llvm-config at '${LLVM_CONFIG_BIN}'")
+  return()
+endif()
+
 string(RANDOM LENGTH 12 ALPHABET "abcdefghijklmnopqrstuvwxyz0123456789" SUFFIX)
 set(SCRATCH_DIR "$ENV{TMPDIR}")
 if(NOT SCRATCH_DIR)

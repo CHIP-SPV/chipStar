@@ -138,7 +138,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
       -DLLVM_SPIRV=${LLVM_SPIRV}
       -DCHIP_LLVM_USE_INTERGRATED_SPIRV=${CHIP_LLVM_USE_INTERGRATED_SPIRV}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2209StaticSpirvToolsExport.cmake)
-  set_tests_properties(TestFix2209StaticSpirvToolsExport PROPERTIES TIMEOUT 600)
+  set_tests_properties(TestFix2209StaticSpirvToolsExport PROPERTIES TIMEOUT 600
+    SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST")
 endif()
 
 add_test(NAME TestFix1635HostTarget
