@@ -100,6 +100,7 @@ set(RUNTIME_TESTS_MANUAL
   TestFix1962PooledResidencyEviction.hip # guarded on LevelZero_LIBRARY
   TestFix2282ReinitPerThreadQueue.hip # guarded on LevelZero_LIBRARY
   TestL0FinishSharedWithExternalCmdList.hip # guarded on LevelZero_LIBRARY
+  TestFix2285NativeContextRetain.hip # guarded on OpenCL_LIBRARY
   TestFix315PlatformOutOfRange.hip # run under env -u CHIP_DEVICE_TYPE, registered below
   TestFix1604ClFlushErrorMap.hip  # run under an interposer by a driver script
   TestFix2008ClSetEventCallbackErrorMap.hip # links an interposer
@@ -305,6 +306,7 @@ if(NOT APPLE)
 endif()
 if(OpenCL_LIBRARY) # Depends on OpenCL
   add_hip_runtime_test(TestBufferDevAddr.hip)
+  add_hip_runtime_test(TestFix2285NativeContextRetain.hip)
 endif()
 if(LevelZero_LIBRARY) # Depends on Level Zero
   add_hip_runtime_test(TestFix1962PooledResidencyEviction.hip)
