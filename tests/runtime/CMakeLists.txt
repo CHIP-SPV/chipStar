@@ -137,6 +137,10 @@ endif()
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV OR APPLE)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2263VulkanCallbackTeardownHang.hip)
 endif()
+# Vulkan does not support initializing from native handles.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2283ReinitLiveHandles.hip)
+endif()
 # Native Vulkan only: its lowering of division.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFloatDivisionRounding.hip)
