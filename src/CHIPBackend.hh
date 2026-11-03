@@ -2588,6 +2588,11 @@ public:
    */
 
   virtual void finish() = 0;
+  /// finish() for a caller holding ApiMtx; a backend whose wait may need a
+  /// stream callback to return releases it during the wait.
+  virtual void finishUnlockingApiMtx(std::unique_lock<std::mutex> &) {
+    finish();
+  }
 
   /**
    * @brief Check if the queue is still actively executing
