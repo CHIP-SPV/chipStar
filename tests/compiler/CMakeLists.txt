@@ -293,7 +293,7 @@ add_shell_test(TestFix2108AbortUsedList.bash)
 if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
   add_shell_test(TestFix2115KernelInUsedList.bash)
 endif()
-# With the option OFF the pass removes the holder, so there is nothing to inspect.
+# With the option OFF this test's holder becomes a kernel argument and is removed.
 if(CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
   add_shell_test(TestFix2217LocalHolderVisibility.bash)
 endif()
