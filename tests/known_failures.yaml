@@ -219,7 +219,6 @@ ANY:
     Unit_hipGraphMemcpyNodeSetParams1D_Negative_Parameters_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphMemcpyNodeSetParams_Negative_Parameters_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphMemcpyNodeSetParams_Positive_Basic_GraphsTest2: 'All HIP graph API and stream capture tests'
-    Unit_hipGraphMemsetNodeSetParams_Negative_Parameters_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipGraphNodeFindInClone_Negative_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipGraphNodeGetEnabled_Negative_Functional_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphNodeGetType_NodeType_GraphsTest1: 'All HIP graph API and stream capture tests'
