@@ -29,7 +29,7 @@ if(NOT SCRATCH_DIR)
   set(SCRATCH_DIR "/tmp")
 endif()
 set(SCRATCH_DIR "${SCRATCH_DIR}/chipstar-spirv-tools-target-${SUFFIX}")
-cmake_path(NORMAL_PATH SCRATCH_DIR)
+cmake_path(ABSOLUTE_PATH SCRATCH_DIR NORMALIZE)
 file(REMOVE_RECURSE "${SCRATCH_DIR}")
 file(MAKE_DIRECTORY "${SCRATCH_DIR}")
 
