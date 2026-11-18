@@ -1,15 +1,4 @@
-# Reproduces #2205: find_package(SPIRV-Tools) succeeded on a package with no
-# plain SPIRV-Tools target (the fixture defines only SPIRV-Tools-static), so
-# linking the name SPIRV-Tools became a bare -lSPIRV-Tools with no include
-# directories.
-#
-# Invoked as:
-#   cmake -DCHIPSTAR_SOURCE_DIR=<chipStar source> -DLLVM_CONFIG_BIN=<llvm-config>
-#         -DGENERATOR=<generator> [-DOpenCL_LIBRARY=.. -DOpenCL_INCLUDE_DIR=..
-#         -DLevelZero_LIBRARY=.. -DCMAKE_MAKE_PROGRAM=.. -DLLVM_SPIRV=..
-#         -DCHIP_LLVM_USE_INTERGRATED_SPIRV=..]
-#         -P TestFix2205SpirvToolsTarget.cmake
-# CHIP_USE_NATIVE_VULKAN_SPIRV=ON only skips the test; it is not forwarded.
+# Reproduces #2205: a SPIRV-Tools package exporting only SPIRV-Tools-static must still give chipStar a usable SPIRV-Tools target.
 
 if(NOT CHIPSTAR_SOURCE_DIR)
   message(FATAL_ERROR "CHIPSTAR_SOURCE_DIR not set")
