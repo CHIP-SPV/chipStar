@@ -11,6 +11,7 @@
 
 // Weak so this also links on a build without the OpenCL backend.
 extern "C" __attribute__((weak)) int clRetainContext(void *Context);
+extern "C" __attribute__((weak)) int clReleaseContext(void *Context);
 
 #define CHECK(Cond, Msg)                                                       \
   do {                                                                         \
@@ -26,7 +27,7 @@ int main() {
   std::vector<uintptr_t> H(N);
   hipGetBackendNativeHandles(0, H.data(), nullptr);
   bool OpenCL = !strcmp(reinterpret_cast<const char *>(H[0]), "opencl");
-  // The new backend adopts the context without retaining it.
+  // Keep the context alive while the old backend is deleted.
   if (OpenCL)
     CHECK(clRetainContext(reinterpret_cast<void *>(H[3])) == 0,
           "clRetainContext");
@@ -66,9 +67,11 @@ int main() {
 
   // Level Zero's old backend destroys its own context and queue, so a
   // backend's own handles cannot be reinitialized from there.
-  if (OpenCL)
+  if (OpenCL) {
     CHECK(hipInitFromNativeHandles(&H[1], 4) == hipSuccess,
           "reinit after everything was destroyed");
+    clReleaseContext(reinterpret_cast<void *>(H[3]));
+  }
   printf("PASS\n");
   return 0;
 }
