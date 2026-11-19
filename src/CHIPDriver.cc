@@ -306,10 +306,6 @@ extern hipError_t CHIPReinitialize(const uintptr_t *NativeHandles,
     CHIPERR_LOG_AND_THROW("This backend does not support native handles",
                           hipErrorNotSupported);
 
-  // chipstar::Kernel compilation may have already taken place so we need save
-  // these modules and pass them to re-initialization function
-  auto ModuleState = Backend->getActiveDevice()->getModuleState();
-
   if (Backend) {
     logDebug("uninitializing existing Backend object.");
     // Its destructor needs the context and Backend still alive.
@@ -318,6 +314,8 @@ extern hipError_t CHIPReinitialize(const uintptr_t *NativeHandles,
       Q->finish();
       Q.reset();
     }
+    // Teardown frees device variables; clearing them first races a printf drain.
+    Backend->setReinitializeFlag(true);
     try {
       Backend->uninitialize();
     } catch (...) {
@@ -347,7 +345,6 @@ extern hipError_t CHIPReinitialize(const uintptr_t *NativeHandles,
     Backend = nullptr;
     throw;
   }
-  Backend->getActiveDevice()->addFromModuleState(ModuleState);
   Backend->setReinitializeFlag(true);
 
   return hipSuccess;
