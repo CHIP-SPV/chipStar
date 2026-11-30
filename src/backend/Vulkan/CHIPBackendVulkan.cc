@@ -915,7 +915,8 @@ static void useDeviceClock(std::vector<uint32_t> &W) {
 // Replaces a storage buffer OpAtomicFAddEXT the device cannot run (RADV on the
 // W6400 has no shaderBufferFloat32AtomicAdd) by a compare-and-swap loop on an
 // Aliased unsigned view of the same binding, which Vulkan allows for variables
-// sharing a set and binding.
+// sharing a set and binding. An atomic whose result is unused adds once per
+// subgroup for the lanes sharing the first lane's index (one CAS loop, not N).
 static void
 lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
                             const CHIPDeviceVulkan &Dev) {
@@ -1039,6 +1040,44 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
   uint32_t Bool = FindType([&](const Inst &X) { return Op(X) == 20; });
   if (!Bool)
     Types.push_back(Mk(20, {Bool = Next++}));
+  // Subgroup aggregation needs ballot and arithmetic in compute shaders.
+  const auto &Sg = Dev.getSubgroupProperties();
+  const bool CanAggregate =
+      (Sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+      (Sg.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT) &&
+      (Sg.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT);
+  std::unordered_map<uint32_t, uint32_t> Uses; // id -> operand occurrences
+  if (CanAggregate)
+    for (const Inst &X : In)
+      for (size_t P = 1; P < X.size(); ++P)
+        ++Uses[X[P]];
+  auto Const = [&](uint32_t Ty, std::initializer_list<uint32_t> V) {
+    for (const Inst &X : Types)
+      if (Op(X) == 43 && X[1] == Ty && std::equal(X.begin() + 3, X.end(), V.begin(), V.end()))
+        return X[2];
+    for (const Inst &X : In)
+      if (Op(X) == 43 && X[1] == Ty && std::equal(X.begin() + 3, X.end(), V.begin(), V.end()))
+        return X[2];
+    Inst C{0, Ty, Next++};
+    C.insert(C.end(), V);
+    C[0] = (uint32_t(C.size()) << 16) | 43;
+    Types.push_back(C);
+    return C[2];
+  };
+  // The type of an integer constant or of a value defined inside a function.
+  auto TypeOf = [&](uint32_t Id) -> uint32_t {
+    bool InFn = false;
+    for (const Inst &X : In) {
+      InFn |= Op(X) == 54;
+      uint32_t O = Op(X);
+      if (X.size() > 2 && X[2] == Id && DefOf(X[1]) &&
+          Op(*DefOf(X[1])) >= 19 && Op(*DefOf(X[1])) <= 32 &&
+          (InFn || O == 43 || O == 46))
+        return X[1];
+    }
+    return 0;
+  };
+  bool Aggregated = false;
   struct View { uint32_t U, PtrU, PtrS; };
   std::unordered_map<uint32_t, View> Views; // by width
   auto ViewFor = [&](uint32_t Width) -> View & {
@@ -1139,16 +1178,45 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
              M = Next++, Phi = Next++, F = Next++, NF = Next++, NU = Next++,
              Old = Next++, Eq = Next++;
     Ours.insert(Phi);
+    uint32_t Add = Val, Pred = Cur, Mrg = 0, KTy = 0;
+    if (CanAggregate && Uses[Res] == 1 && (KTy = TypeOf(Chain[5])) &&
+        ((*DefOf(KTy))[2] == 32 || Dev.hasSubgroupExtendedTypes())) {
+      // Lanes sharing the first lane's index sum into the elected lane's add.
+      Aggregated = true;
+      uint32_t U32 = FindType([&](const Inst &T) {
+        return Op(T) == 21 && T[2] == 32 && T[3] == 0;
+      });
+      if (!U32)
+        Types.push_back(Mk(21, {U32 = Next++, 32, 0}));
+      uint32_t Sg = Const(U32, {3 /*Subgroup*/});
+      uint32_t Zero = Width == 64 ? Const(RT, {0, 0x80000000u}) : Const(RT, {0x80000000u});
+      uint32_t First = Next++, Same = Next++, Part = Next++, Sum = Next++,
+               Lead = Next++, NotSame = Next++, Do = Next++, Ent = Next++;
+      Add = Next++;
+      Mrg = Next++;
+      Out.push_back(Mk(338, {KTy, First, Sg, Chain[5]}));
+      Out.push_back(Mk(170, {Bool, Same, Chain[5], First}));
+      Out.push_back(Mk(169, {RT, Part, Same, Val, Zero}));
+      Out.push_back(Mk(350, {RT, Sum, Sg, 0 /*Reduce*/, Part}));
+      Out.push_back(Mk(333, {Bool, Lead, Sg}));
+      Out.push_back(Mk(169, {RT, Add, Same, Sum, Val}));
+      Out.push_back(Mk(168, {Bool, NotSame, Same}));
+      Out.push_back(Mk(166, {Bool, Do, Lead, NotSame}));
+      Out.push_back(Mk(247, {Mrg, 0}));
+      Out.push_back(Mk(250, {Do, Ent, Mrg}));
+      Out.push_back(Mk(248, {Ent}));
+      Pred = Ent;
+    }
     Out.push_back(Mk(65, {V.PtrU, Pu, A, Chain[4], Chain[5]}));
     Out.push_back(Mk(227, {V.U, Init, Pu, Scope, Sem}));
     Out.push_back(Mk(249, {H}));
     Out.push_back(Mk(248, {H}));
-    Out.push_back(Mk(245, {V.U, Phi, Init, Cur, Old, C}));
+    Out.push_back(Mk(245, {V.U, Phi, Init, Pred, Old, C}));
     Out.push_back(Mk(246, {M, C, 0}));
     Out.push_back(Mk(249, {Body}));
     Out.push_back(Mk(248, {Body}));
     Out.push_back(Mk(124, {RT, F, Phi}));
-    Out.push_back(Mk(129, {RT, NF, F, Val}));
+    Out.push_back(Mk(129, {RT, NF, F, Add}));
     Out.push_back(Mk(124, {V.U, NU, NF}));
     Out.push_back(Mk(230, {V.U, Old, Pu, Scope, Sem, Sem, NU, Phi}));
     Out.push_back(Mk(170, {Bool, Eq, Old, Phi}));
@@ -1156,6 +1224,12 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
     Out.push_back(Mk(248, {C}));
     Out.push_back(Mk(249, {H}));
     Out.push_back(Mk(248, {M}));
+    if (Mrg) {
+      Out.push_back(Mk(249, {Mrg}));
+      Out.push_back(Mk(248, {Mrg}));
+      Cur = Mrg;
+      continue;
+    }
     Out.push_back(Mk(124, {RT, Res, Old}));
     Cur = M;
   }
@@ -1185,6 +1259,11 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
       }
   if (Lowered64 && !HasI64Atomics)
     Final2.insert(Final2.begin(), Mk(17, {12 /*Int64Atomics*/}));
+  for (uint32_t Cap : {61u, 63u, 64u}) // GroupNonUniform{,Arithmetic,Ballot}
+    if (Aggregated && std::none_of(Final2.begin(), Final2.end(), [&](const Inst &X) {
+          return Op(X) == 17 && X[1] == Cap;
+        }))
+      Final2.insert(Final2.begin(), Mk(17, {Cap}));
   // Annotations go after the last existing one, types and the aliases before
   // the first function.
   size_t LastAnnot = 0, FirstFn = Final2.size();
@@ -2190,6 +2269,7 @@ CHIPDeviceVulkan *CHIPDeviceVulkan::create(CHIPContextVulkan *ChipContext,
   Enable12.shaderFloat16 = V12Features.shaderFloat16;
   Enable12.shaderBufferInt64Atomics = V12Features.shaderBufferInt64Atomics;
   Enable12.shaderSharedInt64Atomics = V12Features.shaderSharedInt64Atomics;
+  Enable12.shaderSubgroupExtendedTypes = V12Features.shaderSubgroupExtendedTypes;
 
   // Kernels take their workgroup size through LocalSizeId, which needs
   // maintenance4 (VUID-RuntimeSpirv-LocalSizeId-06434).
@@ -2218,6 +2298,7 @@ CHIPDeviceVulkan *CHIPDeviceVulkan::create(CHIPContextVulkan *ChipContext,
   };
   void **Tail = &V11Features.pNext;
   Dev->BufferInt64Atomics_ = V12Features.shaderBufferInt64Atomics == VK_TRUE;
+  Dev->SubgroupExtendedTypes_ = V12Features.shaderSubgroupExtendedTypes == VK_TRUE;
   if (HasExt(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME)) {
     Dev->BufferFAdd32_ = AtomicFloat.shaderBufferFloat32AtomicAdd == VK_TRUE;
     Dev->BufferFAdd64_ = AtomicFloat.shaderBufferFloat64AtomicAdd == VK_TRUE;
