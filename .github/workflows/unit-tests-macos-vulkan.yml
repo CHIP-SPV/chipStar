@@ -60,6 +60,8 @@ jobs:
           set -e
           unset LDFLAGS CPPFLAGS CPATH LIBRARY_PATH
           B=$BUILD_ROOT/build
+          # Fresh cache: a cancelled run can leave one that drops the -D options on re-run.
+          rm -f $B/CMakeCache.txt
           cmake -S . -B $B -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" \

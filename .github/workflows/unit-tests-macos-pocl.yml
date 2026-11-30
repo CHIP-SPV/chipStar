@@ -96,6 +96,8 @@ jobs:
         run: |
           set -e
           B=$BUILD_ROOT/native
+          # Fresh cache: a cancelled run can leave one that drops the -D options on re-run.
+          rm -f $B/CMakeCache.txt
           cmake -S . -B $B -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_LINK_DEPENDS_NO_SHARED=ON \
             -DCHIP_LLVM_USE_INTERGRATED_SPIRV=ON \
@@ -148,6 +150,8 @@ jobs:
         run: |
           set -e
           B=$BUILD_ROOT/translator
+          # Fresh cache: a cancelled run can leave one that drops the -D options on re-run.
+          rm -f $B/CMakeCache.txt
           cmake -S . -B $B -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_LINK_DEPENDS_NO_SHARED=ON \
             -DCHIP_LLVM_USE_INTERGRATED_SPIRV=OFF \
