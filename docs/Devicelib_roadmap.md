@@ -76,7 +76,7 @@ funcs+intrinsics; still missing e.g. some `__hadd_rn`, `__hfma_relu`,
 
 | Status | Functions | Source / notes |
 |--------|-----------|----------------|
-| [~] | `tex1D`, `tex1Dfetch`, `tex2D`, `tex3D` | declared in `spirv_texture_functions.h`; runtime in `bitcode/texture.cl` (1D/2D best supported) |
+| [~] | `tex1D`, `tex1Dfetch`, `tex2D`, `tex3D` | declared in `spirv_texture_functions.h`; lowered to OpenCL `read_image` by `HipTextureLowering` (1D/2D best supported) |
 | [ ] | `tex2Dgather` and other gather/layered/cubemap | no `gather` entry point in `spirv_texture_functions.h`. Tracked by [#176](https://github.com/CHIP-SPV/chipStar/issues/176) |
 | [ ] | Surface functions | unsupported |
 

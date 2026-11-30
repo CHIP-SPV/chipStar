@@ -375,17 +375,36 @@ static void lowerTextureObjectUses(Function *F,
 
       // Replace texture call with a call to the actual implementation.
       for (auto *CI : TexUseGroup.getTexFunctionCalls()) {
-        auto *ImplF = M->getFunction(
-            (CI->getCalledFunction()->getName() + "_impl").str());
-        assert(ImplF);
-        // Create call to the actual implementation.
-        SmallVector<Value *, 4> CallArgs{ImgArgPlaceholder, SplArgPlaceholder};
-        // Copy the rest from the old call past the texture object argument.
-        for (unsigned I = 1, E = CI->arg_size(); I != E; I++)
-          CallArgs.push_back(CI->getArgOperand(I));
-        auto *NewCI =
-            CallInst::Create(ImplF->getFunctionType(), ImplF, CallArgs, "",
-                             CI->getIterator());
+        StringRef Builtin =
+            StringSwitch<StringRef>(CI->getCalledFunction()->getName())
+                .Case("_chip_tex1dfetchi",
+                      "_Z11read_imagei14ocl_image1d_ro11ocl_sampleri")
+                .Case("_chip_tex1dfetchu",
+                      "_Z12read_imageui14ocl_image1d_ro11ocl_sampleri")
+                .Case("_chip_tex1dfetchf",
+                      "_Z11read_imagef14ocl_image1d_ro11ocl_sampleri")
+                .Case("_chip_tex1di",
+                      "_Z11read_imagei14ocl_image1d_ro11ocl_samplerf")
+                .Case("_chip_tex1du",
+                      "_Z12read_imageui14ocl_image1d_ro11ocl_samplerf")
+                .Case("_chip_tex1df",
+                      "_Z11read_imagef14ocl_image1d_ro11ocl_samplerf")
+                .Case("_chip_tex2di",
+                      "_Z11read_imagei14ocl_image2d_ro11ocl_samplerDv2_f")
+                .Case("_chip_tex2du",
+                      "_Z12read_imageui14ocl_image2d_ro11ocl_samplerDv2_f")
+                .Case("_chip_tex2df",
+                      "_Z11read_imagef14ocl_image2d_ro11ocl_samplerDv2_f")
+                .Default("");
+        assert(!Builtin.empty());
+        Value *Pos = CI->getArgOperand(1);
+        FunctionCallee BuiltinF = M->getOrInsertFunction(
+            Builtin, CI->getType(), ImgArgTy, SplArgTy, Pos->getType());
+        cast<Function>(BuiltinF.getCallee())
+            ->setCallingConv(CallingConv::SPIR_FUNC);
+        auto *NewCI = CallInst::Create(
+            BuiltinF, {ImgArgPlaceholder, SplArgPlaceholder, Pos}, "",
+            CI->getIterator());
         // Calling convention is not inherited from the callee.
         NewCI->setCallingConv(CallingConv::SPIR_FUNC);
 
