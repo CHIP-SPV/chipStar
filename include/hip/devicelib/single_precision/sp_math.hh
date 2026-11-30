@@ -439,6 +439,11 @@ extern "C++" inline __device__ float norm(int dim, const float *p) {
 
 #if defined __has_builtin && __has_builtin(__builtin_powf)
 static inline __device__ float powf(float x, float y) {
+#ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
+  // pow reaches libclc before LLVM can fold it; x * x is exact.
+  if (y == 2.0f)
+    return x * x;
+#endif
   return __builtin_powf(x, y);
 }
 #else
