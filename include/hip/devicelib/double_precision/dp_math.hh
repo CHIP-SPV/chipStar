@@ -365,6 +365,11 @@ extern "C++" inline __device__ double normcdfinv(double x) {
 
 #if defined __has_builtin && __has_builtin(__builtin_pow)
 static inline __device__ double pow(double x, double y) {
+#ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
+  // pow reaches libclc before LLVM can fold it; x * x is exact.
+  if (y == 2.0)
+    return x * x;
+#endif
   return __builtin_pow(x, y);
 }
 #else
