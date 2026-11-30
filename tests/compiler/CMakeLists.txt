@@ -84,7 +84,8 @@ set(NATIVE_VULKAN_NA_SCRIPTS TestFix1677PrintfCallConv.bash
   TestSpirvDuplicatePhiHip.bash TestFix1634ZeroLengthCopy.bash
   TestDeadVTableVirtualBase.bash TestFix582VarInitWorkItems.bash
   TestPrefetchLowering.bash TestFix1911SyncwarpLocalFence.bash
-  TestTextureUnsupportedMixedDim.bash CanarySitofpI1Backend.bash)
+  TestTextureUnsupportedMixedDim.bash CanarySitofpI1Backend.bash
+  TestFix2605TextureBuiltin.bash)
 
 function(add_shell_test SCRIPT)
   if(CHIP_USE_NATIVE_VULKAN_SPIRV AND SCRIPT IN_LIST NATIVE_VULKAN_NA_SCRIPTS)
@@ -276,6 +277,8 @@ add_shell_test(TestFix1680DuplicatePhiPreds.bash)
 # SPIR-V and runs spirv-val; skips when LLVM_SPIRV is NOT_NEEDED.
 add_shell_test(TestSpirvDuplicatePhiHip.bash)
 add_shell_test(TestFix1577PointerVectors.bash)
+# Texture lowering must not need a linked _impl function (#2605).
+add_shell_test(TestFix2605TextureBuiltin.bash)
 # Vulkan cannot select between private variables a load goes through.
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanSelectLoad.bash)
