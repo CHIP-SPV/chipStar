@@ -1881,11 +1881,12 @@ void *CHIPContextVulkan::allocateImpl(size_t Size, size_t Alignment,
   }
   case hipMemoryTypeManaged:
   case hipMemoryTypeUnified: {
-    // Host visible, preferably also device local.
+    // Cached system memory as for hipMemoryTypeHost: host loops over uncached
+    // ReBAR VRAM are too slow.
     AllocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
     AllocInfo.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    AllocInfo.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    AllocInfo.preferredFlags = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     AllocInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
                       VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
     Status = vmaCreateBuffer(Allocator, &BufInfo, &AllocInfo, &Buffer,
