@@ -50,7 +50,7 @@ set(BITCODE_C_COMPILE_FLAGS
   -emit-llvm ${EXTRA_FLAGS})
 
 # non-OCML sources
-set(NON_OCML_SOURCES "devicelib" "_cl_print_str" "texture" "malloc") # "printf_support"
+set(NON_OCML_SOURCES "devicelib" "_cl_print_str" "malloc") # "printf_support"
 # Vulkan links libclc for the OpenCL builtins; device malloc and textures are
 # unsupported there.
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
