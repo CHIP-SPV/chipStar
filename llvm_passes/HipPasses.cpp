@@ -41,6 +41,7 @@
 #include "HipFunctionPointerAS.h"
 #include "HipPromoteInts.h"
 #include "HipLowerOverflowIntrinsics.h"
+#include "HipLowerWideMul.h"
 #include "HipLowerPointerVectors.h"
 #include "HipSpirvFunctionReorderPass.h"
 #include "HipVerify.h"
@@ -890,6 +891,13 @@ static void addFullLinkTimePasses(ModulePassManager &MPM) {
   // module.
   addPassWithVerification(MPM, HipLowerOverflowIntrinsicsPass(),
                           "HipLowerOverflowIntrinsicsPass");
+
+  // WORKAROUND(CHIP-SPV/chipStar#2611, llvm/llvm-project (not yet reported)):
+  // from LLVM 22, -O2 turns a portable 64x64 multiply-high into a 128-bit
+  // multiply, which neither SPIR-V lane can emit and which IGC miscomputes
+  // under SPV_INTEL_arbitrary_precision_integers. Rewrite its halves as mul_hi
+  // and a 64-bit mul. Remove together with the pass.
+  addPassWithVerification(MPM, HipLowerWideMulPass(), "HipLowerWideMulPass");
 
   // WORKAROUND(CHIP-SPV/chipStar#1577, llvm/llvm-project#217948): LLVM 23's
   // SROA folds a struct of pointers into <N x ptr>, which the in-tree backend
@@ -4059,6 +4067,10 @@ llvmGetPassPluginInfo() {
                   // which makes it directly testable with opt.
                   if (Name == "hip-lower-overflow-intrinsics") {
                     MPM.addPass(HipLowerOverflowIntrinsicsPass());
+                    return true;
+                  }
+                  if (Name == "hip-lower-wide-mul") {
+                    MPM.addPass(HipLowerWideMulPass());
                     return true;
                   }
                   // Same for the pointer-vector lowering, so the workaround
