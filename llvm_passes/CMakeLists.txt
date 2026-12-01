@@ -126,6 +126,7 @@ add_library(LLVMHipPasses MODULE
     HipLowerSubwordAtomics.cpp
     HipLowerSwitch.cpp
     HipLowerVolatileAccesses.cpp
+    HipLowerWideMul.cpp
     HipLowerZeroLengthArrays.cpp
     HipPasses.cpp
     HipPrintf.cpp

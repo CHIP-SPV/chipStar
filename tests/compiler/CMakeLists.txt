@@ -276,6 +276,8 @@ add_shell_test(TestFix1680DuplicatePhiPreds.bash)
 # SPIR-V and runs spirv-val; skips when LLVM_SPIRV is NOT_NEEDED.
 add_shell_test(TestSpirvDuplicatePhiHip.bash)
 add_shell_test(TestFix1577PointerVectors.bash)
+# A 64x64 multiply that -O2 turns into i128 must not reach SPIR-V emission.
+add_shell_test(TestLowerWideMul.bash)
 # Vulkan cannot select between private variables a load goes through.
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanSelectLoad.bash)
