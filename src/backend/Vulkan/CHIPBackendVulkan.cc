@@ -36,6 +36,8 @@
 #include "../../CHIPException.hh"
 #include "../../Utils.hh"
 #include "../../logging.hh"
+#include <set>
+#include <string_view>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -871,12 +873,18 @@ specializeDynamicShared(std::vector<uint32_t> &W,
 // and visible to other invocations, which __syncthreads needs for global memory.
 static void decorateStorageBuffersCoherent(std::vector<uint32_t> &W) {
   std::vector<uint32_t> Deco;
+  std::set<uint32_t> Private; // Private arrays' buffer; no one else sees it.
   size_t After = 0;
   for (size_t I = 5; I < W.size();) {
     uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
+    if (Op == 5 && std::string_view(reinterpret_cast<const char *>(&W[I + 2]),
+                                    (N - 2) * 4)
+                           .find(ChipVulkanLocalMemPrefix) !=
+                       std::string_view::npos) // OpName
+      Private.insert(W[I + 1]);
     if (Op == 71 || Op == 72 || Op == 332) // OpDecorate, OpMemberDecorate, OpDecorateString
       After = I + N;
-    if (Op == 59 && W[I + 3] == 12) // OpVariable StorageBuffer
+    if (Op == 59 && W[I + 3] == 12 && !Private.count(W[I + 2])) // OpVariable StorageBuffer
       Deco.insert(Deco.end(), {(3u << 16) | 71, W[I + 2], 23}); // Coherent
     I += N;
   }
@@ -1463,7 +1471,13 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
         NextBinding = std::max(NextBinding, Buf.Binding + 1);
         if (A.Kind == SPVTypeKind::Pointer)
           Buf.HipSourceIndex = HipSrcIdx++;
-        if (A.DevGlobalName.rfind(ChipArgFieldPrefix, 0) == 0)
+        if (A.DevGlobalName.rfind(ChipVulkanLocalMemPrefix, 0) == 0) {
+          Buf.LocalMem = true;
+          Refl.LocalMemBytes = static_cast<uint32_t>(strtoul(
+              A.DevGlobalName.c_str() + strlen(ChipVulkanLocalMemPrefix),
+              nullptr, 10));
+          Refl.LocalMemBinding = static_cast<int32_t>(Buf.Binding);
+        } else if (A.DevGlobalName.rfind(ChipArgFieldPrefix, 0) == 0)
           sscanf(A.DevGlobalName.c_str() + strlen(ChipArgFieldPrefix), "%d_%u",
                  &Buf.FieldArg, &Buf.FieldOffset);
         else
@@ -1825,6 +1839,11 @@ void CHIPExecItemVulkan::setupAllArgs() {
   };
   std::vector<PointerField> PointerOffsets;
   for (const auto &Buf : Refl->Buffers) {
+    if (Buf.LocalMem) {
+      // The queue binds the buffer at launch; the kernel indexes from its start.
+      PointerOffsets.push_back({Buf.PCOffset, 0, 0, false});
+      continue;
+    }
     int32_t ArgsIdx =
         Buf.HipSourceIndex >= 0 ? Buf.HipSourceIndex : (int32_t)Buf.Ordinal;
     void *HipPtr;
@@ -2792,6 +2811,11 @@ CHIPQueueVulkan::~CHIPQueueVulkan() {
   }
   for (auto &Retired : RetiredDescPools_)
     vkDestroyDescriptorPool(Dev, Retired.first, nullptr);
+  VmaAllocator Alloc = ChipDevice_->getAllocator();
+  for (auto &Retired : RetiredLocalMem_)
+    vmaDestroyBuffer(Alloc, Retired.first.Buffer, Retired.first.Allocation);
+  if (LocalMem_.Buffer != VK_NULL_HANDLE)
+    vmaDestroyBuffer(Alloc, LocalMem_.Buffer, LocalMem_.Allocation);
 }
 
 void CHIPQueueVulkan::recordEvent(chipstar::Event *Event) {
@@ -3598,6 +3622,64 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
 
   VkDevice Device = ChipDevice_->getLogicalDevice();
 
+  // Private arrays moved out of the kernel: one slice of the grid-wide buffer
+  // per invocation.
+  if (Refl->LocalMemBytes > 0) {
+    const uint64_t Threads = uint64_t(Grid.x) * Grid.y * Grid.z * Block.x *
+                             Block.y * Block.z;
+    const uint64_t Cap =
+        ChipDevice_->getProperties().limits.maxStorageBufferRange;
+    if (Threads > Cap / Refl->LocalMemBytes) {
+      logError("kernel {}: its private arrays need {} bytes for {} threads "
+               "({} bytes each), more than the {} byte storage buffer limit; "
+               "launch with fewer threads",
+               KernelName, Threads * Refl->LocalMemBytes, Threads,
+               Refl->LocalMemBytes, Cap);
+      CHIPERR_LOG_AND_THROW("kernel private arrays exceed the device's "
+                            "storage buffer limit",
+                            hipErrorOutOfMemory);
+    }
+    const VkDeviceSize Need = Threads * Refl->LocalMemBytes;
+    if (LocalMem_.Size < Need) {
+      VkBufferCreateInfo BufInfo{};
+      BufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+      BufInfo.size = Need;
+      BufInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+      BufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+      VmaAllocationCreateInfo AI{};
+      AI.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+      AI.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+      LocalMemBuffer New;
+      New.Size = Need;
+      if (vmaCreateBuffer(ChipDevice_->getAllocator(), &BufInfo, &AI,
+                          &New.Buffer, &New.Allocation,
+                          nullptr) != VK_SUCCESS) {
+        logError("kernel {}: allocating {} bytes for its private arrays "
+                 "failed",
+                 KernelName, Need);
+        CHIPERR_LOG_AND_THROW("kernel private arrays: allocation failed",
+                              hipErrorOutOfMemory);
+      }
+      if (LocalMem_.Buffer != VK_NULL_HANDLE) {
+        std::lock_guard<std::mutex> Lock(QueueOpMtx_);
+        RetiredLocalMem_.emplace_back(LocalMem_, TimelineValue_);
+      }
+      LocalMem_ = New;
+    }
+    // Free replaced buffers whose launches finished.
+    uint64_t Done = 0;
+    vkGetSemaphoreCounterValue(Device, TimelineSemaphore_, &Done);
+    for (size_t I = 0; I < RetiredLocalMem_.size();) {
+      if (RetiredLocalMem_[I].second <= Done) {
+        vmaDestroyBuffer(ChipDevice_->getAllocator(),
+                         RetiredLocalMem_[I].first.Buffer,
+                         RetiredLocalMem_[I].first.Allocation);
+        RetiredLocalMem_.erase(RetiredLocalMem_.begin() + I);
+      } else
+        ++I;
+    }
+  }
+
   auto NextDescPool = [&] {
     uint64_t Done = 0;
     vkGetSemaphoreCounterValue(Device, TimelineSemaphore_, &Done);
@@ -3661,8 +3743,8 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
 
   std::vector<VkDescriptorBufferInfo> BufInfos;
   std::vector<VkWriteDescriptorSet> Writes;
-  BufInfos.reserve(Bindings.size() + 1); // + the POD argument buffer
-  Writes.reserve(Bindings.size());
+  BufInfos.reserve(Bindings.size() + 2); // + POD argument and local buffers
+  Writes.reserve(Bindings.size() + 2);
   for (uint32_t I = 0; I < Bindings.size(); ++I) {
     VkBuffer Buf = Bindings[I];
     if (Buf == VK_NULL_HANDLE)
@@ -3678,6 +3760,18 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     W.dstSet = DescSet;
     W.dstBinding = I;
     W.dstArrayElement = 0;
+    W.descriptorCount = 1;
+    W.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    W.pBufferInfo = &BI;
+  }
+  if (Refl->LocalMemBytes > 0) {
+    VkDescriptorBufferInfo &BI = BufInfos.emplace_back();
+    BI = {LocalMem_.Buffer, 0, LocalMem_.Size};
+    VkWriteDescriptorSet &W = Writes.emplace_back();
+    W = {};
+    W.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    W.dstSet = DescSet;
+    W.dstBinding = static_cast<uint32_t>(Refl->LocalMemBinding);
     W.descriptorCount = 1;
     W.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     W.pBufferInfo = &BI;
