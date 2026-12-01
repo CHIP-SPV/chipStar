@@ -825,6 +825,10 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   # Vulkan has no double transcendentals: keep libm calls, which the device
   # library implements, instead of LLVM math intrinsics.
   list(APPEND HIP_OFFLOAD_COMPILE_ONLY_OPTIONS_ -fmath-errno)
+  # WORKAROUND(CHIP-SPV/chipStar#2510, no Mesa report): keep int loop counters
+  # 32-bit; ANV miscomputes a widened 64-bit one masked back to 32 bits.
+  list(APPEND HIP_OFFLOAD_COMPILE_ONLY_OPTIONS_
+    -Xarch_device -mllvm=-indvars-widen-indvars=false)
 endif()
 
 if(LLVM_VERSION_MAJOR GREATER_EQUAL 23 AND NOT USE_NEW_OFFLOAD_DRIVER)
