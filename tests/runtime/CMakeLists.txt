@@ -147,7 +147,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   # Native Vulkan only: it exercises that queue's waits on submitted work.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2364VulkanCallbackWaits.hip)
   # Native Vulkan only: its atomic helper lowering.
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2412VulkanSharedScalarAtomic.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2412VulkanSharedScalarAtomic.hip
+    TestVulkanLocalMemory.hip)
 endif()
 # Warp votes link the device library, and Mali's clLinkProgram fails (-59).
 if(CHIP_MALI_GPU_WORKAROUNDS)
