@@ -3227,7 +3227,7 @@ public:
       SmallVector<AllocaInst *, 8> Allocas;
       for (Instruction &I : instructions(F))
         if (auto *AI = dyn_cast<AllocaInst>(&I);
-            AI && isa<ArrayType>(AI->getAllocatedType()))
+            AI && isa<ArrayType, StructType>(AI->getAllocatedType()))
           Allocas.push_back(AI);
       for (AllocaInst *AI : Allocas) {
         SmallVector<Instruction *, 8> Accesses, Markers;
