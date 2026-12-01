@@ -69,6 +69,8 @@ struct VulkanStorageBufferArg {
   /// Push-constant offset of the i64 that receives the pointer's byte offset
   /// into the bound buffer, or -1.
   int32_t PCOffset = -1;
+  // The push constant field also holds the argument's address, after its offset.
+  bool HasAddr = false;
   /// For a device global argument, the global's name.
   std::string DevGlobalName;
   /// For a pointer field of a by-value argument, that argument and the
