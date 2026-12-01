@@ -2533,6 +2533,158 @@ public:
   }
 };
 
+// Private arrays of a kernel that exceed what a driver gives each invocation
+// as scratch move into one storage buffer, hidden argument
+// __chip_localmem_<bytes per invocation>, that the runtime sizes for the whole
+// grid. Invocation `lid` of group `g` (`WG` invocations per group) reads
+// element `i` of array k at
+//   ((g * WG * Bt + off_k * WG) / sizeof(T)) + i * WG + lid
+// so neighbouring invocations touch neighbouring elements.
+class HipVulkanLocalMemoryPass
+    : public HipRequiredPassInfoMixin<HipVulkanLocalMemoryPass> {
+  // The element type of A if it is only indexed as [N x T] and accessed as T.
+  static Type *indexedElementType(AllocaInst *A) {
+    auto *AT = dyn_cast<ArrayType>(A->getAllocatedType());
+    if (!AT || !AT->getElementType()->isSingleValueType() ||
+        !(AT->getElementType()->isIntegerTy() ||
+          AT->getElementType()->isFloatingPointTy()))
+      return nullptr;
+    Type *T = AT->getElementType();
+    for (User *U : A->users()) {
+      if (auto *II = dyn_cast<IntrinsicInst>(U); II && II->isLifetimeStartOrEnd())
+        continue;
+      auto *G = dyn_cast<GetElementPtrInst>(U);
+      if (!G || G->getSourceElementType() != AT || G->getNumIndices() != 2 ||
+          !isa<ConstantInt>(G->getOperand(1)) ||
+          !cast<ConstantInt>(G->getOperand(1))->isZero() ||
+          !G->getOperand(2)->getType()->isIntegerTy())
+        return nullptr;
+      for (User *GU : G->users()) {
+        auto *L = dyn_cast<LoadInst>(GU);
+        auto *St = dyn_cast<StoreInst>(GU);
+        if (!(L && L->isSimple() && L->getType() == T) &&
+            !(St && St->isSimple() && St->getPointerOperand() == G &&
+              St->getValueOperand()->getType() == T))
+          return nullptr;
+      }
+    }
+    return T;
+  }
+
+public:
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    const DataLayout &DL = M.getDataLayout();
+    LLVMContext &C = M.getContext();
+    bool Changed = false;
+    for (Function &F : make_early_inc_range(M)) {
+      if (F.getCallingConv() != CallingConv::SPIR_KERNEL || F.isDeclaration())
+        continue;
+      uint64_t Total = 0;
+      for (Instruction &I : F.getEntryBlock())
+        if (auto *A = dyn_cast<AllocaInst>(&I); A && A->isStaticAlloca())
+          Total += A->getAllocationSize(DL)->getFixedValue();
+      if (Total <= ChipVulkanLocalMemTriggerBytes)
+        continue;
+      SmallVector<std::pair<AllocaInst *, Type *>, 4> Moved;
+      SmallVector<uint64_t, 4> Offsets;
+      uint64_t PerThread = 0;
+      for (Instruction &I : F.getEntryBlock()) {
+        auto *A = dyn_cast<AllocaInst>(&I);
+        if (!A || !A->isStaticAlloca() ||
+            A->getAllocationSize(DL)->getFixedValue() <
+                ChipVulkanLocalMemMinArrayBytes)
+          continue;
+        if (Type *T = indexedElementType(A)) {
+          Moved.emplace_back(A, T);
+          Offsets.push_back(PerThread);
+          PerThread += alignTo(A->getAllocationSize(DL)->getFixedValue(), 16);
+        }
+      }
+      if (Moved.empty() || PerThread > ChipVulkanLocalMemMaxBytes)
+        continue;
+      Changed = true;
+
+      auto *PtrTy = PointerType::get(C, SPIRV_CROSSWORKGROUP_AS);
+      SmallVector<Type *, 8> Params;
+      for (Argument &A : F.args())
+        Params.push_back(A.getType());
+      Params.push_back(PtrTy);
+      auto *NF = Function::Create(
+          FunctionType::get(F.getReturnType(), Params, false), F.getLinkage(),
+          F.getAddressSpace(), "", &M);
+      NF->copyMetadata(&F, 0);
+      NF->setCallingConv(F.getCallingConv());
+      NF->setAttributes(F.getAttributes());
+      NF->takeName(&F);
+      NF->splice(NF->begin(), &F);
+      for (auto [A, NA] : zip(F.args(), NF->args())) {
+        A.replaceAllUsesWith(&NA);
+        NA.takeName(&A);
+      }
+      F.replaceAllUsesWith(NF);
+      F.eraseFromParent();
+      Argument *Buf = NF->getArg(NF->arg_size() - 1);
+      Buf->setName(Twine(ChipVulkanLocalMemPrefix) + Twine(PerThread));
+
+      // Moved allocas keep their entry-block position until their users are
+      // rewritten; the builder goes first in the block.
+      IRBuilder<> B(&*NF->getEntryBlock().getFirstInsertionPt());
+      auto *I32 = B.getInt32Ty(), *I64 = B.getInt64Ty();
+      auto Query = [&](StringRef Name, unsigned Dim) -> Value * {
+        FunctionCallee Fn =
+            M.getOrInsertFunction(Name, FunctionType::get(I64, {I32}, false));
+        if (auto *Decl = dyn_cast<Function>(Fn.getCallee());
+            Decl && Decl->isDeclaration())
+          Decl->setCallingConv(CallingConv::SPIR_FUNC);
+        CallInst *Call = B.CreateCall(Fn, {B.getInt32(Dim)});
+        Call->setCallingConv(CallingConv::SPIR_FUNC);
+        return Call;
+      };
+      // Linear id of x + sx * (y + sy * z), with sizes `Size(d)`.
+      auto Linear = [&](StringRef Id, StringRef Size) {
+        Value *V = Query(Id, 2);
+        for (int D = 1; D >= 0; --D)
+          V = B.CreateAdd(Query(Id, D), B.CreateMul(Query(Size, D), V));
+        return V;
+      };
+      Value *Lid = Linear("_Z12get_local_idj", "_Z14get_local_sizej");
+      Value *Group = Linear("_Z12get_group_idj", "_Z14get_num_groupsj");
+      Value *WG = B.CreateMul(
+          Query("_Z14get_local_sizej", 0),
+          B.CreateMul(Query("_Z14get_local_sizej", 1),
+                      Query("_Z14get_local_sizej", 2)));
+      Value *GroupBase = B.CreateMul(Group, WG);
+      SmallVector<Value *, 4> Bases;
+      for (auto [Slot, Off] : zip(Moved, Offsets)) {
+        uint64_t S = DL.getTypeAllocSize(Slot.second);
+        Value *Base = B.CreateAdd(
+            B.CreateMul(GroupBase, B.getInt64(PerThread / S)),
+            B.CreateMul(WG, B.getInt64(Off / S)));
+        Bases.push_back(B.CreateAdd(Base, Lid));
+      }
+      for (auto [Slot, Base] : zip(Moved, Bases)) {
+        auto [A, T] = Slot;
+        for (User *U : make_early_inc_range(A->users())) {
+          if (auto *II = dyn_cast<IntrinsicInst>(U)) {
+            II->eraseFromParent();
+            continue;
+          }
+          auto *G = cast<GetElementPtrInst>(U);
+          B.SetInsertPoint(G);
+          Value *Idx = B.CreateSExtOrTrunc(G->getOperand(2), I64);
+          Value *NG = B.CreateGEP(T, Buf, B.CreateAdd(B.CreateMul(Idx, WG), Base));
+          // Loads and stores only; the pointer changes address space.
+          for (Use &GU : make_early_inc_range(G->uses()))
+            GU.set(NG);
+          G->eraseFromParent();
+        }
+        A->eraseFromParent();
+      }
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Vulkan has no program-scope storage, so static and function-local
 // __device__ variables, which the host does not register, become device
 // variables like registered ones: the runtime binds those it finds through
@@ -4132,6 +4284,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(GlobalDCEPass());
   MPM.addPass(HipDropUnusedGlobalsPass());
   MPM.addPass(HipVulkanDropDeadHiddenArgsPass());
+  MPM.addPass(HipVulkanLocalMemoryPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanTypeByteStrideGEPsPass()));
   // WORKAROUND(CHIP-SPV/chipStar#1738, no upstream report): the SPIR-V
   // structurizer gives a branch and a switch sharing a target a merge block
