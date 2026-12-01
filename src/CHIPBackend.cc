@@ -1766,14 +1766,17 @@ void chipstar::Backend::waitForThreadExit(bool Leak) {
                 "been created via hipStreamCreate()");
         logWarn("Removing user-created streams without calling a destructor");
       }
+      // A leaked queue may be held by a surviving thread; the backend drains
+      // the device instead.
+      if (Leak) {
+        Dev->leakQueuesNoLock();
+        continue;
+      }
       for (auto &Queue : Dev->getQueuesNoLockCopy()) {
         logDebug("Finishing queue {}", (void *)Queue);
         Queue->finishWithoutEventsMtx();
-        if (!Leak)
-          Dev->removeQueue(Queue);
+        Dev->removeQueue(Queue);
       }
-      if (Leak)
-        Dev->leakQueuesNoLock();
     }
   }
 }
