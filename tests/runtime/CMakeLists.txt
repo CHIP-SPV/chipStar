@@ -171,6 +171,10 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestFix2563VulkanContendedSharedFloatAtomic.hip
     TestFix2467VulkanAggregatedFloatAtomicAdd.hip)
 endif()
+# Native Vulkan only: its lowering of pointers stored in shared memory.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedPointerSlots.hip)
+endif()
 list(SORT RUNTIME_TEST_SOURCES)
 # Registered per mode below, not by the glob.
 list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix1508VolatileGlobalStaleness.hip)

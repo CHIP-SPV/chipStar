@@ -2593,10 +2593,11 @@ static AllocaInst *mergeAllocas(Function &F, ArrayRef<AllocaInst *> Members,
 // one and the table holds byte offsets into it.
 class HipVulkanPointerTablesPass
     : public HipRequiredPassInfoMixin<HipVulkanPointerTablesPass> {
+public:
   // Collects the pointer loads and stores through V; false on other uses.
   static bool collect(Value *V, SmallVectorImpl<Instruction *> &Acc) {
     for (User *U : V->users()) {
-      if (isa<GetElementPtrInst, AddrSpaceCastInst>(U) &&
+      if (isa<GEPOperator, AddrSpaceCastOperator>(U) &&
           U->getOperand(0) == V) {
         if (!collect(U, Acc))
           return false;
@@ -2627,23 +2628,26 @@ class HipVulkanPointerTablesPass
         return nullptr;
     }
   }
-  // The byte offset of P from Base, which arrayOf found, emitted at B.
+  // The byte offset of P from Base, emitted at B; P goes through casts, GEPs
+  // and selects.
   static Value *offsetFrom(Value *P, Value *Base, IRBuilder<> &B,
                            const DataLayout &DL) {
-    Value *Off = B.getInt64(0);
-    while (P != Base) {
-      if (auto *G = dyn_cast<GEPOperator>(P)) {
-        Off = B.CreateAdd(Off, B.CreateSExtOrTrunc(
-                                   emitGEPOffset(&B, DL, cast<User>(G)),
-                                   B.getInt64Ty()));
-        P = G->getPointerOperand();
-      } else {
-        P = cast<AddrSpaceCastOperator>(P)->getPointerOperand();
-      }
-    }
-    return Off;
+    if (P == Base)
+      return B.getInt64(0);
+    if (auto *S = dyn_cast<SelectInst>(P))
+      return B.CreateSelect(S->getCondition(),
+                            offsetFrom(S->getTrueValue(), Base, B, DL),
+                            offsetFrom(S->getFalseValue(), Base, B, DL));
+    if (auto *G = dyn_cast<GEPOperator>(P))
+      return B.CreateAdd(
+          offsetFrom(G->getPointerOperand(), Base, B, DL),
+          B.CreateSExtOrTrunc(emitGEPOffset(&B, DL, cast<User>(G)),
+                              B.getInt64Ty()));
+    return offsetFrom(cast<AddrSpaceCastOperator>(P)->getPointerOperand(), Base,
+                      B, DL);
   }
 
+private:
   // A table whose slots are each written once at a constant index before
   // any read: each read becomes a select among the stored pointers.
   static bool selectTable(AllocaInst *T, ArrayRef<Instruction *> Acc,
@@ -2758,6 +2762,137 @@ public:
       NT->takeName(T);
       T->replaceAllUsesWith(NT);
       T->eraseFromParent();
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
+// A shared pointer slot (`__shared__ int *row;`) whose stored values all derive
+// from one kernel argument, or from shared arrays, becomes a byte offset: Vulkan
+// memory cannot hold pointers. Several arrays become one, as in the tables.
+class HipVulkanSharedPointerSlotsPass
+    : public HipRequiredPassInfoMixin<HipVulkanSharedPointerSlotsPass> {
+  // The arguments and shared arrays P derives from; false if any other.
+  static bool bases(Value *P, SmallSetVector<Value *, 4> &Acc) {
+    if (isa<Argument>(P)) {
+      Acc.insert(P);
+      return true;
+    }
+    if (auto *GV = dyn_cast<GlobalVariable>(P)) {
+      if (GV->getAddressSpace() != SPIRV_WORKGROUP_AS || GV->isDeclaration() ||
+          GV->getValueType()->isPointerTy())
+        return false;
+      Acc.insert(GV);
+      return true;
+    }
+    if (auto *S = dyn_cast<SelectInst>(P))
+      return bases(S->getTrueValue(), Acc) && bases(S->getFalseValue(), Acc);
+    if (isa<GEPOperator, AddrSpaceCastOperator>(P))
+      return bases(cast<Operator>(P)->getOperand(0), Acc);
+    return false;
+  }
+  static GlobalVariable *mergeGlobals(ArrayRef<Value *> Members,
+                                      const DataLayout &DL) {
+    uint64_t Size = 0;
+    Align MaxAlign;
+    SmallVector<uint64_t, 4> Offsets;
+    for (Value *V : Members) {
+      auto *GV = cast<GlobalVariable>(V);
+      Align A = GV->getAlign().value_or(DL.getABITypeAlign(GV->getValueType()));
+      Size = alignTo(Size, A);
+      Offsets.push_back(Size);
+      Size += DL.getTypeAllocSize(GV->getValueType());
+      MaxAlign = std::max(MaxAlign, A);
+    }
+    Module &M = *cast<GlobalVariable>(Members[0])->getParent();
+    auto *Ty = ArrayType::get(Type::getInt8Ty(M.getContext()), Size);
+    auto *Merged = new GlobalVariable(
+        M, Ty, false, GlobalValue::InternalLinkage, PoisonValue::get(Ty),
+        "chip.merged.shared", nullptr, GlobalValue::NotThreadLocal,
+        SPIRV_WORKGROUP_AS);
+    Merged->setAlignment(MaxAlign);
+    for (auto [V, Off] : zip(Members, Offsets)) {
+      V->replaceAllUsesWith(ConstantExpr::getInBoundsGetElementPtr(
+          Type::getInt8Ty(M.getContext()), Merged,
+          ConstantInt::get(Type::getInt64Ty(M.getContext()), Off)));
+      cast<GlobalVariable>(V)->eraseFromParent();
+    }
+    return Merged;
+  }
+
+public:
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    const DataLayout &DL = M.getDataLayout();
+    Type *I64 = Type::getInt64Ty(M.getContext());
+    bool Changed = false;
+    auto IsSlot = [](const GlobalVariable &GV) {
+      Type *T = GV.getValueType();
+      if (auto *AT = dyn_cast<ArrayType>(T))
+        T = AT->getElementType();
+      return GV.getAddressSpace() == SPIRV_WORKGROUP_AS &&
+             !GV.isDeclaration() && T->isPointerTy();
+    };
+    // Merging arrays erases globals, so none is visited while M.globals() moves.
+    SmallVector<WeakVH, 8> Slots;
+    for (GlobalVariable &GV : M.globals())
+      if (IsSlot(GV))
+        Slots.push_back(&GV);
+    for (WeakVH &VH : Slots) {
+      auto *GVP = cast_or_null<GlobalVariable>(VH);
+      if (!GVP)
+        continue;
+      GlobalVariable &GV = *GVP;
+      auto *AT = dyn_cast<ArrayType>(GV.getValueType());
+      SmallVector<Instruction *, 8> Acc;
+      SmallSetVector<Value *, 4> Bases;
+      if (!HipVulkanPointerTablesPass::collect(&GV, Acc) ||
+          !all_of(Acc, [&](Instruction *I) {
+            if (!(isa<LoadInst>(I) ? cast<LoadInst>(I)->isSimple()
+                                   : cast<StoreInst>(I)->isSimple()))
+              return false;
+            auto *S = dyn_cast<StoreInst>(I);
+            return !S || bases(S->getValueOperand(), Bases);
+          }) ||
+          Bases.empty())
+        continue;
+      Value *Base = Bases[0];
+      if (Bases.size() > 1) {
+        if (!all_of(Bases, [](Value *V) { return isa<GlobalVariable>(V); }))
+          continue;
+        Base = mergeGlobals(Bases.getArrayRef(), DL);
+      } else if (auto *A = dyn_cast<Argument>(Base)) {
+        // A kernel argument is only visible in its own function.
+        if (A->getParent()->getCallingConv() != CallingConv::SPIR_KERNEL ||
+            !all_of(Acc, [&](Instruction *I) {
+              return I->getFunction() == A->getParent();
+            }))
+          continue;
+      }
+      for (Instruction *I : Acc) {
+        IRBuilder<> B(I);
+        if (auto *S = dyn_cast<StoreInst>(I)) {
+          B.CreateAlignedStore(
+              HipVulkanPointerTablesPass::offsetFrom(S->getValueOperand(),
+                                                     Base, B, DL),
+              S->getPointerOperand(), S->getAlign(), S->isVolatile());
+        } else {
+          auto *L = cast<LoadInst>(I);
+          Value *Off = B.CreateAlignedLoad(I64, L->getPointerOperand(),
+                                           L->getAlign(), L->isVolatile());
+          L->replaceAllUsesWith(B.CreatePointerBitCastOrAddrSpaceCast(
+              B.CreateGEP(B.getInt8Ty(), Base, Off), L->getType()));
+        }
+        I->eraseFromParent();
+      }
+      Type *NewTy = AT ? ArrayType::get(I64, AT->getNumElements()) : I64;
+      auto *NewGV = new GlobalVariable(
+          M, NewTy, false, GV.getLinkage(), PoisonValue::get(NewTy), "", &GV,
+          GlobalValue::NotThreadLocal, SPIRV_WORKGROUP_AS);
+      NewGV->setAlignment(GV.getAlign().value_or(Align(8)));
+      NewGV->takeName(&GV);
+      GV.replaceAllUsesWith(NewGV);
+      GV.eraseFromParent();
       Changed = true;
     }
     return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
@@ -3958,6 +4093,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldPtrIntPairsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanPointerTablesPass()));
+  MPM.addPass(HipVulkanSharedPointerSlotsPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(InferAddressSpacesPass(4u)));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanResolveAddrSpaceCastsPass()));
   // Before the retype, which cannot follow a pointer phi.
