@@ -1390,8 +1390,10 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
         else
           Buf.DevGlobalName = A.DevGlobalName;
         Buf.PCOffset = A.PushConstOffset;
+        Buf.HasAddr = A.Size >= 16;
         if (A.PushConstOffset >= 0)
-          MaxPCEnd = std::max<uint32_t>(MaxPCEnd, A.PushConstOffset + 8);
+          MaxPCEnd = std::max<uint32_t>(MaxPCEnd, A.PushConstOffset +
+                                                      (Buf.HasAddr ? 16 : 8));
         Refl.Buffers.push_back(Buf);
         if (Buf.Binding > Refl.MaxDescriptorBinding)
           Refl.MaxDescriptorBinding = Buf.Binding;
@@ -1736,7 +1738,13 @@ void CHIPExecItemVulkan::setupAllArgs() {
   auto *Dev = Mod->getDevice();
   auto *Ctx = Dev->getContext();
 
-  std::vector<std::pair<int32_t, uint64_t>> PointerOffsets;
+  struct PointerField {
+    int32_t PCOffset;
+    uint64_t Offset;
+    uint64_t Addr;
+    bool HasAddr;
+  };
+  std::vector<PointerField> PointerOffsets;
   for (const auto &Buf : Refl->Buffers) {
     int32_t ArgsIdx =
         Buf.HipSourceIndex >= 0 ? Buf.HipSourceIndex : (int32_t)Buf.Ordinal;
@@ -1753,6 +1761,7 @@ void CHIPExecItemVulkan::setupAllArgs() {
       HipPtr = chipstar::getDeviceGlobalArgAddr(ChipKernel_, DG);
     }
     size_t Offset = 0;
+    void *ClientPtr = HipPtr;
     // A null pointer argument is legal as long as the kernel never
     // dereferences it; bind a small placeholder buffer.
     bool IsNull = HipPtr == nullptr;
@@ -1780,17 +1789,23 @@ void CHIPExecItemVulkan::setupAllArgs() {
     BufferBindings_[Buf.Binding] = Entry->Buffer;
     BufferRanges_[Buf.Binding] = Entry->Size;
     // The kernel compares pointers with null by this offset.
-    PointerOffsets.emplace_back(Buf.PCOffset,
-                                IsNull ? 1ull << 63 : static_cast<uint64_t>(Offset));
+    PointerOffsets.push_back(
+        {Buf.PCOffset, IsNull ? 1ull << 63 : static_cast<uint64_t>(Offset),
+         reinterpret_cast<uint64_t>(ClientPtr), Buf.HasAddr});
   }
   for (const auto &Pc : Refl->PushConst) {
     int32_t ArgsIdx =
         Pc.HipSourceIndex >= 0 ? Pc.HipSourceIndex : (int32_t)Pc.Ordinal;
     std::memcpy(PushConstantBlob_.data() + Pc.Offset, Args_[ArgsIdx], Pc.Size);
   }
-  for (auto [PCOffset, Offset] : PointerOffsets)
-    if (PCOffset >= 0 && PCOffset + sizeof(Offset) <= PushConstantBlob_.size())
-      std::memcpy(PushConstantBlob_.data() + PCOffset, &Offset, sizeof(Offset));
+  for (const auto &[PCOffset, Offset, Addr, HasAddr] : PointerOffsets) {
+    if (PCOffset < 0 || PCOffset + sizeof(Offset) > PushConstantBlob_.size())
+      continue;
+    std::memcpy(PushConstantBlob_.data() + PCOffset, &Offset, sizeof(Offset));
+    // The pointer's value as the client sees it; 0 for null.
+    if (HasAddr && PCOffset + 16 <= PushConstantBlob_.size())
+      std::memcpy(PushConstantBlob_.data() + PCOffset + 8, &Addr, sizeof(Addr));
+  }
   this->ArgsSetup = true;
 }
 
