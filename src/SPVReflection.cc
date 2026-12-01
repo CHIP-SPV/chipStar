@@ -244,9 +244,13 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
         P = std::min(N.find('.', P), N.size());
       std::string DG = std::string(".") + ChipDevGlobalArgPrefix;
       std::string AF = std::string(".") + ChipArgFieldPrefix;
+      std::string LM = std::string(".") + ChipVulkanLocalMemPrefix;
       if (N.compare(P, DG.size(), DG) == 0) {
         Args[ArgNo].Kind = SPVTypeKind::DeviceGlobal;
         Args[ArgNo].DevGlobalName = N.substr(P + DG.size());
+      } else if (N.compare(P, LM.size(), LM) == 0) {
+        Args[ArgNo].Kind = SPVTypeKind::DeviceGlobal;
+        Args[ArgNo].DevGlobalName = N.substr(P + 1);
       } else if (N.compare(P, AF.size(), AF) == 0) {
         // Bound like a device global, from a pointer the client passes.
         Args[ArgNo].Kind = SPVTypeKind::DeviceGlobal;

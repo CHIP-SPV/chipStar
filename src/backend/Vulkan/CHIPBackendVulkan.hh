@@ -77,6 +77,8 @@ struct VulkanStorageBufferArg {
   /// field's byte offset.
   int32_t FieldArg = -1;
   uint32_t FieldOffset = 0;
+  /// The hidden buffer of the kernel's large private arrays; the queue binds it.
+  bool LocalMem = false;
 };
 
 struct VulkanPushConstantArg {
@@ -96,6 +98,9 @@ struct VulkanKernelReflection {
   /// Binding of the storage buffer the POD arguments are read from instead of
   /// push constants, or -1.
   int32_t PodBufferBinding = -1;
+  /// Bytes of private arrays per invocation, and the binding of their buffer.
+  uint32_t LocalMemBytes = 0;
+  int32_t LocalMemBinding = -1;
   uint32_t pushConstantRangeSize() const {
     return PodBufferBinding >= 0 ? 0 : PushConstantBlockSize;
   }
@@ -475,6 +480,15 @@ class CHIPQueueVulkan : public chipstar::Queue {
   VkDescriptorPool DescPool_ = VK_NULL_HANDLE;
   /// Full pools with the timeline value after which their sets are unused.
   std::vector<std::pair<VkDescriptorPool, uint64_t>> RetiredDescPools_;
+
+  /// Backs the private arrays moved out of kernels, for the largest grid so
+  /// far; a replaced buffer is freed after the timeline value it records.
+  struct LocalMemBuffer {
+    VkBuffer Buffer = VK_NULL_HANDLE;
+    VmaAllocation Allocation = VK_NULL_HANDLE;
+    VkDeviceSize Size = 0;
+  } LocalMem_;
+  std::vector<std::pair<LocalMemBuffer, uint64_t>> RetiredLocalMem_;
 
   /// Ring of command buffers, one per enqueued operation; RingCapacity_ is the
   /// initial size.
