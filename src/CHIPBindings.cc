@@ -3855,7 +3855,7 @@ static inline hipError_t hipStreamSynchronizeInternal(hipStream_t Stream) {
     for (auto Q : Dev->getQueuesNoLock())
       if (Q->getQueueFlags().isBlocking() && !Q->isEmptyQueue())
         Q->finish();
-    auto *PT = chipstar::Device::PerThreadDefaultQueue.get();
+    auto *PT = chipstar::Device::getLivePerThreadQueue();
     if (PT && PT->getDevice() == Dev && !PT->isEmptyQueue())
       PT->finish();
   }
