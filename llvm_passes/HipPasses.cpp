@@ -3238,6 +3238,15 @@ public:
         Type *T = uniformType(Accesses, Total, DL);
         if (!T)
           continue;
+        // WORKAROUND(CHIP-SPV/chipStar#2618, no Mesa report): ANV on Xe2 mixes
+        // lanes on 64-bit private accesses; move them as two 32-bit halves.
+        if ((T->isIntegerTy(64) || T->isDoubleTy()) &&
+            all_of(Accesses, [](Instruction *I) {
+              auto *L = dyn_cast<LoadInst>(I);
+              auto *S = dyn_cast<StoreInst>(I);
+              return L ? L->isSimple() : S && S->isSimple();
+            }))
+          T = Type::getInt32Ty(M.getContext());
         auto *ArrTy = ArrayType::get(T, Total / DL.getTypeAllocSize(T));
         auto *NewAI = new AllocaInst(ArrTy, AI->getAddressSpace(), "",
                                      AI->getIterator());
