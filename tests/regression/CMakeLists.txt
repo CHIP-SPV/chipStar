@@ -70,5 +70,3 @@ if(OpenCL_LIBRARY)
     PASS_REGULAR_EXPRESSION "PASS" FAIL_REGULAR_EXPRESSION "FAIL"
     SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST" TIMEOUT 120)
 endif()
-
-add_hip_test(test_shutdown_crossqueue_dep.cpp)

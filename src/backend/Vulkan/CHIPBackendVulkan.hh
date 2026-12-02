@@ -633,10 +633,6 @@ public:
   CHIPBackendVulkan();
   virtual ~CHIPBackendVulkan() override;
 
-  /// Set by uninitialize(); queue destructors running later in other threads
-  /// then skip Vulkan calls on the device being destroyed.
-  static std::atomic<bool> ShuttingDown_;
-  static std::recursive_mutex TeardownMtx_;
 
   virtual chipstar::ExecItem *createExecItem(dim3 GridDim, dim3 BlockDim,
                                              size_t SharedMem,
@@ -646,7 +642,8 @@ public:
   virtual void initializeImpl() override;
   virtual void initializeFromNative(const uintptr_t *NativeHandles,
                                     int NumHandles) override;
-  virtual void uninitialize() override;
+  // Unreachable: ReqNumHandles() refuses hipInitFromNativeHandles.
+  virtual void uninitialize() override {}
   virtual chipstar::Queue *createCHIPQueue(chipstar::Device *ChipDev) override;
   virtual std::shared_ptr<chipstar::Event>
   createEventShared(chipstar::Context *ChipCtx, chipstar::EventFlags Flags,

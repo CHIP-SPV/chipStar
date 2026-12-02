@@ -2853,22 +2853,10 @@ CHIPQueueVulkan::CHIPQueueVulkan(chipstar::Device *ChipDevice,
 }
 
 CHIPQueueVulkan::~CHIPQueueVulkan() {
-  // A detached thread's queue can be destroyed after uninitialize() has
-  // destroyed the VkDevice; then leak the handles to process exit.
-  std::lock_guard<std::recursive_mutex> TeardownLock(
-      CHIPBackendVulkan::TeardownMtx_);
-
   VkDevice Dev =
       ChipDevice_ ? ChipDevice_->getLogicalDevice() : VK_NULL_HANDLE;
   if (Dev == VK_NULL_HANDLE)
     return;
-  if (CHIPBackendVulkan::ShuttingDown_.load(std::memory_order_acquire)) {
-    FinishFence_ = VK_NULL_HANDLE;
-    TimelineSemaphore_ = VK_NULL_HANDLE;
-    CommandPool_ = VK_NULL_HANDLE;
-    DescPool_ = VK_NULL_HANDLE;
-    return;
-  }
 
   VkQueue Q = ChipDevice_->getComputeQueue();
   if (Q != VK_NULL_HANDLE) {
@@ -3032,13 +3020,13 @@ struct VulkanPendingStaging {
 };
 
 inline std::mutex &i8StagingMtx() {
-  // Never destroyed: the device destructor locks it from exit handlers.
+  // Never destroyed: exit handlers still lock it.
   static auto *Mtx = new std::mutex;
   return *Mtx;
 }
 
 inline std::list<VulkanPendingStaging> &i8PendingStagings() {
-  // Never destroyed: the device destructor drains it from exit handlers.
+  // Never destroyed: exit handlers still drain it.
   static auto *List = new std::list<VulkanPendingStaging>;
   return *List;
 }
@@ -4530,8 +4518,6 @@ std::shared_ptr<chipstar::Event> CHIPQueueVulkan::submitWithEvent(
 // CHIPBackendVulkan
 // ============================================================================
 
-std::atomic<bool> CHIPBackendVulkan::ShuttingDown_{false};
-std::recursive_mutex CHIPBackendVulkan::TeardownMtx_;
 CHIPBackendVulkan::CHIPBackendVulkan() = default;
 
 CHIPBackendVulkan::~CHIPBackendVulkan() {
@@ -4540,7 +4526,6 @@ CHIPBackendVulkan::~CHIPBackendVulkan() {
     LOCK(EventsMtx);
     Events.clear();
   }
-  // In case uninitialize() was not called.
   if (DebugMessenger_ != VK_NULL_HANDLE && Instance_ != VK_NULL_HANDLE) {
     auto Destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
         vkGetInstanceProcAddr(Instance_, "vkDestroyDebugUtilsMessengerEXT"));
@@ -4563,7 +4548,8 @@ chipstar::ExecItem *CHIPBackendVulkan::createExecItem(dim3 GridDim,
 
 std::string CHIPBackendVulkan::getDefaultJitFlags() { return std::string(); }
 
-int CHIPBackendVulkan::ReqNumHandles() { return 4; }
+// Negative: native handles are not supported.
+int CHIPBackendVulkan::ReqNumHandles() { return -1; }
 
 void CHIPBackendVulkan::initializeImpl() {
   logTrace("CHIPBackendVulkan Initialize");
@@ -4765,58 +4751,6 @@ void CHIPBackendVulkan::initializeFromNative(const uintptr_t * /*NH*/,
       hipErrorNotSupported);
 }
 
-void CHIPBackendVulkan::uninitialize() {
-  logTrace("CHIPBackendVulkan::uninitialize");
-
-  // Detached threads may still be in HIP calls using the VkDevice.
-  waitForThreadExit();
-
-  // Flag before locking, so a queue destructor waiting on the lock sees it.
-  ShuttingDown_.store(true, std::memory_order_release);
-  // Before the lock: a draining callback may destroy a stream.
-  if (EventMonitor_) {
-    {
-      LOCK(EventMonitor_->EventMonitorMtx);
-      EventMonitor_->Stop = true;
-    }
-    EventMonitor_->join();
-    EventMonitor_ = nullptr;
-  }
-
-  std::lock_guard<std::recursive_mutex> TeardownLock(TeardownMtx_);
-
-  // Fences of events only Events holds go back to the pool before devices go.
-  // Release outside EventsMtx: ~CHIPEventVulkan can wait on a fence.
-  chipstar::SharedEventVector Tracked;
-  {
-    LOCK(EventsMtx);
-    Tracked.swap(Events);
-  }
-  for (size_t I = Tracked.size(); I-- > 0;)
-    if (Tracked[I].use_count() == 1)
-      Tracked[I].reset();
-
-  // Devices go before the VkInstance; ~Backend deletes the contexts.
-  for (auto *Ctx : ChipContexts) {
-    if (auto *Dev = Ctx ? Ctx->getDevice() : nullptr) {
-      delete Dev;
-      Ctx->setDevice(nullptr);
-    }
-  }
-
-  if (DebugMessenger_ != VK_NULL_HANDLE && Instance_ != VK_NULL_HANDLE) {
-    auto Destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
-        vkGetInstanceProcAddr(Instance_, "vkDestroyDebugUtilsMessengerEXT"));
-    if (Destroy)
-      Destroy(Instance_, DebugMessenger_, nullptr);
-    DebugMessenger_ = VK_NULL_HANDLE;
-  }
-  if (Instance_ != VK_NULL_HANDLE) {
-    vkDestroyInstance(Instance_, nullptr);
-    Instance_ = VK_NULL_HANDLE;
-  }
-}
-
 chipstar::Queue *
 CHIPBackendVulkan::createCHIPQueue(chipstar::Device *ChipDev) {
   return new CHIPQueueVulkan(ChipDev, chipstar::QueueFlags(), /*Priority=*/0);
@@ -4844,9 +4778,7 @@ chipstar::CallbackData *
 CHIPBackendVulkan::createCallbackData(hipStreamCallback_t Callback,
                                       void *UserData,
                                       chipstar::Queue *ChipQ) {
-  // No new callbacks in teardown, so the monitor's drain ends.
-  if (Callback == nullptr || ChipQ == nullptr ||
-      ShuttingDown_.load(std::memory_order_acquire))
+  if (Callback == nullptr || ChipQ == nullptr)
     return nullptr;
   return new CHIPCallbackDataVulkan(Callback, UserData, ChipQ);
 }

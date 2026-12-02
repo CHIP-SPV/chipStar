@@ -101,13 +101,13 @@ __attribute__((constructor(101))) static void chipEnableNeoLargeAlloc() {
 // programming manual.
 thread_local hipError_t CHIPTlsLastError = hipSuccess;
 
-// Uninitializes the backend when the application exits.
+// Stops the backend when the application exits.
 void __attribute__((destructor)) uninitializeBackend() {
-  // Generally, __hipUnregisterFatBinary would uninitialize the
+  // Generally, __hipUnregisterFatBinary would stop the
   // backend when it finishes unregistration of all modules. However,
   // there won't be hip(Un)registerFatBinary() calls if the HIP
   // program does not have embedded kernels. This makes sure we
-  // uninitialize the backend at exit.
+  // stop the backend at exit.
   if (Backend && CHIPNumRegisteredFatBinaries == 0)
     CHIPUninitialize();
 }
@@ -253,8 +253,7 @@ void CHIPUninitializeCallOnce() {
         logError("Queue sync at exit failed: {}", Err.getMsgStr());
       }
     };
-    // Synchronize all devices before cleanup to ensure any pending operations
-    // (especially JIT compilation) complete before tearing down resources
+    // Synchronize all devices so pending operations complete before exit.
     for (auto Dev : Backend->getDevices()) {
       // Sync all user queues
       {
@@ -285,19 +284,11 @@ void CHIPUninitializeCallOnce() {
       // #1439.
     }
 
-    // call deallocateDeviceVariables on all devices.
-
-    for (auto Dev : Backend->getDevices()) {
-      Dev->deallocateDeviceVariables();
-    }
-
-    // Exit has no caller to report to; the OS reclaims what a failed teardown leaves.
+    // Exit has no caller to report to.
     try {
-      Backend->uninitialize();
-      delete Backend;
-      Backend = nullptr;
+      Backend->stopAtExit();
     } catch (CHIPError &Err) {
-      logError("Backend uninitialize failed at exit: {}", Err.getMsgStr());
+      logError("Backend stop failed at exit: {}", Err.getMsgStr());
     }
   }
 }
@@ -309,6 +300,11 @@ extern void CHIPUninitialize() {
 extern hipError_t CHIPReinitialize(const uintptr_t *NativeHandles,
                                    int NumHandles) {
   logDebug("CHIPDriver REInitialize");
+
+  // Before the teardown, so the refusal leaves the backend usable.
+  if (Backend && Backend->ReqNumHandles() < 0)
+    CHIPERR_LOG_AND_THROW("This backend does not support native handles",
+                          hipErrorNotSupported);
 
   // chipstar::Kernel compilation may have already taken place so we need save
   // these modules and pass them to re-initialization function
