@@ -1491,7 +1491,7 @@ public:
         continue;
       StringRef Op = N.take_until([](char Ch) { return Ch == '_'; });
       StringRef Ty = N.substr(N.rfind('_') + 1);
-      bool Float = Ty.starts_with("f"), Signed = Ty == "i" || Ty == "l";
+      bool Float = Ty.starts_with("f"), Signed = Ty == "i";
       std::optional<AtomicRMWInst::BinOp> RMW;
       if (Op == "add")
         RMW = Float ? AtomicRMWInst::FAdd : AtomicRMWInst::Add;
