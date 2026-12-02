@@ -1427,6 +1427,24 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
          I += Words[I] >> 16)
       if ((Words[I] & 0xffff) == 54 /*OpFunction*/ && (Words[I] >> 16) >= 5)
         Words[I + 3] &= ~2u /*DontInline*/;
+    // Kernels whose interface lists the NumWorkgroups built-in.
+    uint32_t NumWorkgroupsId = 0;
+    for (size_t I = 5; I < Words.size() && (Words[I] >> 16);
+         I += Words[I] >> 16)
+      if ((Words[I] & 0xffff) == 71 /*OpDecorate*/ && (Words[I] >> 16) == 4 &&
+          Words[I + 2] == 11 /*BuiltIn*/ &&
+          Words[I + 3] == 24 /*NumWorkgroups*/)
+        NumWorkgroupsId = Words[I + 1];
+    for (size_t I = 5; NumWorkgroupsId && I < Words.size() && (Words[I] >> 16);
+         I += Words[I] >> 16) {
+      if ((Words[I] & 0xffff) != 15 /*OpEntryPoint*/)
+        continue;
+      const char *Name = reinterpret_cast<const char *>(&Words[I + 3]);
+      const uint32_t *Ids = &Words[I + 3] + strlen(Name) / 4 + 1;
+      const uint32_t *End = &Words[I] + (Words[I] >> 16);
+      if (std::find(Ids, End, NumWorkgroupsId) != End)
+        NumWorkgroupsKernels_.insert(Name);
+    }
     VkShaderModuleCreateInfo Ci{};
     Ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     Ci.codeSize = Words.size() * sizeof(uint32_t);
@@ -1737,6 +1755,8 @@ VkPipeline CHIPModuleVulkan::getOrCreatePipeline(const std::string &KernelName,
 
   VkComputePipelineCreateInfo Ci{};
   Ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+  if (ChipDevice_->slicesLaunches())
+    Ci.flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
   Ci.stage = Stage;
   Ci.layout = PLayout;
   Ci.basePipelineHandle = VK_NULL_HANDLE;
@@ -3802,68 +3822,121 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     vkUpdateDescriptorSets(Device, static_cast<uint32_t>(Writes.size()),
                            Writes.data(), 0, nullptr);
 
-  VkCommandBuffer Cmd = acquireCmdBuffer();
-  if (Cmd == VK_NULL_HANDLE)
-    CHIPERR_LOG_AND_THROW(
-        "CHIPQueueVulkan::launchImpl: acquireCmdBuffer returned null",
-        hipErrorTbd);
-
-  VkCommandBufferBeginInfo BeginInfo{};
-  BeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  BeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  if (vkBeginCommandBuffer(Cmd, &BeginInfo) != VK_SUCCESS)
-    CHIPERR_LOG_AND_THROW("vkBeginCommandBuffer failed in launchImpl",
-                          hipErrorTbd);
-
-  vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
-  vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, PLLayout,
-                          /*firstSet=*/0, 1, &DescSet,
-                          /*dynamicOffsetCount=*/0, nullptr);
-
-  if (PodBuf != VK_NULL_HANDLE && !PCBlob.empty()) {
-    // All queues share one VkQueue, so the barriers order this update after
-    // every earlier dispatch reading the buffer and before this one.
-    VkMemoryBarrier MB{};
-    MB.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    MB.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    MB.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &MB, 0, nullptr,
-                         0, nullptr);
-    vkCmdUpdateBuffer(Cmd, PodBuf, 0, PCBlob.size(), PCBlob.data());
-    MB.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    MB.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &MB, 0,
-                         nullptr, 0, nullptr);
-  } else if (Refl->PushConstantBlockSize > 0 && !PCBlob.empty()) {
-    const uint32_t PCSize =
-        std::min<uint32_t>(Refl->PushConstantBlockSize,
-                           static_cast<uint32_t>(PCBlob.size()));
-    vkCmdPushConstants(Cmd, PLLayout, VK_SHADER_STAGE_COMPUTE_BIT,
-                       /*offset=*/0, PCSize, PCBlob.data());
+  // The amdgpu and xe drivers reset the GPU when one submit runs for seconds,
+  // so a large grid goes in several. NumWorkgroups would report a slice, not
+  // the grid.
+  dim3 Step = Grid;
+  const uint64_t BlockThreads = uint64_t(Block.x) * Block.y * Block.z;
+  uint64_t ProbeValue = 0; // Timeline value of the slice being timed.
+  std::chrono::steady_clock::time_point ProbeTime;
+  if (ChipDevice_->slicesLaunches() && !Module->usesNumWorkgroups(KernelName)) {
+    uint64_t Blocks =
+        std::max<uint64_t>(1, Kernel->getSliceThreads() / BlockThreads);
+    Step.x = std::min<uint64_t>(Grid.x, Blocks);
+    Blocks = std::max<uint64_t>(1, Blocks / Step.x);
+    Step.y = std::min<uint64_t>(Grid.y, Blocks);
+    Step.z = std::min<uint64_t>(Grid.z, std::max<uint64_t>(1, Blocks / Step.y));
   }
+  std::shared_ptr<chipstar::Event> LaunchEvent;
+  for (uint32_t Z = 0; Z < Grid.z; Z += Step.z)
+    for (uint32_t Y = 0; Y < Grid.y; Y += Step.y)
+      for (uint32_t X = 0; X < Grid.x; X += Step.x) {
+        // Resize by how long a slice took from submit to done.
+        uint64_t Done = 0;
+        vkGetSemaphoreCounterValue(Device, TimelineSemaphore_, &Done);
+        if (ProbeValue && Done >= ProbeValue) {
+          auto Took = std::chrono::steady_clock::now() - ProbeTime;
+          uint64_t Threads = uint64_t(Step.x) * Step.y * Step.z * BlockThreads;
+          if (Took < std::chrono::milliseconds(10)) {
+            if (Step.x < Grid.x)
+              Step.x = std::min<uint64_t>(Grid.x, uint64_t(Step.x) * 2);
+            else if (X == 0 && Step.y < Grid.y)
+              Step.y = std::min<uint64_t>(Grid.y, uint64_t(Step.y) * 2);
+            else if (X == 0 && Y == 0 && Step.y == Grid.y)
+              Step.z = std::min<uint64_t>(Grid.z, uint64_t(Step.z) * 2);
+          } else if (Took > std::chrono::milliseconds(100) &&
+                     Threads / 2 >= ChipVulkanMaxThreadsPerSubmit) {
+            // A step above 1 in y or z means the lower ones span the grid.
+            uint32_t &S = Step.z > 1 ? Step.z : Step.y > 1 ? Step.y : Step.x;
+            S = std::max(1u, S / 2);
+          }
+          Kernel->setSliceThreads(uint64_t(Step.x) * Step.y * Step.z *
+                                  BlockThreads);
+          ProbeValue = 0;
+        }
+        // Later slices take a new command buffer, not a wait for a free one.
+        VkCommandBuffer Cmd =
+            acquireCmdBuffer(/*NoWait=*/LaunchEvent != nullptr);
+        if (Cmd == VK_NULL_HANDLE)
+          CHIPERR_LOG_AND_THROW(
+              "CHIPQueueVulkan::launchImpl: acquireCmdBuffer returned null",
+              hipErrorTbd);
 
-  vkCmdDispatch(Cmd, Grid.x, Grid.y, Grid.z);
+        VkCommandBufferBeginInfo BeginInfo{};
+        BeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        BeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (vkBeginCommandBuffer(Cmd, &BeginInfo) != VK_SUCCESS)
+          CHIPERR_LOG_AND_THROW("vkBeginCommandBuffer failed in launchImpl",
+                                hipErrorTbd);
 
-  // A fence or semaphore wait does not make device writes visible to the host.
-  VkMemoryBarrier HostMB{};
-  HostMB.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  HostMB.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-  HostMB.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-  vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                       VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &HostMB, 0, nullptr,
-                       0, nullptr);
+        vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
+        vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, PLLayout,
+                                /*firstSet=*/0, 1, &DescSet,
+                                /*dynamicOffsetCount=*/0, nullptr);
 
-  if (vkEndCommandBuffer(Cmd) != VK_SUCCESS)
-    CHIPERR_LOG_AND_THROW("vkEndCommandBuffer failed in launchImpl",
-                          hipErrorTbd);
+        if (PodBuf != VK_NULL_HANDLE && !PCBlob.empty()) {
+          // All queues share one VkQueue, so the barriers order this update
+          // after every earlier dispatch reading the buffer and before this
+          // one.
+          VkMemoryBarrier MB{};
+          MB.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+          MB.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+          MB.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+          vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &MB, 0,
+                               nullptr, 0, nullptr);
+          vkCmdUpdateBuffer(Cmd, PodBuf, 0, PCBlob.size(), PCBlob.data());
+          MB.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+          MB.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+          vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &MB,
+                               0, nullptr, 0, nullptr);
+        } else if (Refl->PushConstantBlockSize > 0 && !PCBlob.empty()) {
+          const uint32_t PCSize =
+              std::min<uint32_t>(Refl->PushConstantBlockSize,
+                                 static_cast<uint32_t>(PCBlob.size()));
+          vkCmdPushConstants(Cmd, PLLayout, VK_SHADER_STAGE_COMPUTE_BIT,
+                             /*offset=*/0, PCSize, PCBlob.data());
+        }
 
-  IsEmptyQueue_.store(false);
+        vkCmdDispatchBase(Cmd, X, Y, Z, std::min(Step.x, Grid.x - X),
+                          std::min(Step.y, Grid.y - Y),
+                          std::min(Step.z, Grid.z - Z));
 
-  std::vector<std::shared_ptr<chipstar::Event>> NoWaits;
-  std::shared_ptr<chipstar::Event> LaunchEvent =
-      submitWithEvent(Cmd, NoWaits);
+        // A fence or semaphore wait does not make device writes visible to the
+        // host.
+        VkMemoryBarrier HostMB{};
+        HostMB.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        HostMB.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        HostMB.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &HostMB, 0,
+                             nullptr, 0, nullptr);
+
+        if (vkEndCommandBuffer(Cmd) != VK_SUCCESS)
+          CHIPERR_LOG_AND_THROW("vkEndCommandBuffer failed in launchImpl",
+                                hipErrorTbd);
+
+        IsEmptyQueue_.store(false);
+
+        std::vector<std::shared_ptr<chipstar::Event>> NoWaits;
+        LaunchEvent = submitWithEvent(Cmd, NoWaits);
+        if (!ProbeValue) {
+          std::lock_guard<std::mutex> Lock(QueueOpMtx_);
+          ProbeValue = TimelineValue_;
+          ProbeTime = std::chrono::steady_clock::now();
+        }
+      }
   if (LaunchEvent)
     LaunchEvent->Msg = "KernelLaunch";
   return LaunchEvent;
@@ -4174,13 +4247,13 @@ hipError_t CHIPQueueVulkan::getBackendHandles(uintptr_t *NativeHandles,
   return hipSuccess;
 }
 
-VkCommandBuffer CHIPQueueVulkan::acquireCmdBuffer() {
+VkCommandBuffer CHIPQueueVulkan::acquireCmdBuffer(bool NoWait) {
   VkCommandBuffer Cb;
   uint64_t Pending;
   {
     std::lock_guard<std::mutex> Lock(QueueOpMtx_);
     // A callback cannot wait: the slot may be gated on its own DoneValue.
-    if (InCallbackThread && RingSlotValue_[RingHead_] > 0 &&
+    if ((InCallbackThread || NoWait) && RingSlotValue_[RingHead_] > 0 &&
         TimelineSemaphore_ != VK_NULL_HANDLE) {
       auto Dev = ChipDevice_->getLogicalDevice();
       uint64_t Cur = 0;

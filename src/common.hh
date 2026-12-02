@@ -127,6 +127,9 @@ constexpr unsigned ChipVulkanLocalMemMinArrayBytes = 1024;
 /// Nothing moves above this many bytes per invocation: the buffer is sized for
 /// the whole grid, which would not fit, while other drivers' scratch does.
 constexpr unsigned ChipVulkanLocalMemMaxBytes = 16 * 1024;
+/// A Vulkan launch of more threads than this starts out split into submits of
+/// this many.
+constexpr unsigned ChipVulkanMaxThreadsPerSubmit = 1 << 16;
 /// Compile-time size of each `extern __shared__` array in Vulkan kernels; the
 /// runtime resizes it per launch with a specialization constant.
 constexpr unsigned ChipVulkanDynSharedBytes = 64 * 1024;

@@ -36,6 +36,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <set>
 #include <vector>
 
 #include <vulkan/vulkan.h>
@@ -201,6 +202,7 @@ class CHIPModuleVulkan : public chipstar::Module {
   std::unordered_map<std::string, VkPipeline> Pipelines_;
   /// Largest element of a dynamic shared array; 0 if the module has none.
   uint32_t DynSharedElemBytes_ = 0;
+  std::set<std::string> NumWorkgroupsKernels_;
   /// Each kernel's workgroup memory other than dynamic shared memory.
   std::unordered_map<std::string, uint32_t> StaticSharedBytes_;
   /// Each kernel's dynamic shared array element size.
@@ -229,6 +231,9 @@ public:
 
   /// Reflection for a kernel, or nullptr if absent.
   const VulkanKernelReflection *getReflection(const std::string &Name) const;
+  bool usesNumWorkgroups(const std::string &Kernel) const {
+    return NumWorkgroupsKernels_.count(Kernel);
+  }
 
   VkDescriptorSetLayout getOrCreateDescriptorSetLayout(const std::string &KernelName);
   VkPipelineLayout getOrCreatePipelineLayout(const std::string &KernelName);
@@ -259,6 +264,14 @@ public:
   virtual const chipstar::Module *getModule() const override;
 
   CHIPModuleVulkan *getVulkanModule() const { return Module_; }
+  /// Threads per submit of a sliced launch, as the last launch left it.
+  uint64_t getSliceThreads() const { return SliceThreads_; }
+  void setSliceThreads(uint64_t Threads) { SliceThreads_ = Threads; }
+
+private:
+  std::atomic<uint64_t> SliceThreads_{ChipVulkanMaxThreadsPerSubmit};
+
+public:
   const VulkanKernelReflection *getReflection() const { return Reflection_; }
   void bindReflection(const VulkanKernelReflection *R) { Reflection_ = R; }
 };
@@ -441,6 +454,9 @@ public:
     return FloatControls_;
   }
   uint32_t getRequiredSubgroupSize() const { return RequiredSubgroupSize_; }
+  /// NVIDIA loses the writes of every slice but the first in some kernels,
+  /// and has no submit time limit.
+  bool slicesLaunches() const { return Properties_.vendorID != 0x10de; }
   VmaAllocator getAllocator() const { return Allocator_; }
   std::mutex &getSubmitMtx() const { return SubmitMtx_; }
   VkPipelineCache getPipelineCache() const { return PipelineCache_; }
@@ -578,7 +594,7 @@ public:
   uint64_t getTimelineValue() const { return TimelineValue_; }
 
   /// The next ring command buffer; the caller begins it.
-  VkCommandBuffer acquireCmdBuffer();
+  VkCommandBuffer acquireCmdBuffer(bool NoWait = false);
 
   /// Submits Buf after EventsToWaitFor; returns its completion event.
   std::shared_ptr<chipstar::Event> submitWithEvent(
