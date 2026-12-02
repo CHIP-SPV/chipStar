@@ -1601,8 +1601,12 @@ void CL_CALLBACK pfn_notify(cl_event Event, cl_int CommandExecStatus,
   if (Cbo->Callback == nullptr)
     return;
   
+  // Usually a driver thread: the callback's HIP calls at exit must not be held.
+  bool WasFast = failsFastAtExit();
+  failsFastAtExit() = true;
   // Execute the user's callback
   Cbo->Callback(Cbo->Stream, Cbo->clStatus, Cbo->UserData);
+  failsFastAtExit() = WasFast;
   
   // Workaround for Intel Data Center GPU Max OpenCL driver bug:
   // User events (clSetUserEventStatus) don't properly wake up waiting barriers

@@ -135,13 +135,11 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
 endif()
 # The interposers rely on ELF symbol interposition, so native Vulkan on ELF only.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV OR APPLE)
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2263VulkanCallbackTeardownHang.hip
-    TestFix2231VulkanEventFreedContext.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2263VulkanCallbackTeardownHang.hip)
 endif()
-# Native Vulkan only: its lowering of division, and the #2264 teardown path.
+# Native Vulkan only: its lowering of division.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFloatDivisionRounding.hip
-    TestFix2264VulkanTimeoutPrintfRelock.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFloatDivisionRounding.hip)
   # Exhausts the native Vulkan command buffer ring from a stream callback.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2313VulkanCallbackManySubmits.hip)
   # Native Vulkan only: it exercises that queue's waits on submitted work.
@@ -165,11 +163,6 @@ endif()
 if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS AND NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestPointerSelection.hip
     TestSharedFloatAtomicAdd.hip)
-endif()
-# Stall a Vulkan call through an exported interposer; Apple has no symbol interposition.
-if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV OR APPLE)
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2307VulkanTimeoutSyncLockOrder.hip
-    TestFix2337VulkanTimeoutCopyLockOrder.hip)
 endif()
 # Native Vulkan only: its lowering of shared float atomics.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
@@ -217,10 +210,6 @@ target_link_libraries(TestFix2334VulkanFailedRecordSlot ${CMAKE_DL_LIBS})
 # Exports its vkCreatePipelineCache interposers so libCHIP binds to them.
 set_target_properties(TestFix2164VulkanFailedModuleLeak PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2164VulkanFailedModuleLeak ${CMAKE_DL_LIBS})
-if(TARGET TestFix2337VulkanTimeoutCopyLockOrder)
-  set_target_properties(TestFix2337VulkanTimeoutCopyLockOrder PROPERTIES ENABLE_EXPORTS ON)
-  target_link_libraries(TestFix2337VulkanTimeoutCopyLockOrder ${CMAKE_DL_LIBS})
-endif()
 # Exports its clFinish interposer so libCHIP binds to it.
 set_target_properties(TestFix2243OpenCLExitFinishError PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2243OpenCLExitFinishError ${CMAKE_DL_LIBS})
@@ -229,23 +218,12 @@ set_tests_properties(TestFix2243OpenCLExitFinishError PROPERTIES PASS_REGULAR_EX
 # Exports its vkQueueSubmit interposer so libCHIP binds to it.
 set_target_properties(TestFix2273VulkanFailedSubmitTimeline PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2273VulkanFailedSubmitTimeline ${CMAKE_DL_LIBS})
-if(TARGET TestFix2307VulkanTimeoutSyncLockOrder)
-  set_target_properties(TestFix2307VulkanTimeoutSyncLockOrder PROPERTIES ENABLE_EXPORTS ON)
-  target_link_libraries(TestFix2307VulkanTimeoutSyncLockOrder ${CMAKE_DL_LIBS})
-endif()
 set_target_properties(TestFix2257VulkanOrphanedStaging PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2257VulkanOrphanedStaging ${CMAKE_DL_LIBS})
 if(CHIP_USE_NATIVE_VULKAN_SPIRV AND NOT APPLE)
   set_target_properties(TestFix2263VulkanCallbackTeardownHang PROPERTIES ENABLE_EXPORTS ON)
   target_link_libraries(TestFix2263VulkanCallbackTeardownHang ${CMAKE_DL_LIBS})
 endif()
-if(CHIP_USE_NATIVE_VULKAN_SPIRV AND NOT APPLE)
-  set_target_properties(TestFix2231VulkanEventFreedContext PROPERTIES ENABLE_EXPORTS ON)
-  target_link_libraries(TestFix2231VulkanEventFreedContext ${CMAKE_DL_LIBS})
-endif()
-# Exports its Vulkan interposers so libCHIP binds to them.
-set_target_properties(TestFix2242VulkanLostDeviceStagingLeak PROPERTIES ENABLE_EXPORTS ON)
-target_link_libraries(TestFix2242VulkanLostDeviceStagingLeak ${CMAKE_DL_LIBS})
 # Exports its vkGetFenceStatus interposers so libCHIP binds to them.
 set_target_properties(TestFix2214VulkanMonitorHardError PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2214VulkanMonitorHardError ${CMAKE_DL_LIBS})

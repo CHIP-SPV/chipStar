@@ -383,6 +383,8 @@ public:
 
   static void *monitorWrapper(void *Arg) {
     auto Monitor = (chipstar::EventMonitor *)Arg;
+    // Exit joins this thread, so a callback's HIP call must not be held.
+    failsFastAtExit() = true;
     Monitor->monitor();
     return 0;
   }
@@ -397,10 +399,10 @@ public:
   }
 
   void stop() {
-    LOCK(EventMonitorMtx) // Lock the mutex to ensure that the thread is not
-                          // executing the monitor function
-    logDebug("Stopping chipstar::Event Monitor Thread");
-    Stop = true;
+    {
+      LOCK(EventMonitorMtx); // chipstar::EventMonitor::Stop
+      Stop = true;
+    }
     join();
   }
 };
@@ -1458,7 +1460,10 @@ public:
   chipstar::Queue *LegacyDefaultQueue;
   // Note: On macOS, inline static thread_local has issues with TLS wrapper
   // symbol export in shared libraries. Define in CHIPBackend.cc instead.
-  static thread_local std::unique_ptr<chipstar::Queue>
+  struct ThreadQueueDeleter {
+    void operator()(chipstar::Queue *Q) const;
+  };
+  static thread_local std::unique_ptr<chipstar::Queue, ThreadQueueDeleter>
       PerThreadDefaultQueue;
   enum class PerThreadQueueState { NotCreated, Live, Destroyed };
   static thread_local PerThreadQueueState PerThreadState;
@@ -1771,7 +1776,6 @@ public:
   void prepareDeviceVariables(HostPtr Ptr);
   void registerModuleVariables(chipstar::Module *Module, const SPVModule *SrcMod);
   void invalidateDeviceVariables();
-  void deallocateDeviceVariables();
 
   bool hasUnifiedVirtualAddressing() const {
     auto AttrUA = getAttr(hipDeviceAttributeUnifiedAddressing);
@@ -2081,6 +2085,9 @@ public:
    *
    */
   virtual void uninitialize() = 0;
+  /// Process exit: refuses new HIP calls, waits for those in progress and stops
+  /// the monitor thread. Nothing is destroyed; the OS reclaims it.
+  void stopAtExit();
 
   /**
    * @brief Wait for all per-thread queues to finish

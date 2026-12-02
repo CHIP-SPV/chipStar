@@ -1,4 +1,4 @@
-// https://github.com/CHIP-SPV/chipStar/issues/2243: a clFinish error in uninitialize must not terminate at exit.
+// https://github.com/CHIP-SPV/chipStar/issues/2243: a clFinish error must not terminate at exit.
 #include <hip/hip_runtime.h>
 #include <cstdio>
 #include <dlfcn.h>
@@ -7,25 +7,18 @@
 static bool Armed = false;
 static bool Injected = false;
 static int Hits = 0;
-// Plain pointer: exe statics with destructors are gone before libCHIP's destructor runs.
-static void *First;
 
-// CHIPUninitializeCallOnce finishes each queue once, uninitialize repeats it: fail the repeat.
 extern "C" int clFinish(void *Q) {
   static auto Real = (int (*)(void *))dlsym(RTLD_NEXT, "clFinish");
   Hits++;
   if (Armed) {
-    if (!First) {
-      First = Q;
-    } else if (Q == First) {
-      Injected = true;
-      return -5; // CL_OUT_OF_RESOURCES
-    }
+    Injected = true;
+    return -5; // CL_OUT_OF_RESOURCES
   }
   return Real(Q);
 }
 
-// Runs after the atexit module destructor reaches uninitialize, before libCHIP's destructor.
+// Runs after the atexit module destructor finishes the queues, before libCHIP's destructor.
 __attribute__((destructor)) static void CheckInjected() {
   if (Armed && !Injected) {
     printf("no clFinish error was injected\n");

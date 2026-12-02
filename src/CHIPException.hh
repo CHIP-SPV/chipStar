@@ -41,6 +41,7 @@
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <atomic>
+#include <unistd.h>
 
 class CHIPError {
   std::string Msg_;
@@ -107,7 +108,51 @@ inline void trackThreadEntry() {
   }
 }
 
-#define CHIP_TRY try { trackThreadEntry();
+// Set at process exit: HIP calls fail from then on.
+extern std::atomic<bool> ChipExiting;
+// HIP calls in progress; exit waits for them to return.
+extern std::atomic<int> ChipCallsInFlight;
+
+// The thread running exit, or one whose call was already held.
+inline bool &failsFastAtExit() {
+  thread_local bool Fast = false;
+  return Fast;
+}
+
+// Another thread's call is held first, for longer than exit waits: the process
+// normally ends meanwhile, so a thread that outlives main() never sees the error.
+[[noreturn]] inline void refuseAtExit(bool Hold) {
+  if (Hold && !failsFastAtExit()) {
+    failsFastAtExit() = true;
+    for (unsigned Left = 120; Left;)
+      Left = sleep(Left);
+  }
+  throw CHIPError("chipStar is shutting down", hipErrorNotInitialized);
+}
+
+struct ApiCall {
+  // How many of them are this thread's: exit can start inside a HIP call.
+  static int &depth() {
+    thread_local int Depth = 0;
+    return Depth;
+  }
+  // Counted before the check, so exit either sees the call or the call sees exit.
+  explicit ApiCall(bool RefuseAtExit = false) {
+    ++ChipCallsInFlight;
+    if (RefuseAtExit && ChipExiting) {
+      --ChipCallsInFlight;
+      // A nested call would be held with its outer call still in flight.
+      refuseAtExit(depth() == 0);
+    }
+    ++depth();
+  }
+  ~ApiCall() {
+    --depth();
+    --ChipCallsInFlight;
+  }
+};
+
+#define CHIP_TRY try { ApiCall InFlight_(true); trackThreadEntry();
 #define CHIP_CATCH                                                             \
   }                                                                            \
   catch (CHIPError _status) {                                                  \

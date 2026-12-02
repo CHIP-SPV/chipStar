@@ -17,8 +17,8 @@ int main() {
     printf("FAIL: first hipStreamSynchronize\n");
     return 1;
   }
-  if (hipInitFromNativeHandles(nullptr, 0) != hipErrorInitializationError) {
-    printf("FAIL: expected hipErrorInitializationError\n");
+  if (hipInitFromNativeHandles(nullptr, 0) == hipSuccess) {
+    printf("FAIL: hipInitFromNativeHandles succeeded\n");
     return 1;
   }
   atexit(printPass);

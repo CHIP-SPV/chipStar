@@ -27,7 +27,16 @@
 #include <utility>
 
 // Definition of thread_local static member (required when not using 'inline')
-thread_local std::unique_ptr<chipstar::Queue> chipstar::Device::PerThreadDefaultQueue;
+thread_local std::unique_ptr<chipstar::Queue, chipstar::Device::ThreadQueueDeleter>
+    chipstar::Device::PerThreadDefaultQueue;
+
+// A thread ending at exit must not race the driver's own exit handlers: exit
+// waits for a destructor already running and later ones leak.
+void chipstar::Device::ThreadQueueDeleter::operator()(chipstar::Queue *Q) const {
+  ApiCall InFlight;
+  if (!ChipExiting)
+    delete Q;
+}
 
 // Trivially destructible, so it stays readable after PerThreadDefaultQueue's TLS
 // destructor ran. Destroyed keeps the getter from recreating the queue at exit
@@ -44,6 +53,8 @@ chipstar::Queue *chipstar::Device::getLivePerThreadQueue() {
 
 // Global counter for threads that have called HIP APIs
 std::atomic<int> GlobalActiveThreads{0};
+std::atomic<bool> ChipExiting{false};
+std::atomic<int> ChipCallsInFlight{0};
 
 /// Queue a kernel for retrieving information about the device variable.
 static void queueKernel(chipstar::Queue *Q, chipstar::Kernel *K,
@@ -803,8 +814,7 @@ chipstar::Queue *chipstar::Device::getPerThreadDefaultQueue() {
 chipstar::Queue *chipstar::Device::getPerThreadDefaultQueueNoLock() {
   if (PerThreadState == PerThreadQueueState::NotCreated) {
     logDebug("PerThreadDefaultQueue is null.. Creating a new queue.");
-    PerThreadDefaultQueue =
-        std::unique_ptr<chipstar::Queue>(::Backend->createCHIPQueue(this));
+    PerThreadDefaultQueue.reset(::Backend->createCHIPQueue(this));
     PerThreadDefaultQueue->setDefaultPerThreadQueue(true);
     PerThreadStreamUsed_ = true;
     PerThreadDefaultQueue.get()->PerThreadQueueForDevice = this;
@@ -1383,15 +1393,6 @@ void chipstar::Device::invalidateDeviceVariables() {
     Kv.second->invalidateDeviceVariablesNoLock();
 }
 
-void chipstar::Device::deallocateDeviceVariables() {
-  // chipstar::Device::SrcModToCompiledMod_
-  // chipstar::Module::deallocateDeviceVariablesNoLock()
-  LOCK(DeviceVarMtx); // chipstar::Device::SrcModToCompiledMod_
-  logTrace("Deallocate storage for device variables.");
-  for (auto &Kv : SrcModToCompiledMod_)
-    Kv.second->deallocateDeviceVariablesNoLock(this);
-}
-
 /// Get compiled module associated with the host pointer 'Ptr'. Return
 /// nullptr if 'Ptr' is not associated with any module.
 chipstar::Module *chipstar::Device::getOrCreateModule(HostPtr Ptr) {
@@ -1510,8 +1511,7 @@ chipstar::Module *chipstar::Device::getOrCreateModule(const SPVModule &SrcMod) {
   // compile() runs with DeviceVarMtx released. It enters the backend compiler,
   // which is free to block, throw, or terminate the process:
   // SPIRV-LLVM-Translator calls exit() from inside clBuildProgram on a module
-  // it rejects, and the atexit path that runs then takes DeviceVarMtx again in
-  // deallocateDeviceVariables() on this same thread.
+  // it rejects, and the atexit path then runs on this same thread.
   auto start = std::chrono::high_resolution_clock::now();
   chipstar::Module *Module = nullptr;
   try {
@@ -1826,6 +1826,16 @@ chipstar::Context *chipstar::Backend::getActiveContext() {
   }
   return ChipCtxStack.top();
 };
+
+void chipstar::Backend::stopAtExit() {
+  failsFastAtExit() = true;
+  ChipExiting = true;
+  // Calls already past the check; 60 s bounds one that cannot return.
+  for (int I = 0; I < 60000 && ChipCallsInFlight > ApiCall::depth(); I++)
+    usleep(1000);
+  if (EventMonitor_)
+    EventMonitor_->stop();
+}
 
 chipstar::Device *chipstar::Backend::getActiveDevice() {
   if (!::Backend) {
