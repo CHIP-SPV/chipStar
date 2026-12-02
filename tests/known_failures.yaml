@@ -455,7 +455,6 @@ ANY:
     Unit_hipLaunchParm_KernelTest: 'Failed'
     Unit_hipMalloc_Positive_Alignment_MemoryTest2: 'Failed'
     Unit_hipMalloc_Positive_Basic_MemoryTest2: 'Failed'
-    Unit_hipMemcpy2DAsync_Positive_Basic_MemoryTest1: 'Failed'
     Unit_hipMemcpyAsync_Positive_Basic_MemoryTest2: 'Failed'
     Unit_hipEvent_EventTest: 'Failed'
     Unit_hipEventElapsedTime_NullCheck_EventTest: 'Failed'
@@ -569,13 +568,11 @@ ANY:
     Unit_hipFreeImplicitSyncHost_MemoryTest2: 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     Unit_hipGetLastError_with_hipMemsetAsync_ErrorHandlingTest: 'Error handling tests fail on PoCL'
     Unit_hipGraphAddMemcpyNode_HostToHost_GraphsTest1: 'All HIP graph API and stream capture tests'
-    Unit_hipGraphMemcpyNodeSetParams1D_Positive_Basic_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipHostMalloc_AllocateMoreThanAvailGPUMemory_MemoryTest2: 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     Unit_hipHostMalloc_AllocateUseMoreThanAvailGPUMemory_MemoryTest2: 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     Unit_hipMalloc_Positive_Alignment_MemoryTest2: 'Memory tests fail on PoCL'
     Unit_hipMalloc_Positive_Basic_MemoryTest2: 'Memory tests fail on PoCL'
     Unit_hipMemFaultStackAllocation_Check_KernelTest: 'Kernel tests fail on PoCL'
-    Unit_hipMemcpy2DAsync_Positive_Basic_MemoryTest1: 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     Unit_hipMemsetASyncMulti_MemoryTest2: 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemsetDASyncMulti - int16_t_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemsetDASyncMulti - int8_t_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
@@ -813,7 +810,6 @@ chipstar-rusticl: # AMD Radeon Pro W6400 via rusticl/radeonsi (self-hosted runne
   OPENCL_CPU:
   OPENCL_GPU:
     Unit_hipStreamAddCallback_WithDefaultStream: 'timeout'
-    Unit_hipMemcpy2DAsync_Positive_Basic_MemoryTest1: 'Failed'
     Unit_hipEventQuery_DifferentDevice_EventTest: 'Timeout'
     syncthreadsExitedThreads: 'Timeout'
   OPENCL_POCL:
