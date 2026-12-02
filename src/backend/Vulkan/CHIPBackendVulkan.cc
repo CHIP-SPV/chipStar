@@ -2585,7 +2585,7 @@ void CHIPDeviceVulkan::populateDevicePropertiesImpl() {
   HipDeviceProps_.maxSharedMemoryPerMultiProcessor =
       Limits.maxComputeSharedMemorySize;
 
-  HipDeviceProps_.managedMemory = HipDeviceProps_.integrated ? 1 : 0;
+  HipDeviceProps_.managedMemory = 1;
   HipDeviceProps_.directManagedMemAccessFromHost = 0;
   HipDeviceProps_.concurrentManagedAccess = 0;
   HipDeviceProps_.pageableMemoryAccess = 0;

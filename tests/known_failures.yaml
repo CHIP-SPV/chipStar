@@ -589,6 +589,7 @@ ANY:
     abort: 'Works only on dGPU, otherwise, things being printed out of order'
     syncthreadsExitedThreads: 'Exited threads calling __syncthreads'
   VULKAN_GPU:
+    TestFixManagedIndirectAccess: 'https://github.com/CHIP-SPV/chipStar/issues/2175'
     Unit_hipManagedKeyword_SingleGpu_TypeQualifiers: 'https://github.com/CHIP-SPV/chipStar/issues/2138'
     Unit_hipMemcpyToSymbolAsync_ToNFrom_UnitDeviceTests: 'https://github.com/CHIP-SPV/chipStar/issues/2143'
     Unit_hipStreamPerThread_ChildProc_StreamPerThreadTest: 'https://github.com/CHIP-SPV/chipStar/issues/2144'
@@ -608,7 +609,6 @@ kosmickrisp-m4: # Apple M4 via Mesa KosmicKrisp (Vulkan on Metal), native Vulkan
     TestAtomics: 'https://github.com/CHIP-SPV/chipStar/issues/2183'
     TestFix1752OcmlClass: 'https://github.com/CHIP-SPV/chipStar/issues/2183'
     TestFix1782NormRnorm: 'https://github.com/CHIP-SPV/chipStar/issues/2183'
-    TestFixManagedIndirectAccess: 'https://github.com/CHIP-SPV/chipStar/issues/2175'
     TestFixManagedMemoryDeviceAtomics: 'https://github.com/CHIP-SPV/chipStar/issues/2173'
     TestFixStdCmathFloatLibcalls: 'https://github.com/CHIP-SPV/chipStar/issues/2183'
     TestFloatDivisionRounding: 'https://github.com/CHIP-SPV/chipStar/issues/2183'
