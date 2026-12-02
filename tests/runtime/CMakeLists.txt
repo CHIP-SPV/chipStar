@@ -136,7 +136,7 @@ endif()
 # The interposers rely on ELF symbol interposition, so native Vulkan on ELF only.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV OR APPLE)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2263VulkanCallbackTeardownHang.hip
-    TestFix2231VulkanEventFreedContext.hip)
+    TestFix2231VulkanEventFreedContext.hip TestFix2224VulkanMonitorSignalFail.hip)
 endif()
 # Native Vulkan only: its lowering of division, and the #2264 teardown path.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
@@ -247,6 +247,11 @@ target_link_libraries(TestFix2214VulkanMonitorHardError ${CMAKE_DL_LIBS})
 # Exports its zeCommandQueueSynchronize interposers so libCHIP binds to them.
 set_target_properties(TestFix2244Level0SyncErrorTable PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2244Level0SyncErrorTable ${CMAKE_DL_LIBS})
+# Exports its vkSignalSemaphore interposer so libCHIP binds to it.
+if(TARGET TestFix2224VulkanMonitorSignalFail)
+  set_target_properties(TestFix2224VulkanMonitorSignalFail PROPERTIES ENABLE_EXPORTS ON)
+  target_link_libraries(TestFix2224VulkanMonitorSignalFail ${CMAKE_DL_LIBS})
+endif()
 # Makes IGC compile the test's unpinned kernel at SIMD16; ignored elsewhere.
 # Lazy JIT lets the test skip before PoCL compiles its indirect call.
 if(TEST TestFixRuntimeWarpSize)
