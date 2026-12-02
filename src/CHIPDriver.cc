@@ -276,9 +276,10 @@ void CHIPUninitializeCallOnce() {
       // clang 23). A null check cannot help: it reads the same destroyed
       // storage.
       //
-      // Nothing else syncs it either. ~Queue() is empty, ~CHIPQueueOpenCL()
-      // only releases its poll marker, and ~CHIPQueueLevel0() skips finish()
-      // on purpose because the Level Zero context may already be gone. So
+      // Nothing else syncs it either. ~Queue() does not wait,
+      // ~CHIPQueueOpenCL() only releases its poll marker, and
+      // ~CHIPQueueLevel0() skips finish() on purpose because the Level Zero
+      // context may already be gone. So
       // in-flight work on a per-thread stream is not awaited at exit. Fixing
       // that needs a non-TLS registry of the per-thread queues; see issue
       // #1439.
@@ -325,7 +326,8 @@ extern hipError_t CHIPReinitialize(const uintptr_t *NativeHandles,
       Backend->uninitialize();
     } catch (...) {
       // The old Backend stays installed, so its next per thread use must recreate the queue.
-      chipstar::Device::PerThreadQueueCreated = false;
+      chipstar::Device::PerThreadState =
+          chipstar::Device::PerThreadQueueState::NotCreated;
       throw;
     }
     delete Backend;

@@ -30,9 +30,17 @@
 thread_local std::unique_ptr<chipstar::Queue> chipstar::Device::PerThreadDefaultQueue;
 
 // Trivially destructible, so it stays readable after PerThreadDefaultQueue's TLS
-// destructor ran at exit; a null check on the queue would recreate it there.
-// Left set when the queue is reset on reinitialize; the Device ctor rearms it.
-thread_local bool chipstar::Device::PerThreadQueueCreated = false;
+// destructor ran. Destroyed keeps the getter from recreating the queue at exit
+// or during reinitialize (the Device ctor rearms it).
+thread_local chipstar::Device::PerThreadQueueState
+    chipstar::Device::PerThreadState =
+        chipstar::Device::PerThreadQueueState::NotCreated;
+
+chipstar::Queue *chipstar::Device::getLivePerThreadQueue() {
+  return PerThreadState == PerThreadQueueState::Live
+             ? PerThreadDefaultQueue.get()
+             : nullptr;
+}
 
 // Global counter for threads that have called HIP APIs
 std::atomic<int> GlobalActiveThreads{0};
@@ -732,7 +740,7 @@ chipstar::Device::Device(chipstar::Context *Ctx, int DeviceIdx)
     : Ctx_(Ctx), Idx_(DeviceIdx) {
   LegacyDefaultQueue = nullptr;
   PerThreadDefaultQueue = nullptr;
-  PerThreadQueueCreated = false;
+  PerThreadState = PerThreadQueueState::NotCreated;
   // Avoid indeterminate values.
   std::memset(&HipDeviceProps_, 0, sizeof(HipDeviceProps_));
 }
@@ -793,17 +801,17 @@ chipstar::Queue *chipstar::Device::getPerThreadDefaultQueue() {
 }
 
 chipstar::Queue *chipstar::Device::getPerThreadDefaultQueueNoLock() {
-  if (!PerThreadQueueCreated) {
+  if (PerThreadState == PerThreadQueueState::NotCreated) {
     logDebug("PerThreadDefaultQueue is null.. Creating a new queue.");
     PerThreadDefaultQueue =
         std::unique_ptr<chipstar::Queue>(::Backend->createCHIPQueue(this));
     PerThreadDefaultQueue->setDefaultPerThreadQueue(true);
     PerThreadStreamUsed_ = true;
     PerThreadDefaultQueue.get()->PerThreadQueueForDevice = this;
-    PerThreadQueueCreated = true;
+    PerThreadState = PerThreadQueueState::Live;
   }
 
-  return PerThreadDefaultQueue.get();
+  return getLivePerThreadQueue();
 }
 
 std::vector<chipstar::Kernel *> chipstar::Device::getKernels() {
@@ -2006,7 +2014,10 @@ chipstar::Queue::Queue(chipstar::Device *ChipDevice, chipstar::QueueFlags Flags,
 chipstar::Queue::Queue(chipstar::Device *ChipDevice, chipstar::QueueFlags Flags)
     : Queue(ChipDevice, Flags, 0) {};
 
-chipstar::Queue::~Queue() {};
+chipstar::Queue::~Queue() {
+  if (isDefaultPerThreadQueue())
+    Device::PerThreadState = Device::PerThreadQueueState::Destroyed;
+}
 
 static void unmapHostAlloc(chipstar::Queue *Q, chipstar::AllocationInfo *AI) {
   if (AI && AI->isMappedHostAllocation())

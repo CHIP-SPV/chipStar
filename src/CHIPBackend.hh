@@ -1460,7 +1460,10 @@ public:
   // symbol export in shared libraries. Define in CHIPBackend.cc instead.
   static thread_local std::unique_ptr<chipstar::Queue>
       PerThreadDefaultQueue;
-  static thread_local bool PerThreadQueueCreated;
+  enum class PerThreadQueueState { NotCreated, Live, Destroyed };
+  static thread_local PerThreadQueueState PerThreadState;
+  // The calling thread's per-thread queue, or null; never creates it.
+  static chipstar::Queue *getLivePerThreadQueue();
 
   /**
    * @brief Get the Legacy Default Queue object.
@@ -2327,6 +2330,19 @@ protected:
           MarkerEvents.push_back(ChipMarkerEvent);
 
 	}
+      }
+      // The two default streams also order against each other.
+      chipstar::Queue *OtherDefault =
+          this->isDefaultLegacyQueue()
+              ? chipstar::Device::getLivePerThreadQueue()
+              : ChipDevice_->getLegacyDefaultQueue();
+      if (OtherDefault && OtherDefault->getDevice() == ChipDevice_ &&
+          !OtherDefault->isEmptyQueue()) {
+        std::shared_ptr<chipstar::Event> ChipMarkerEvent;
+        EventHandle handle = CreateMarkerInQueue(OtherDefault, ChipMarkerEvent);
+        EventHandles.push_back(handle);
+        BackendPtr->trackEvent(ChipMarkerEvent);
+        MarkerEvents.push_back(ChipMarkerEvent);
       }
     } else if (this->getQueueFlags().isBlocking()) {
       // This is a blocking queue, sync with default streams
