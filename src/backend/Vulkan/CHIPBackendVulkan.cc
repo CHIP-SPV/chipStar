@@ -3162,6 +3162,9 @@ inline void i8EndCmdBuffer(VkCommandBuffer Cmd) {
 // unregistered host memory, plus mapped to mapped on the callback thread.
 // ----------------------------------------------------------------------------
 void CHIPQueueVulkan::waitSubmitted() {
+  // In a callback the work before it is done, and later work waits for it.
+  if (InCallbackThread)
+    return;
   // Through submitWithEvent, so the other streams' work this one must follow
   // (the legacy default stream) completes too.
   VkCommandBuffer Cmd = i8BeginCmdBuffer(this);
