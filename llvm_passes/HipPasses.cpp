@@ -4564,6 +4564,13 @@ llvmGetPassPluginInfo() {
                     MPM.addPass(HipLowerHintIntrinsicsPass());
                     return true;
                   }
+                  // Register the texture lowering as standalone, which makes
+                  // it directly testable with opt (the full pipeline runs
+                  // SROA first, which hides most local copies).
+                  if (Name == "hip-tex-lowering") {
+                    MPM.addPass(HipTextureLoweringPass());
+                    return true;
+                  }
                   // Register SPIR-V function reorder pass as standalone
                   if (Name == "hip-spirv-function-reorder") {
                     MPM.addPass(HipSpirvFunctionReorderPass());

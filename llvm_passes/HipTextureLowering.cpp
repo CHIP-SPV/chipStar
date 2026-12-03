@@ -205,63 +205,87 @@ static Value *stripToBase(Value *Addr, const DataLayout &DL, APInt &Offset) {
   return Base;
 }
 
-// Find local stores based on a memory address. If the base address turns
-// out to be another load, recurse through the nested loads.
-static void collectLocalStoresToAddress(Value *Addr, const DataLayout &DL,
-                                        SmallPtrSetImpl<Value *> &VisitedBases,
-                                        SmallVectorImpl<StoreInst *> &Out) {
-  APInt Offset;
-  Value *Base = stripToBase(Addr, DL, Offset);
-
-  if (!VisitedBases.insert(Base).second)
-    return; // already explored
-
-  if (!isa<AllocaInst>(Base) && !isa<LoadInst>(Base))
-    return; // not a location we can account for locally
-
-  // Check every pointer value derived from Base looking for stores that
-  // target the same byte offset as Addr.
-  SmallVector<Value *, 8> Worklist{Base};
-  SmallPtrSet<Value *, 8> SeenDerived;
+// Collects the stores through pointers derived from Root (an alloca or a byval
+// argument) with constant offsets. Returns false if something else could write
+// to or capture Root, so that the stores are not all there is to know about it.
+static bool collectStoresToObject(Value *Root, const DataLayout &DL,
+                                  SmallVectorImpl<StoreInst *> &Stores) {
+  SmallVector<Value *, 8> Worklist{Root};
+  SmallPtrSet<Value *, 8> Seen;
   while (!Worklist.empty()) {
     Value *V = Worklist.pop_back_val();
-    if (!SeenDerived.insert(V).second)
+    if (!Seen.insert(V).second)
       continue;
-    for (User *U : V->users()) {
-      if (isa<GetElementPtrInst>(U) || isa<BitCastInst>(U) ||
-          isa<AddrSpaceCastInst>(U)) {
-        Worklist.push_back(cast<Instruction>(U));
-        continue;
+    for (Use &U : V->uses()) {
+      User *Usr = U.getUser();
+      if (auto *GEP = dyn_cast<GetElementPtrInst>(Usr)) {
+        APInt Ignored(DL.getIndexTypeSizeInBits(GEP->getType()), 0);
+        if (!GEP->accumulateConstantOffset(DL, Ignored))
+          return false;
+        Worklist.push_back(GEP);
+      } else if (isa<BitCastInst>(Usr) || isa<AddrSpaceCastInst>(Usr)) {
+        Worklist.push_back(Usr);
+      } else if (isa<LoadInst>(Usr)) {
+        // A read.
+      } else if (auto *SI = dyn_cast<StoreInst>(Usr)) {
+        if (U.getOperandNo() != StoreInst::getPointerOperandIndex())
+          return false; // The address itself is stored.
+        Stores.push_back(SI);
+      } else if (isa<MemTransferInst>(Usr)) {
+        if (U.getOperandNo() != 1) // Not the source.
+          return false;
+      } else if (auto *II = dyn_cast<IntrinsicInst>(Usr);
+                 II && II->isLifetimeStartOrEnd()) {
+        // Not an access.
+      } else {
+        return false;
       }
-      auto *SI = dyn_cast<StoreInst>(U);
-      if (!SI || SI->getPointerOperand() != V)
-        continue;
-      APInt StoreOffset;
-      Value *StoreBase = stripToBase(V, DL, StoreOffset);
-      if (StoreBase == Base && StoreOffset == Offset)
-        Out.push_back(SI);
     }
   }
-
-  // If Base is another load, find more local stores recursively.
-  if (auto *BaseLI = dyn_cast<LoadInst>(Base)) {
-    SmallVector<StoreInst *, 4> OuterStores;
-    collectLocalStoresToAddress(BaseLI->getPointerOperand(), DL, VisitedBases,
-                                OuterStores);
-    for (auto *OuterSI : OuterStores)
-      collectLocalStoresToAddress(OuterSI->getValueOperand(), DL,
-                                  VisitedBases, Out);
-  }
+  return true;
 }
 
-// Checks whether Addr is at base a texture object field embedded directly
-// inside a byval kernel argument.
-static bool resolveByvalFieldSource(Value *Addr, const DataLayout &DL,
+// Finds the stores which may provide the value that LI loads from a local
+// alloca. Returns false unless the alloca is fully accounted for: it must not
+// escape, nothing but stores may write it, and no store may partially overlap
+// the loaded bytes.
+static bool collectLocalStoresForLoad(LoadInst *LI, const DataLayout &DL,
+                                      SmallVectorImpl<StoreInst *> &Out) {
+  APInt Offset;
+  auto *Alloca =
+      dyn_cast<AllocaInst>(stripToBase(LI->getPointerOperand(), DL, Offset));
+  if (!Alloca)
+    return false;
+  SmallVector<StoreInst *, 8> Stores;
+  if (!collectStoresToObject(Alloca, DL, Stores))
+    return false;
+  int64_t LoadOff = Offset.getSExtValue();
+  int64_t LoadSize = DL.getTypeStoreSize(LI->getType());
+  for (auto *SI : Stores) {
+    APInt StoreOffset;
+    stripToBase(SI->getPointerOperand(), DL, StoreOffset);
+    int64_t StoreOff = StoreOffset.getSExtValue();
+    int64_t StoreSize =
+        DL.getTypeStoreSize(SI->getValueOperand()->getType());
+    if (StoreOff == LoadOff && StoreSize == LoadSize)
+      Out.push_back(SI);
+    else if (StoreOff < LoadOff + LoadSize && LoadOff < StoreOff + StoreSize)
+      return false; // Overlaps without being the same bytes.
+  }
+  return !Out.empty();
+}
+
+// Checks whether LI reads a field of a byval kernel argument that nothing in
+// the kernel writes.
+static bool resolveByvalFieldSource(LoadInst *LI, const DataLayout &DL,
                                     Argument *&OutArg, uint64_t &OutOffset) {
   APInt Offset;
-  Value *Base = stripToBase(Addr, DL, Offset);
-  auto *Arg = dyn_cast<Argument>(Base);
+  auto *Arg =
+      dyn_cast<Argument>(stripToBase(LI->getPointerOperand(), DL, Offset));
   if (!Arg || !Arg->hasByValAttr())
+    return false;
+  SmallVector<StoreInst *, 1> Stores;
+  if (!collectStoresToObject(Arg, DL, Stores) || !Stores.empty())
     return false;
   OutArg = Arg;
   OutOffset = Offset.getZExtValue();
@@ -356,40 +380,44 @@ static void analyze(Value *V, TextureUseGroup &TexUseGroup,
   case Instruction::Select:
     VisitDefsAndUses(I, {1, 2});
     return;
-  case Instruction::Load:
-    // Look through local store+load pairs and fan out to avoid orphaned
-    // sibling calls.
+  case Instruction::Load: {
+    // Look through a local copy of the handle, or take it from a byval
+    // kernel argument. Fan out to the other users of the load so sibling calls
+    // sharing it are not orphaned.
     auto *LI = cast<LoadInst>(I);
     const DataLayout &DL = LI->getModule()->getDataLayout();
-    Value *Ptr = LI->getPointerOperand();
 
-    SmallPtrSet<Value *, 8> VisitedBases;
     SmallVector<StoreInst *, 4> Stores;
-    collectLocalStoresToAddress(Ptr, DL, VisitedBases, Stores);
-    if (!Stores.empty()) {
-      for (auto *SI : Stores) {
-        LLVM_DEBUG(dbgs() << "  Look through local store: " << *SI << "\n");
+    if (collectLocalStoresForLoad(LI, DL, Stores)) {
+      for (auto *SI : Stores)
         analyze(SI->getValueOperand(), TexUseGroup, TexUseGroupMap,
                 &SI->getOperandUse(0));
-      }
       VisitUses(I);
       return;
     }
 
-    // Not a locally-introduced copy. Check whether this is instead a
-    // read of a texture object field embedded directly inside a byval
-    // kernel argument.
     Argument *ByvalArg;
     uint64_t ByvalOffset;
-    if (resolveByvalFieldSource(Ptr, DL, ByvalArg, ByvalOffset)) {
+    if (resolveByvalFieldSource(LI, DL, ByvalArg, ByvalOffset)) {
       LLVM_DEBUG(dbgs() << "  Byval struct field tex source (arg '"
-                         << ByvalArg->getName() << "', offset " << ByvalOffset
-                         << ")\n");
+                        << ByvalArg->getName() << "', offset " << ByvalOffset
+                        << ")\n");
       TexUseGroup.recordByvalFieldSource(LI, ByvalArg, ByvalOffset);
       VisitUses(I);
       return;
     }
     break;
+  }
+  case Instruction::Store: {
+    // A handle stored to a local slot; the loads of the slot find it again.
+    auto *SI = cast<StoreInst>(I);
+    const DataLayout &DL = SI->getModule()->getDataLayout();
+    APInt Ignored;
+    if (VisitEdge && VisitEdge->getOperandNo() == 0 &&
+        isa<AllocaInst>(stripToBase(SI->getPointerOperand(), DL, Ignored)))
+      return;
+    break;
+  }
   }
 
   // A texture object is received from or passed to an unrecognized
@@ -559,6 +587,7 @@ static void lowerTextureObjectUses(Function *F,
     if (!TexUseGroup.hasIndirectTexSources() &&
         !TexUseGroup.hasUnknownTexUsers() &&
         TexUseGroup.getNumTextureSources() == 1 &&
+        TexUseGroup.getByvalFieldSources().empty() &&
         TexUseGroup.hasSingleOpenCLSupportedTexType(TexTy)) {
       // A basic texture use case.
       LLVM_DEBUG(dbgs() << "Lower a basic texture use case\n");
