@@ -61,8 +61,8 @@ int main() {
 
   hipTextureObject_t TA, TB;
   if (!makeTex(DA, TA) || !makeTex(DB, TB)) {
-    printf("HIP_SKIP_THIS_TEST: textures unsupported\n");
-    return CHIP_SKIP_TEST;
+    printf("FAIL: hipCreateTextureObject\n");
+    return 1;
   }
 
   P Args{3, TA, DOut, TB};
