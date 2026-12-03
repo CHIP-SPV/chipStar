@@ -151,6 +151,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2349VulkanFullRingCallback.hip)
   # Native Vulkan only: that queue's cross-stream wait on an event.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2379VulkanWaitEventCallback.hip)
+  # Native Vulkan only: that backend marks floating-point arithmetic exact.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFloatNoRearrange.hip)
   # Native Vulkan only: its atomic helper lowering.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2412VulkanSharedScalarAtomic.hip
     TestVulkanLocalMemory.hip)
