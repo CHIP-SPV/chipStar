@@ -594,6 +594,14 @@ public:
   };
 
 private:
+  // Keeps the latest sync markers alive until the enqueue that waits on them.
+  std::vector<std::shared_ptr<chipstar::Event>> CrossQueueDeps_;
+
+  void storeCrossQueueDeps(
+      std::vector<std::shared_ptr<chipstar::Event>> Markers) override {
+    CrossQueueDeps_ = std::move(Markers);
+  }
+
   std::pair<std::vector<cl_event>, chipstar::LockGuardVector>
   addDependenciesQueueSync(std::shared_ptr<chipstar::Event> TargetEvent);
 
