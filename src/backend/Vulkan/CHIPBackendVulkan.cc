@@ -1494,24 +1494,6 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
          I += Words[I] >> 16)
       if ((Words[I] & 0xffff) == 54 /*OpFunction*/ && (Words[I] >> 16) >= 5)
         Words[I + 3] &= ~2u /*DontInline*/;
-    // Kernels whose interface lists the NumWorkgroups built-in.
-    uint32_t NumWorkgroupsId = 0;
-    for (size_t I = 5; I < Words.size() && (Words[I] >> 16);
-         I += Words[I] >> 16)
-      if ((Words[I] & 0xffff) == 71 /*OpDecorate*/ && (Words[I] >> 16) == 4 &&
-          Words[I + 2] == 11 /*BuiltIn*/ &&
-          Words[I + 3] == 24 /*NumWorkgroups*/)
-        NumWorkgroupsId = Words[I + 1];
-    for (size_t I = 5; NumWorkgroupsId && I < Words.size() && (Words[I] >> 16);
-         I += Words[I] >> 16) {
-      if ((Words[I] & 0xffff) != 15 /*OpEntryPoint*/)
-        continue;
-      const char *Name = reinterpret_cast<const char *>(&Words[I + 3]);
-      const uint32_t *Ids = &Words[I + 3] + strlen(Name) / 4 + 1;
-      const uint32_t *End = &Words[I] + (Words[I] >> 16);
-      if (std::find(Ids, End, NumWorkgroupsId) != End)
-        NumWorkgroupsKernels_.insert(Name);
-    }
     VkShaderModuleCreateInfo Ci{};
     Ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     Ci.codeSize = Words.size() * sizeof(uint32_t);
@@ -1549,6 +1531,11 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
       switch (A.Kind) {
       case SPVTypeKind::Pointer:
       case SPVTypeKind::DeviceGlobal: {
+        if (A.DevGlobalName == ChipVulkanSliceArg) {
+          Refl.SliceOffset = A.PushConstOffset;
+          MaxPCEnd = std::max<uint32_t>(MaxPCEnd, A.PushConstOffset + A.Size);
+          break;
+        }
         VulkanStorageBufferArg Buf;
         Buf.Ordinal = Ord;
         Buf.Binding = A.Binding >= 0 ? static_cast<uint32_t>(A.Binding)
@@ -1822,8 +1809,6 @@ VkPipeline CHIPModuleVulkan::getOrCreatePipeline(const std::string &KernelName,
 
   VkComputePipelineCreateInfo Ci{};
   Ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-  if (ChipDevice_->slicesLaunches())
-    Ci.flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
   Ci.stage = Stage;
   Ci.layout = PLayout;
   Ci.basePipelineHandle = VK_NULL_HANDLE;
@@ -3699,17 +3684,33 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
 
   VkDevice Device = ChipDevice_->getLogicalDevice();
 
-  // Private arrays moved out of the kernel: one slice of the grid-wide buffer
-  // per invocation.
+  const uint64_t BlockThreads = uint64_t(Block.x) * Block.y * Block.z;
+  // Blocks per submit; the whole grid for a kernel that cannot tell.
+  uint64_t SliceBlocks = uint64_t(Grid.x) * Grid.y * Grid.z;
+  if (Refl->SliceOffset >= 0) {
+    uint64_t Threads = Kernel->getSliceThreads();
+    if (Refl->LocalMemBytes > 0)
+      Threads = std::min<uint64_t>(
+          Threads,
+          std::min<uint64_t>(
+              ChipVulkanLocalMemSubmitBytes,
+              ChipDevice_->getProperties().limits.maxStorageBufferRange) /
+              Refl->LocalMemBytes);
+    SliceBlocks = std::max<uint64_t>(1, Threads / BlockThreads);
+  }
+
+  // Private arrays moved out of the kernel: one slice of the buffer per
+  // invocation of a submit.
   if (Refl->LocalMemBytes > 0) {
-    const uint64_t Threads = uint64_t(Grid.x) * Grid.y * Grid.z * Block.x *
-                             Block.y * Block.z;
+    const uint64_t Threads =
+        std::min(SliceBlocks, uint64_t(Grid.x) * Grid.y * Grid.z) *
+        BlockThreads;
     const uint64_t Cap =
         ChipDevice_->getProperties().limits.maxStorageBufferRange;
     if (Threads > Cap / Refl->LocalMemBytes) {
       logError("kernel {}: its private arrays need {} bytes for {} threads "
                "({} bytes each), more than the {} byte storage buffer limit; "
-               "launch with fewer threads",
+               "launch with smaller blocks",
                KernelName, Threads * Refl->LocalMemBytes, Threads,
                Refl->LocalMemBytes, Cap);
       CHIPERR_LOG_AND_THROW("kernel private arrays exceed the device's "
@@ -3853,7 +3854,7 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     W.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     W.pBufferInfo = &BI;
   }
-  const auto &PCBlob = VkExecItem->getPushConstantBlob();
+  std::vector<uint8_t> PCBlob = VkExecItem->getPushConstantBlob();
   VkBuffer PodBuf = VK_NULL_HANDLE;
   if (Refl->PodBufferBinding >= 0) {
     auto *Ctx = static_cast<CHIPContextVulkan *>(ChipDevice_->getContext());
@@ -3879,16 +3880,13 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     vkUpdateDescriptorSets(Device, static_cast<uint32_t>(Writes.size()),
                            Writes.data(), 0, nullptr);
 
-  // The amdgpu and xe drivers reset the GPU when one submit runs for seconds,
-  // so a large grid goes in several. NumWorkgroups would report a slice, not
-  // the grid.
+  // Drivers reset the GPU when one submit runs for seconds, so a large grid
+  // goes in several.
   dim3 Step = Grid;
-  const uint64_t BlockThreads = uint64_t(Block.x) * Block.y * Block.z;
   uint64_t ProbeValue = 0; // Timeline value of the slice being timed.
   std::chrono::steady_clock::time_point ProbeTime;
-  if (ChipDevice_->slicesLaunches() && !Module->usesNumWorkgroups(KernelName)) {
-    uint64_t Blocks =
-        std::max<uint64_t>(1, Kernel->getSliceThreads() / BlockThreads);
+  if (Refl->SliceOffset >= 0 && Grid.x && Grid.y && Grid.z) {
+    uint64_t Blocks = SliceBlocks;
     Step.x = std::min<uint64_t>(Grid.x, Blocks);
     Blocks = std::max<uint64_t>(1, Blocks / Step.x);
     Step.y = std::min<uint64_t>(Grid.y, Blocks);
@@ -3904,14 +3902,14 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
         if (ProbeValue && Done >= ProbeValue) {
           auto Took = std::chrono::steady_clock::now() - ProbeTime;
           uint64_t Threads = uint64_t(Step.x) * Step.y * Step.z * BlockThreads;
-          if (Took < std::chrono::milliseconds(10)) {
+          if (Took < std::chrono::milliseconds(50)) {
             if (Step.x < Grid.x)
               Step.x = std::min<uint64_t>(Grid.x, uint64_t(Step.x) * 2);
             else if (X == 0 && Step.y < Grid.y)
               Step.y = std::min<uint64_t>(Grid.y, uint64_t(Step.y) * 2);
             else if (X == 0 && Y == 0 && Step.y == Grid.y)
               Step.z = std::min<uint64_t>(Grid.z, uint64_t(Step.z) * 2);
-          } else if (Took > std::chrono::milliseconds(100) &&
+          } else if (Took > std::chrono::milliseconds(200) &&
                      Threads / 2 >= ChipVulkanMaxThreadsPerSubmit) {
             // A step above 1 in y or z means the lower ones span the grid.
             uint32_t &S = Step.z > 1 ? Step.z : Step.y > 1 ? Step.y : Step.x;
@@ -3936,6 +3934,10 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
           CHIPERR_LOG_AND_THROW("vkBeginCommandBuffer failed in launchImpl",
                                 hipErrorTbd);
 
+        if (Refl->SliceOffset >= 0) {
+          const uint32_t Slice[] = {X, Y, Z, Grid.x, Grid.y, Grid.z};
+          std::memcpy(PCBlob.data() + Refl->SliceOffset, Slice, sizeof(Slice));
+        }
         vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
         vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, PLLayout,
                                 /*firstSet=*/0, 1, &DescSet,
@@ -3966,9 +3968,9 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
                              /*offset=*/0, PCSize, PCBlob.data());
         }
 
-        vkCmdDispatchBase(Cmd, X, Y, Z, std::min(Step.x, Grid.x - X),
-                          std::min(Step.y, Grid.y - Y),
-                          std::min(Step.z, Grid.z - Z));
+        vkCmdDispatch(Cmd, std::min(Step.x, Grid.x - X),
+                      std::min(Step.y, Grid.y - Y),
+                      std::min(Step.z, Grid.z - Z));
 
         // A fence or semaphore wait does not make device writes visible to the
         // host.
@@ -3988,7 +3990,8 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
 
         std::vector<std::shared_ptr<chipstar::Event>> NoWaits;
         LaunchEvent = submitWithEvent(Cmd, NoWaits);
-        if (!ProbeValue) {
+        // The buffer of moved private arrays fits this slice size only.
+        if (!ProbeValue && !Refl->LocalMemBytes) {
           std::lock_guard<std::mutex> Lock(QueueOpMtx_);
           ProbeValue = TimelineValue_;
           ProbeTime = std::chrono::steady_clock::now();

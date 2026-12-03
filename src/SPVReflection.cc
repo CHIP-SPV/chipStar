@@ -217,6 +217,10 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
         Ti.Size = sizeOf(Members[M]);
         auto Off = MemberOffsets.find({Struct, M});
         Ti.PushConstOffset = Off == MemberOffsets.end() ? -1 : Off->second;
+        if (Names[Members[M]] == ChipVulkanSliceArg) {
+          Ti.Kind = SPVTypeKind::DeviceGlobal; // No client argument.
+          Ti.DevGlobalName = ChipVulkanSliceArg;
+        }
         Args.push_back(Ti);
       }
     }
