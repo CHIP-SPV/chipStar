@@ -103,7 +103,7 @@ static bool preserveDuringInternalize(const GlobalValue &GV) {
     return !(Name.starts_with("_ZTV") || Name.starts_with("_ZTT") ||
              Name.starts_with("_ZTC"));
   }
-  const auto *F = dyn_cast<Function>(&GV);
+  const auto *F = dyn_cast_or_null<Function>(GV.getAliaseeObject());
   return !(F && F->getCallingConv() == CallingConv::SPIR_FUNC);
 }
 
