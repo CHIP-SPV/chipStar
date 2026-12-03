@@ -209,7 +209,8 @@ static Value *stripToBase(Value *Addr, const DataLayout &DL, APInt &Offset) {
 // argument) with constant offsets. Returns false if something else could write
 // to or capture Root, so that the stores are not all there is to know about it.
 static bool collectStoresToObject(Value *Root, const DataLayout &DL,
-                                  SmallVectorImpl<StoreInst *> &Stores) {
+                                  SmallVectorImpl<StoreInst *> &Stores,
+                                  SmallVectorImpl<LoadInst *> *Loads = nullptr) {
   SmallVector<Value *, 8> Worklist{Root};
   SmallPtrSet<Value *, 8> Seen;
   while (!Worklist.empty()) {
@@ -225,8 +226,9 @@ static bool collectStoresToObject(Value *Root, const DataLayout &DL,
         Worklist.push_back(GEP);
       } else if (isa<BitCastInst>(Usr) || isa<AddrSpaceCastInst>(Usr)) {
         Worklist.push_back(Usr);
-      } else if (isa<LoadInst>(Usr)) {
-        // A read.
+      } else if (auto *LI = dyn_cast<LoadInst>(Usr)) {
+        if (Loads)
+          Loads->push_back(LI);
       } else if (auto *SI = dyn_cast<StoreInst>(Usr)) {
         if (U.getOperandNo() != StoreInst::getPointerOperandIndex())
           return false; // The address itself is stored.
@@ -409,13 +411,24 @@ static void analyze(Value *V, TextureUseGroup &TexUseGroup,
     break;
   }
   case Instruction::Store: {
-    // A handle stored to a local slot; the loads of the slot find it again.
+    // A handle stored to a local slot; continue with the loads that read it.
     auto *SI = cast<StoreInst>(I);
     const DataLayout &DL = SI->getModule()->getDataLayout();
     APInt Ignored;
-    if (VisitEdge && VisitEdge->getOperandNo() == 0 &&
-        isa<AllocaInst>(stripToBase(SI->getPointerOperand(), DL, Ignored)))
+    auto *Slot = dyn_cast<AllocaInst>(
+        stripToBase(SI->getPointerOperand(), DL, Ignored));
+    SmallVector<StoreInst *, 8> SlotStores;
+    SmallVector<LoadInst *, 8> SlotLoads;
+    if (VisitEdge && VisitEdge->getOperandNo() == 0 && Slot &&
+        collectStoresToObject(Slot, DL, SlotStores, &SlotLoads)) {
+      for (auto *LI : SlotLoads) {
+        SmallVector<StoreInst *, 4> Sources;
+        if (collectLocalStoresForLoad(LI, DL, Sources) &&
+            is_contained(Sources, SI))
+          analyze(LI, TexUseGroup, TexUseGroupMap, &LI->getOperandUse(0));
+      }
       return;
+    }
     break;
   }
   }
