@@ -85,8 +85,8 @@ set(NATIVE_VULKAN_NA_SCRIPTS TestFix1677PrintfCallConv.bash
   TestDeadVTableVirtualBase.bash TestFix582VarInitWorkItems.bash
   TestPrefetchLowering.bash TestFix1911SyncwarpLocalFence.bash
   TestTextureUnsupportedMixedDim.bash CanarySitofpI1Backend.bash
-  TestFix2605TextureBuiltin.bash
-  TestFix2621NoinlineTexture.bash)
+  TestFix2605TextureBuiltin.bash TestFix2621NoinlineTexture.bash
+  TestFix2567ByvalTextureLowering.bash)
 
 function(add_shell_test SCRIPT)
   if(CHIP_USE_NATIVE_VULKAN_SPIRV AND SCRIPT IN_LIST NATIVE_VULKAN_NA_SCRIPTS)
@@ -280,6 +280,8 @@ add_shell_test(TestSpirvDuplicatePhiHip.bash)
 add_shell_test(TestFix1577PointerVectors.bash)
 # Texture lowering must not need a linked _impl function (#2605).
 add_shell_test(TestFix2605TextureBuiltin.bash)
+# Byval texture handles lower, other ways to reach a texture call are diagnosed (#2567).
+add_shell_test(TestFix2567ByvalTextureLowering.bash)
 # Vulkan cannot select between private variables a load goes through.
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanSelectLoad.bash)
