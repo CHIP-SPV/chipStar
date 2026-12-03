@@ -2127,7 +2127,6 @@ CHIPQueueOpenCL::addDependenciesQueueSync(
     if (ChipMarkerEventOcl->ClEvent) {
       clReleaseEvent(ChipMarkerEventOcl->ClEvent);
     }
-    clRetainEvent(MarkerEvent);
     ChipMarkerEventOcl->ClEvent = MarkerEvent;
 
     return MarkerEvent;
