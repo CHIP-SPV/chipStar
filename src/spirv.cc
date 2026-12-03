@@ -708,6 +708,8 @@ private:
     assert(Type && dynamic_cast<SPIRVtypeArray *>(Type) &&
            "Could not find type for result ID.");
     auto ArrLen = static_cast<SPIRVtypeArray *>(Type)->elementCount();
+    if (Init->getOpcode() == spv::Op::OpConstantNull)
+      return std::vector<uint32_t>(ArrLen, 0);
     for (auto EltID : getWordRange(&Init->getWord(3), ArrLen))
       // OpConstantNull (a zero element) has no value word.
       Words.push_back(getInstruction(EltID)->size() > 3
