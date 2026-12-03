@@ -2829,67 +2829,6 @@ std::string CHIPBackendOpenCL::getDefaultJitFlags() {
 }
 
 void CHIPBackendOpenCL::uninitialize() {
-  /**
-   * Proper shutdown sequence similar to Level0 backend.
-   * Wait for all threads to exit, then clean up contexts and memory
-   * to prevent memory leaks during repeated test runs.
-   * OpenCL doesn't use an EventMonitor.
-   */
-
-  // More aggressive wait for threads - ensure they actually exit
-  int activeThreads = GlobalActiveThreads.load(std::memory_order_relaxed);
-  logTrace("CHIPBackendOpenCL::uninitialize(): Waiting for {} threads to exit",
-           activeThreads);
-
-  if (activeThreads > 1) {
-    // Wait longer and more aggressively for threads to exit
-    for (int i = 0; i < 300;
-         i++) { // Max 30 seconds instead of 20 for extra safety
-#ifdef __APPLE__
-      sched_yield();
-#else
-      pthread_yield();
-#endif
-      usleep(100000); // 100ms per iteration
-
-      activeThreads = GlobalActiveThreads.load(std::memory_order_relaxed);
-      if (activeThreads <= 1) {
-        logTrace(
-            "CHIPBackendOpenCL::uninitialize(): All threads exited (count: {})",
-            activeThreads);
-        break;
-      }
-
-      // Every 2 seconds, log progress
-      if (i % 20 == 0 && i > 0) {
-        logTrace("CHIPBackendOpenCL::uninitialize(): Still waiting for {} "
-                 "threads to exit ({}s elapsed)",
-                 activeThreads - 1, i / 10);
-      }
-    }
-
-    if (activeThreads > 1) {
-      logError("CHIPBackendOpenCL::uninitialize(): CRITICAL - {} threads still "
-               "active after 30s timeout! "
-               "Proceeding with cleanup anyway - this may cause crashes!",
-               activeThreads - 1);
-    }
-  }
-
-  // Additional safety: small delay even after threads exit to ensure complete
-  // cleanup
-  usleep(50000); // 50ms safety buffer
-  logTrace("CHIPBackendOpenCL::uninitialize(): Setting LastEvent to null for "
-           "all queues");
-
-  // Ensure all queues have their last events cleared to prevent dangling
-  // references
-  {
-    LOCK(BackendMtx);
-    for (auto Dev : getDevices())
-      LOCK(Dev->QueueAddRemoveMtx);
-  }
-
   // Clean up contexts and their memory managers to prevent memory leaks
   // This is critical for repeated test runs to avoid memory exhaustion
   logTrace(

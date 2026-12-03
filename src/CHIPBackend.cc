@@ -51,8 +51,6 @@ chipstar::Queue *chipstar::Device::getLivePerThreadQueue() {
              : nullptr;
 }
 
-// Global counter for threads that have called HIP APIs
-std::atomic<int> GlobalActiveThreads{0};
 std::atomic<bool> ChipExiting{false};
 std::atomic<int> ChipCallsInFlight{0};
 
@@ -1722,65 +1720,6 @@ void chipstar::Backend::trackEvent(
   Event->markTracked();
 }
 
-void chipstar::Backend::waitForThreadExit() {
-  // Check if any threads called HIP APIs
-  usleep(100000);
-  int activeThreads = GlobalActiveThreads.load(std::memory_order_relaxed);
-
-  if (activeThreads <= 1) {
-    // Only main thread or no threads called HIP APIs
-    logDebug("waitForThreadExit: No additional threads detected (count: {})",
-             activeThreads);
-    return;
-  }
-
-  // Wait for threads to exit by polling the counter
-  logDebug("waitForThreadExit: Waiting for {} threads to exit",
-           activeThreads - 1);
-
-  for (int i = 0; i < 50; i++) { // Max 5 seconds
-#ifdef __APPLE__
-    sched_yield();
-#else
-    pthread_yield();
-#endif
-    usleep(100000); // 100ms per iteration
-
-    activeThreads = GlobalActiveThreads.load(std::memory_order_relaxed);
-    if (activeThreads <= 1) {
-      logDebug("waitForThreadExit: All threads exited (count: {})",
-               activeThreads);
-      return;
-    }
-  }
-
-  logWarn(
-      "waitForThreadExit: Timeout waiting for threads to exit (remaining: {})",
-      activeThreads - 1);
-
-  // Cleanup all queues
-  {
-    LOCK(::Backend->BackendMtx); // prevent devices from being destrpyed
-    LOCK(::Backend->EventsMtx);  // CHIPBackend::Events
-    for (auto Dev : ::Backend->getDevices()) {
-      LOCK(Dev->QueueAddRemoveMtx);
-      int NumQueues = Dev->getQueuesNoLock().size();
-      if (NumQueues) {
-        logWarn("Not all user created streams have been destoyed... Queues "
-                "remaining: {}",
-                NumQueues);
-        logWarn("Make sure to call hipStreamDestroy() for all queues that have "
-                "been created via hipStreamCreate()");
-        logWarn("Removing user-created streams without calling a destructor");
-      }
-      for (auto &Queue : Dev->getQueuesNoLockCopy()) {
-        logDebug("Destroying queue {}", (void *)Queue);
-        Queue->finishWithoutEventsMtx();
-        Dev->removeQueue(Queue);
-      }
-    }
-  }
-}
 void chipstar::Backend::initialize() {
   // Bracket backend init with loaded-library snapshots: this is the window
   // in which the runtime driver loads its device compiler (NEO dlopens

@@ -2090,19 +2090,6 @@ public:
   void stopAtExit();
 
   /**
-   * @brief Wait for all per-thread queues to finish
-   *
-   * If the main thread just creates a bunch of other threads and tries to exit
-   * right away without calling join(), destroying the backend would cause a
-   * crash as those other threads still rely on the shared backend to be alive.
-   * This function waits for all threads to exit before destroying the backend.
-   *
-   * This is done by each Queue constructor incrementing NumQueuesAlive
-   * atomically and each Queue destructor decrementing it.
-   *
-   */
-  void waitForThreadExit();
-  /**
    * @brief Get the Active Context object. Returns the context of the active
    * queue.
    *
@@ -2602,11 +2589,6 @@ public:
 
   virtual void finish() = 0;
 
-  /**
-   * @brief Wait for this queue to finish, assuming EventsMtx is already held
-   * Default implementation just calls finish()
-   */
-  virtual void finishWithoutEventsMtx() { finish(); }
   /**
    * @brief Check if the queue is still actively executing
    *

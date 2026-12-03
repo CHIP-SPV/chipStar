@@ -881,12 +881,6 @@ void CHIPEventMonitorLevel0::checkCmdLists() {
 
 void CHIPEventMonitorLevel0::checkExit() {
   LOCK(EventMonitorMtx); // chipstar::EventMonitor::Stop
-  /**
-   * In the case that a user doesn't destroy all the
-   * created streams, we remove the streams and outstanding events in
-   * Backend::waitForThreadExit() but Backend has no knowledge of
-   * EventCommandListMap
-   */
   if (Stop) {
     // Call CHIPContextLevel0::checkEvents() for all Level0 contexts
     auto BackendLz = static_cast<CHIPBackendLevel0 *>(Backend);
@@ -2184,24 +2178,6 @@ void CHIPQueueLevel0::finishNoLock() {
   ZeFenceLast_ = nullptr;
 }
 
-void CHIPQueueLevel0::finishWithoutEventsMtx() {
-  // Handle the fence cleanup (EventsMtx is already held)
-  if (ZeFenceLast_) {
-    finishNoLock();
-    return;
-  }
-
-  // Handle command queue synchronization
-  if (zeCmdQOwnership_) {
-    zeStatus = zeCommandQueueSynchronize(ZeCmdQ_,
-                                         ChipEnvVars.getL0EventTimeout() * 1e9);
-    CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeCommandQueueSynchronize,
-                                      "zeCommandQueueSynchronize timeout out");
-  }
-
-  return;
-}
-
 bool CHIPQueueLevel0::query() {
   if (NativeHandlesEscaped_) {
     zeStatus = zeCommandListHostSynchronize(ZeCmdListImm_, 0);
@@ -2403,26 +2379,8 @@ chipstar::Event *CHIPBackendLevel0::createEvent(chipstar::Context *ChipCtx,
 }
 
 void CHIPBackendLevel0::uninitialize() {
-  /**
-   * chipstar::Event Monitor expects to collect all events. To do this,
-   * all events must reach the refcount of 0. At this point, all queues should
-   * have their LastEvent as nullptr but in case a user didn't sync and destroy
-   * a user-created stream, such stream might not have its LastEvent as nullptr.
-   *
-   * To be safe, we iterate through all the queues and update their last event.
-   */
-  waitForThreadExit();
-  logTrace("Backend::uninitialize(): Setting the LastEvent to null for all "
-           "user-created queues");
-
-  {
-    logTrace("Backend::uninitialize(): Killing EventMonitor");
-    LOCK(EventMonitor_->EventMonitorMtx); // chipstar::EventMonitor::Stop
-    EventMonitor_->Stop = true;
-  }
-  EventMonitor_->join();
+  EventMonitor_->stop();
   ActiveCmdLists.clear();
-  return;
 }
 
 std::string CHIPBackendLevel0::getDefaultJitFlags() { return std::string(""); }
