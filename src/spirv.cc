@@ -563,6 +563,9 @@ class SPIRVmodule {
   // Kernel-name -> ordered device-global names feeding the trailing implicit
   // DeviceGlobal arguments (rusticl globals-as-kernel-args lowering).
   std::map<std::string_view, std::vector<std::string>> GVarArgAnnotations_;
+  // Kernel-name -> flat (image arg index, byval arg index, byte offset) triples
+  // for texture handles stored in byval arguments (HipTextureLowering).
+  std::map<std::string_view, std::vector<uint32_t>> TexByvalAnnotations_;
 
   // This flag indicates if the module is known not to have indirect
   // global buffer accesses (IGBA) in any kernel. This is told by a
@@ -651,6 +654,23 @@ public:
         }
       }
 
+      // Image and sampler arguments reading their texture handle out of a
+      // byval argument.
+      auto TexByvalIt = TexByvalAnnotations_.find(KernelName);
+      if (TexByvalIt != TexByvalAnnotations_.end()) {
+        auto &Triples = TexByvalIt->second;
+        auto &Args = FnInfo->ArgTypeInfo_;
+        for (size_t J = 0; J + 2 < Triples.size(); J += 3) {
+          uint32_t Img = Triples[J];
+          if (Img + 1 >= Args.size() || Triples[J + 1] >= Args.size())
+            continue;
+          for (uint32_t K : {Img, Img + 1}) {
+            Args[K].ByvalArgIndex = Triples[J + 1];
+            Args[K].ByvalOffset = Triples[J + 2];
+          }
+        }
+      }
+
       ModuleInfo.FuncInfoMap.emplace(std::make_pair(i.second, FnInfo));
     }
     KernelInfoMap_.clear();
@@ -686,7 +706,10 @@ private:
            "Could not find type for result ID.");
     auto ArrLen = static_cast<SPIRVtypeArray *>(Type)->elementCount();
     for (auto EltID : getWordRange(&Init->getWord(3), ArrLen))
-      Words.push_back(getInstruction(EltID)->getWord(3));
+      // OpConstantNull (a zero element) has no value word.
+      Words.push_back(getInstruction(EltID)->size() > 3
+                          ? getInstruction(EltID)->getWord(3)
+                          : 0);
     return Words;
   }
 
@@ -847,6 +870,11 @@ private:
               Start = I + 1;
             }
         }
+
+        auto TexByvalAnnotation = std::string_view(ChipTexByvalPrefix);
+        if (startsWith(Name, TexByvalAnnotation) && Inst->size() >= 5)
+          TexByvalAnnotations_[Name.substr(TexByvalAnnotation.size())] =
+              getConstArrayElementWords(Inst);
 
         if (Name == "__chip_module_has_no_IGBAs" && Inst->size() >= 5) {
           auto *Init = getInstruction(Inst->getWord(4));
@@ -1125,7 +1153,8 @@ bool postprocessSPIRV(std::vector<uint32_t> &Input) {
       // variables are essentially dead code for the driver.
       if (LinkName == "__chip_module_has_no_IGBAs" ||
           startsWith(LinkName, "__chip_spilled_args_") ||
-          startsWith(LinkName, ChipGVarArgPrefix))
+          startsWith(LinkName, ChipGVarArgPrefix) ||
+          startsWith(LinkName, ChipTexByvalPrefix))
         InstructionsToErase.insert(Insn.getWord(1));
     }
   }

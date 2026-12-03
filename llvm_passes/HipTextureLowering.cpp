@@ -18,8 +18,10 @@
 
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
@@ -128,6 +130,18 @@ public:
   }
   const std::vector<ByvalFieldSource> &getByvalFieldSources() const {
     return ByvalFieldSources_;
+  }
+
+  // True if there is at least one byval field source and they all read the
+  // same field.
+  bool hasSingleByvalField() const {
+    if (ByvalFieldSources_.empty())
+      return false;
+    for (auto &S : ByvalFieldSources_)
+      if (S.ByvalArg != ByvalFieldSources_[0].ByvalArg ||
+          S.Offset != ByvalFieldSources_[0].Offset)
+        return false;
+    return true;
   }
 
   bool hasIndirectTexSources() const { return !IndirectTexSources_.empty(); }
@@ -530,6 +544,15 @@ static void lowerTextureObjectUses(Function *F,
   auto &C = M->getContext();
   std::map<Argument *, std::vector<Value *>> ArgsToExpand;
   SmallVector<Value *, 8> ExtraArgs;
+  // One image + sampler pair (the entries of ExtraArgs, in order) per distinct
+  // byval field.
+  struct ByvalPair {
+    TexTypeSet TexTy;
+    Value *Img;
+    Value *Spl;
+  };
+  std::map<std::pair<Argument *, uint64_t>, ByvalPair> ByvalPairs;
+  std::vector<std::pair<Argument *, uint64_t>> ByvalPairOrder;
   SmallVector<Instruction *, 4> EraseList;
   for (const auto &TexUseGroup : TexUseGroups) {
     TexTypeSet TexTy;
@@ -558,20 +581,29 @@ static void lowerTextureObjectUses(Function *F,
     if (!TexUseGroup.hasIndirectTexSources() &&
         !TexUseGroup.hasUnknownTexUsers() &&
         TexUseGroup.getNumTextureSources() == 0 &&
-        TexUseGroup.getByvalFieldSources().size() == 1 &&
+        TexUseGroup.hasSingleByvalField() &&
         TexUseGroup.hasSingleOpenCLSupportedTexType(TexTy)) {
       // A texture handle read out of one field of a byval struct argument.
       LLVM_DEBUG(dbgs() << "Lower a byval-struct-field texture use case\n");
 
-      Type *ImgArgTy = getImageType(C, TexTy);
-      Type *SplArgTy = getSamplerType(C);
-      Value *ImgArgPlaceholder = getPlaceholder(ImgArgTy, F);
-      Value *SplArgPlaceholder = getPlaceholder(SplArgTy, F);
-      ExtraArgs.push_back(ImgArgPlaceholder);
-      ExtraArgs.push_back(SplArgPlaceholder);
-
-      replaceTexCallsWithBuiltins(M, TexUseGroup, ImgArgPlaceholder,
-                                  SplArgPlaceholder, EraseList);
+      auto &Src = TexUseGroup.getByvalFieldSources().front();
+      auto Key = std::make_pair(Src.ByvalArg, Src.Offset);
+      auto It = ByvalPairs.find(Key);
+      if (It == ByvalPairs.end()) {
+        Value *Img = getPlaceholder(getImageType(C, TexTy), F);
+        Value *Spl = getPlaceholder(getSamplerType(C), F);
+        ExtraArgs.push_back(Img);
+        ExtraArgs.push_back(Spl);
+        It = ByvalPairs.insert({Key, {TexTy, Img, Spl}}).first;
+        ByvalPairOrder.push_back(Key);
+      } else if (It->second.TexTy != TexTy) {
+        C.emitError("unsupported HIP texture object use in " + F->getName() +
+                    ": a texture object must be used with exactly one "
+                    "OpenCL-supported texture dimensionality");
+        return;
+      }
+      replaceTexCallsWithBuiltins(M, TexUseGroup, It->second.Img, It->second.Spl,
+                                  EraseList);
       continue;
     }
 
@@ -601,7 +633,9 @@ static void lowerTextureObjectUses(Function *F,
 
   // Create new argument list.
   SmallVector<Type *, 8> NewArgTys;
+  std::map<Argument *, unsigned> NewArgIdx;
   for (auto &Arg : F->args()) {
+    NewArgIdx[&Arg] = NewArgTys.size();
     if (ArgsToExpand.count(&Arg))
       for (auto *V : ArgsToExpand[&Arg])
         NewArgTys.push_back(V->getType());
@@ -651,6 +685,22 @@ static void lowerTextureObjectUses(Function *F,
   std::string OrigName = F->getName().str();
   F->eraseFromParent();
   NewF->setName(OrigName);
+
+  // Tell the runtime where each extra image + sampler pair gets its texture
+  // handle: (image arg index, byval arg index, byte offset) triples.
+  if (!ByvalPairOrder.empty()) {
+    unsigned FirstExtra = NewArgTys.size() - ExtraArgs.size();
+    SmallVector<uint32_t> Triples;
+    for (auto [I, Key] : enumerate(ByvalPairOrder)) {
+      Triples.push_back(FirstExtra + 2 * I);
+      Triples.push_back(NewArgIdx[Key.first]);
+      Triples.push_back(Key.second);
+    }
+    auto *Init = ConstantDataArray::get(C, Triples);
+    new GlobalVariable(*M, Init->getType(), true, GlobalValue::ExternalLinkage,
+                       Init, Twine(ChipTexByvalPrefix) + OrigName, nullptr,
+                       GlobalValue::NotThreadLocal, SPIRV_CROSSWORKGROUP_AS);
+  }
 }
 
 static bool lowerTextureFunctions(Module &M) {
