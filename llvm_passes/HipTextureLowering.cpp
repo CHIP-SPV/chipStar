@@ -405,13 +405,20 @@ static void analyze(Value *V, TextureUseGroup &TexUseGroup,
     SmallVector<LoadInst *, 8> SlotLoads;
     if (VisitEdge && VisitEdge->getOperandNo() == 0 && Slot &&
         collectStoresToObject(Slot, DL, SlotStores, &SlotLoads)) {
+      SmallVector<LoadInst *, 8> Readers;
+      bool AllTraced = true;
       for (auto *LI : SlotLoads) {
         SmallVector<StoreInst *, 4> Sources;
-        if (collectLocalStoresForLoad(LI, DL, Sources) &&
-            is_contained(Sources, SI))
-          analyze(LI, TexUseGroup, TexUseGroupMap, &LI->getOperandUse(0));
+        if (!collectLocalStoresForLoad(LI, DL, Sources))
+          AllTraced = false;
+        else if (is_contained(Sources, SI))
+          Readers.push_back(LI);
       }
-      return;
+      if (AllTraced) {
+        for (auto *LI : Readers)
+          analyze(LI, TexUseGroup, TexUseGroupMap, &LI->getOperandUse(0));
+        return;
+      }
     }
     break;
   }
