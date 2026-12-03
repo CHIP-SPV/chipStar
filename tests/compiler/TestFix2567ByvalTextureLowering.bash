@@ -1,7 +1,5 @@
 #!/bin/bash
-# https://github.com/CHIP-SPV/chipStar/issues/2567: a texture handle read from a
-# byval struct argument, directly or through a local copy, must be lowered;
-# every other way for it to reach a texture call must be diagnosed.
+# https://github.com/CHIP-SPV/chipStar/issues/2567: byval-field texture handles lower, other uses are diagnosed.
 set -u
 OPT="@LLVM_TOOLS_BINARY_DIR@/opt"
 PLUGIN="@CMAKE_BINARY_DIR@/lib/libLLVMHipSpvPasses.so"

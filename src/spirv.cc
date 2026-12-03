@@ -653,8 +653,7 @@ public:
         }
       }
 
-      // Image and sampler arguments reading their texture handle out of a
-      // byval argument.
+      // Image and sampler arguments reading their handle out of a byval argument.
       auto TexByvalIt = TexByvalAnnotations_.find(KernelName);
       if (TexByvalIt != TexByvalAnnotations_.end()) {
         auto &Triples = TexByvalIt->second;

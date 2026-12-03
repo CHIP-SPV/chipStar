@@ -13,8 +13,7 @@ struct P {
   hipTextureObject_t B;
 };
 
-// Two texture fields, several fetches each, and an unrolled loop whose fetches
-// share one load of the handle.
+// Two texture fields, several fetches each, and an unrolled loop sharing one handle load.
 __global__ void byvalKernel(P p) {
   int i = threadIdx.x;
   float Acc = p.Scale * (tex1Dfetch<float>(p.A, i) + tex1Dfetch<float>(p.B, i));
@@ -24,8 +23,7 @@ __global__ void byvalKernel(P p) {
   p.Out[i] = Acc;
 }
 
-// Two byval structs with other arguments around them, so the texture handles
-// come from client arguments 1 and 3.
+// Two byval structs among other arguments; the handles come from arguments 1 and 3.
 __global__ void twoStructsKernel(float *Out, P p, int K, P q) {
   int i = threadIdx.x;
   Out[i] = tex1Dfetch<float>(p.A, i) + 100 * tex1Dfetch<float>(q.A, i) +
