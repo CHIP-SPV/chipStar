@@ -104,7 +104,6 @@ set(RUNTIME_TESTS_MANUAL
   TestFix2008ClSetEventCallbackErrorMap.hip # links an interposer
   TestFix2362CoarseMapHostPointer.hip # links an interposer
   TestFix1543SwitchModeEventLeak.hip # run under an interposer by a driver script
-  TestFix1384QueueSyncMarkerLeak.hip # overrides OpenCL calls, registered below
   TestFixFunctionLocalStaticDeviceVar.hip # multi-TU, second TU under inputs/
   TestFix1601ExtractorMultiTUDoubles.hip # multi-TU, compiled by its .bash, not a test
   TestFixLlvmUsedAddrspace.hip    # not registered as a test
@@ -227,6 +226,9 @@ set_target_properties(TestFix2243OpenCLExitFinishError PROPERTIES ENABLE_EXPORTS
 target_link_libraries(TestFix2243OpenCLExitFinishError ${CMAKE_DL_LIBS})
 # The verdict must be the exit code: PASS would print before teardown.
 set_tests_properties(TestFix2243OpenCLExitFinishError PROPERTIES PASS_REGULAR_EXPRESSION "")
+# Exports its OpenCL event interposers so libCHIP binds to them.
+set_target_properties(TestFix1384QueueSyncMarkerLeak PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix1384QueueSyncMarkerLeak ${CMAKE_DL_LIBS})
 # Exports its vkQueueSubmit interposer so libCHIP binds to it.
 set_target_properties(TestFix2273VulkanFailedSubmitTimeline PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2273VulkanFailedSubmitTimeline ${CMAKE_DL_LIBS})
@@ -665,15 +667,6 @@ if(UNIX AND NOT APPLE)
   add_test(NAME TestFix2008ClSetEventCallbackErrorMap
     COMMAND TestFix2008ClSetEventCallbackErrorMap)
   set_tests_properties(TestFix2008ClSetEventCallbackErrorMap PROPERTIES
-    SKIP_RETURN_CODE ${CHIP_SKIP_TEST})
-endif()
-
-# Cross-queue sync markers must not leak a cl_event reference (#1384); the test
-# overrides the OpenCL event calls to count them.
-if(UNIX AND NOT APPLE)
-  add_hip_runtime_test(TestFix1384QueueSyncMarkerLeak.hip)
-  target_link_libraries(TestFix1384QueueSyncMarkerLeak ${CMAKE_DL_LIBS})
-  set_tests_properties(TestFix1384QueueSyncMarkerLeak PROPERTIES
     SKIP_RETURN_CODE ${CHIP_SKIP_TEST})
 endif()
 
