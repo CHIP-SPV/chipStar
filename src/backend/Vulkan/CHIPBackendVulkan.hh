@@ -134,6 +134,10 @@ class CHIPEventVulkan : public chipstar::Event {
   /// Whether a hard fence error was already logged for this event.
   bool HardErrorLogged_ = false;
 
+  /// The timeline semaphore and value the event's submit signals.
+  VkSemaphore DoneSem_ = VK_NULL_HANDLE;
+  uint64_t DoneValue_ = 0;
+
 public:
   CHIPEventVulkan(chipstar::Context *Ctx,
                   chipstar::EventFlags Flags = chipstar::EventFlags());
@@ -154,6 +158,12 @@ public:
   }
 
   VkFence getFence() const { return Fence_; }
+  void setDone(VkSemaphore Sem, uint64_t Value) {
+    DoneSem_ = Sem;
+    DoneValue_ = Value;
+  }
+  VkSemaphore getDoneSem() const { return DoneSem_; }
+  uint64_t getDoneValue() const { return DoneValue_; }
   void setFence(VkFence F) { Fence_ = F; }
   int32_t getTimestampSlot() const { return TimestampSlot_; }
   void setTimestampSlot(int32_t Slot) { TimestampSlot_ = Slot; }
