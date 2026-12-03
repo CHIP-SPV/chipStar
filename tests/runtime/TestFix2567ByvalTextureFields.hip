@@ -30,6 +30,13 @@ __global__ void twoStructsKernel(float *Out, P p, int K, P q) {
            10000 * tex1Dfetch<float>(q.B, i) + K * tex1Dfetch<float>(p.B, i);
 }
 
+// A direct texture argument before the struct shifts the struct's kernel argument index.
+__global__ void mixedKernel(hipTextureObject_t D, P p, float *Out) {
+  int i = threadIdx.x;
+  Out[i] = tex1Dfetch<float>(D, i) + 100 * tex1Dfetch<float>(p.A, i) +
+           10000 * tex1Dfetch<float>(p.B, i);
+}
+
 static bool makeTex(float *Dev, hipTextureObject_t &Obj) {
   hipResourceDesc Res;
   memset(&Res, 0, sizeof(Res));
@@ -91,6 +98,19 @@ int main() {
     float Want = HA[i] + 100 * HB[i] + 10000 * HA[i] + 7 * HB[i];
     if (HOut[i] != Want) {
       printf("FAIL: twoStructsKernel[%d] = %f, want %f\n", i, HOut[i], Want);
+      return 1;
+    }
+  }
+  (void)hipMemset(DOut, 0, sizeof(HOut));
+  mixedKernel<<<1, N>>>(TB, Args, DOut);
+  if (hipMemcpy(HOut, DOut, sizeof(HOut), hipMemcpyDeviceToHost) != hipSuccess) {
+    printf("FAIL: mixedKernel\n");
+    return 1;
+  }
+  for (int i = 0; i < N; i++) {
+    float Want = HB[i] + 100 * HA[i] + 10000 * HB[i];
+    if (HOut[i] != Want) {
+      printf("FAIL: mixedKernel[%d] = %f, want %f\n", i, HOut[i], Want);
       return 1;
     }
   }
