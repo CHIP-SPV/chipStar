@@ -662,6 +662,8 @@ public:
         for (size_t J = 0; J + 2 < Triples.size(); J += 3) {
           size_t Img = Triples[J], Byval = Triples[J + 1];
           if (Img + 1 >= Args.size() || Byval >= Img ||
+              Args[Byval].Kind != SPVTypeKind::POD ||
+              uint64_t(Triples[J + 2]) + 8 > Args[Byval].Size ||
               Args[Img].Kind != SPVTypeKind::Image ||
               Args[Img + 1].Kind != SPVTypeKind::Sampler)
             continue;
