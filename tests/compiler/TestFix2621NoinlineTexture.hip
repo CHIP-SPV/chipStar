@@ -16,3 +16,14 @@ __global__ void k(float *Out, hipTextureObject_t Tex) {
   Out[threadIdx.x] = fetchHelper(H, threadIdx.x);
 #endif
 }
+
+#ifdef NO_CALL
+// The constructor's C1 alias must not keep this uncalled C2 alive.
+struct Ctor {
+  float V;
+  __device__ Ctor(hipTextureObject_t Tex, int I);
+};
+__device__ Ctor::Ctor(hipTextureObject_t Tex, int I) {
+  V = tex1Dfetch<float>(Tex, I);
+}
+#endif
