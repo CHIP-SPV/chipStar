@@ -162,6 +162,11 @@ else()
   message(STATUS "icpx or MKL not found: Not building SYCL interop samples.")
 endif()
 
+# Native Vulkan has no texture support.
+if (NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(APPEND SAMPLES texture)
+endif()
+
 add_custom_target(samples DEPENDS ${SAMPLES})
 foreach (SAMPLE ${SAMPLES})
   add_subdirectory(${SAMPLE})
