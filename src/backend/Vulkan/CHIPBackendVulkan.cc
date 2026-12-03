@@ -4205,19 +4205,7 @@ bool CHIPQueueVulkan::query() {
 
 std::shared_ptr<chipstar::Event> CHIPQueueVulkan::enqueueBarrierImpl(
     const std::vector<std::shared_ptr<chipstar::Event>> &EventsToWaitFor) {
-  // A VkFence can only be waited on by the host.
   auto CmdLock = lockCmdRecord();
-  for (auto &E : EventsToWaitFor) {
-    auto *Ev = static_cast<CHIPEventVulkan *>(E.get());
-    if (Ev && Ev->getFence() != VK_NULL_HANDLE) {
-      VkFence Wf = Ev->getFence();
-      (void)waitGated([&](uint64_t T) {
-        return vkWaitForFences(ChipDevice_->getLogicalDevice(), 1, &Wf,
-                               VK_TRUE, T);
-      });
-    }
-  }
-
   VkCommandBuffer Cb = acquireCmdBuffer();
   VkCommandBufferBeginInfo BI{};
   BI.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -4239,7 +4227,7 @@ std::shared_ptr<chipstar::Event> CHIPQueueVulkan::enqueueBarrierImpl(
           "CHIPQueueVulkan::enqueueBarrierImpl: vkEndCommandBuffer failed",
           hipErrorTbd);
 
-  auto Marker = submitWithEvent(Cb, {});
+  auto Marker = submitWithEvent(Cb, EventsToWaitFor);
   // Keeps the awaited events alive until the marker completes.
   for (auto &E : EventsToWaitFor)
     if (E)
@@ -4369,16 +4357,6 @@ std::shared_ptr<chipstar::Event> CHIPQueueVulkan::submitWithEvent(
       ChipContext_, chipstar::EventFlags(), "submitWithEvent");
   auto *SignalVk = static_cast<CHIPEventVulkan *>(SignalEvent.get());
 
-  // A VkFence can only be waited on by the host.
-  for (auto &E : EventsToWaitFor) {
-    auto *Ev = static_cast<CHIPEventVulkan *>(E.get());
-    if (Ev && Ev->getFence() != VK_NULL_HANDLE) {
-      VkFence Wf = Ev->getFence();
-      (void)vkWaitForFences(ChipDevice_->getLogicalDevice(), 1, &Wf,
-                            VK_TRUE, UINT64_MAX);
-    }
-  }
-
   uint64_t SignalTimelineVal = 0;
 
   // Waiting on the previous submit's value also makes its writes visible;
@@ -4417,6 +4395,19 @@ std::shared_ptr<chipstar::Event> CHIPQueueVulkan::submitWithEvent(
       }
     }
   }
+  // A VkFence can only be waited on by the host; only an event with no
+  // recorded timeline value needs that.
+  for (auto &E : EventsToWaitFor) {
+    auto *Ev = static_cast<CHIPEventVulkan *>(E.get());
+    if (Ev && Ev->getFence() != VK_NULL_HANDLE &&
+        Ev->getDoneSem() == VK_NULL_HANDLE) {
+      VkFence Wf = Ev->getFence();
+      (void)waitGated([&](uint64_t T) {
+        return vkWaitForFences(ChipDevice_->getLogicalDevice(), 1, &Wf,
+                               VK_TRUE, T);
+      });
+    }
+  }
   std::vector<VkPipelineStageFlags> WaitStages(
       WaitSems.size(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
 
@@ -4450,9 +4441,39 @@ std::shared_ptr<chipstar::Event> CHIPQueueVulkan::submitWithEvent(
     SignalTimelineVal = TimelineValue_ + 1;
     // vkQueueSubmit requires external synchronization of the VkQueue.
     std::lock_guard<std::mutex> SubmitLock(ChipDevice_->getSubmitMtx());
+    // The submit waits for unfinished events of other queues, so that no host
+    // thread waits for them with the API lock held. Under SubmitMtx an
+    // unfinished event's queue cannot pass its destructor's vkQueueWaitIdle;
+    // a finished event's queue, and with it the semaphore, may be gone.
+    for (auto &E : EventsToWaitFor) {
+      auto *Ev = static_cast<CHIPEventVulkan *>(E.get());
+      if (!Ev || Ev->getDoneSem() == VK_NULL_HANDLE ||
+          Ev->getDoneSem() == TimelineSemaphore_ ||
+          Ev->getFence() == VK_NULL_HANDLE ||
+          vkGetFenceStatus(ChipDevice_->getLogicalDevice(), Ev->getFence()) !=
+              VK_NOT_READY)
+        continue;
+      size_t I = 1;
+      while (I < WaitSems.size() && WaitSems[I] != Ev->getDoneSem())
+        ++I;
+      if (I == WaitSems.size()) {
+        WaitSems.push_back(Ev->getDoneSem());
+        WaitVals.push_back(Ev->getDoneValue());
+      } else {
+        WaitVals[I] = std::max(WaitVals[I], Ev->getDoneValue());
+      }
+    }
+    WaitStages.resize(WaitSems.size(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    TsSubmit.waitSemaphoreValueCount = static_cast<uint32_t>(WaitVals.size());
+    TsSubmit.pWaitSemaphoreValues = WaitVals.data();
+    Submit.waitSemaphoreCount = static_cast<uint32_t>(WaitSems.size());
+    Submit.pWaitSemaphores = WaitSems.data();
+    Submit.pWaitDstStageMask = WaitStages.data();
     VkResult Res =
         vkQueueSubmit(ChipDevice_->getComputeQueue(), 1, &Submit, SignalFence);
     noteSubmit(Res, Buf, SignalTimelineVal);
+    if (SignalVk)
+      SignalVk->setDone(TimelineSemaphore_, SignalTimelineVal);
     // A lost submit still counts as pending, so its resources stay in use until
     // waited on.
     if (Res == VK_ERROR_DEVICE_LOST)
