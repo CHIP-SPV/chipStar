@@ -494,23 +494,9 @@ static bool lowerTextureFunctions(Module &M) {
   bool Changed = false;
 
   SmallPtrSet<Function *, 16> Worklist;
-  for (auto &F : M) {
-    if (F.getCallingConv() == CallingConv::SPIR_KERNEL) {
+  for (auto &F : M)
+    if (F.getCallingConv() == CallingConv::SPIR_KERNEL)
       Worklist.insert(&F);
-      continue;
-    }
-
-#ifndef NDEBUG
-    // This pass does not work on kernels where the called texture function are
-    // in other function (for now). The device code should be fully inlined.
-    for (auto &BB : F)
-      for (auto &I : BB)
-        if (isTextureFunctionCall(&I)) {
-          assert(false && "Unsupported texture function use.");
-          return Changed;
-        }
-#endif
-  }
 
   for (auto *F : Worklist) {
     auto TexUseGroups = analyzeTextureObjectUses(*F);

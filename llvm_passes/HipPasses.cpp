@@ -127,6 +127,29 @@ public:
   static bool isRequired() { return true; }
 };
 
+// A texture call outside a kernel is never lowered; a kernel's own are reported
+// by HipTextureLoweringPass.
+class HipUnloweredTexturePass
+    : public HipRequiredPassInfoMixin<HipUnloweredTexturePass> {
+public:
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &AM) {
+    for (Function &F : M) {
+      if (!F.getName().starts_with("_chip_tex"))
+        continue;
+      for (User *U : F.users()) {
+        auto *CI = dyn_cast<CallInst>(U);
+        if (!CI || CI->getFunction()->getCallingConv() == CallingConv::SPIR_KERNEL)
+          continue;
+        M.getContext().emitError(
+            "unsupported HIP texture function call in " +
+            CI->getFunction()->getName() +
+            ": a texture function must be inlined into a kernel");
+      }
+    }
+    return PreservedAnalyses::all();
+  }
+};
+
 // LLVM commit 15a1769631ff0b2b3e830b03e51ae5f54f08a0ab introduces
 // 'opencl.ocl.version' module metadata into device code. This triggers an
 // assertion in SPIRV-LLVM Translator if the HIP device code and linked device
@@ -863,6 +886,8 @@ static void addFullLinkTimePasses(ModulePassManager &MPM) {
   addPassWithVerification(MPM, InternalizePass(preserveDuringInternalize), "InternalizePass");
   addPassWithVerification(MPM, createModuleToFunctionPassAdaptor(DCEPass()), "DCEPass");
   addPassWithVerification(MPM, GlobalDCEPass(), "GlobalDCEPass");
+  // After GlobalDCE: helpers inlined into every caller are gone by now.
+  addPassWithVerification(MPM, HipUnloweredTexturePass(), "HipUnloweredTexturePass");
 
   addPassWithVerification(MPM, createModuleToFunctionPassAdaptor(InferAddressSpacesPass(4u)), "InferAddressSpacesPass");
 
