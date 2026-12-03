@@ -135,6 +135,8 @@ constexpr unsigned ChipVulkanLocalMemSubmitBytes = 256u << 20;
 /// A Vulkan launch of more threads than this starts out split into submits of
 /// this many.
 constexpr unsigned ChipVulkanMaxThreadsPerSubmit = 1 << 16;
+/// Threads of the slice a kernel's first Vulkan launch times.
+constexpr unsigned ChipVulkanProbeThreads = 1 << 10;
 /// Compile-time size of each `extern __shared__` array in Vulkan kernels; the
 /// runtime resizes it per launch with a specialization constant.
 constexpr unsigned ChipVulkanDynSharedBytes = 64 * 1024;

@@ -183,6 +183,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPrivateStructArray.hip)
   # Its buffer for large private arrays.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPrivateArraySlices.hip)
+  # Its first, timed slice of a launch; minutes on a CPU device.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSlowKernelSlices.hip)
 endif()
 list(SORT RUNTIME_TEST_SOURCES)
 # Registered per mode below, not by the glob.

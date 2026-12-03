@@ -3885,39 +3885,85 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
   dim3 Step = Grid;
   uint64_t ProbeValue = 0; // Timeline value of the slice being timed.
   std::chrono::steady_clock::time_point ProbeTime;
-  if (Refl->SliceOffset >= 0 && Grid.x && Grid.y && Grid.z) {
-    uint64_t Blocks = SliceBlocks;
-    Step.x = std::min<uint64_t>(Grid.x, Blocks);
-    Blocks = std::max<uint64_t>(1, Blocks / Step.x);
-    Step.y = std::min<uint64_t>(Grid.y, Blocks);
-    Step.z = std::min<uint64_t>(Grid.z, std::max<uint64_t>(1, Blocks / Step.y));
+  const bool Sliced = Refl->SliceOffset >= 0 && Grid.x && Grid.y && Grid.z;
+  uint64_t Want = SliceBlocks; // Blocks per slice.
+  uint64_t Floor = Kernel->getSliceFloor();
+  // A kernel's first launch times a small slice, so that a slow kernel never
+  // gets a long one. Other work in the queue would be timed with it.
+  bool Calibrate = false, Retimed = false;
+  if (Sliced && !Floor && !Refl->LocalMemBytes && !InCallbackThread) {
+    std::lock_guard<std::mutex> Lock(QueueOpMtx_);
+    uint64_t Done = 0;
+    vkGetSemaphoreCounterValue(Device, TimelineSemaphore_, &Done);
+    Calibrate = Done >= TimelineValue_;
   }
+  if (Calibrate)
+    Want = std::max<uint64_t>(1, ChipVulkanProbeThreads / BlockThreads);
+  if (!Floor)
+    Floor = ChipVulkanMaxThreadsPerSubmit;
   std::shared_ptr<chipstar::Event> LaunchEvent;
   for (uint32_t Z = 0; Z < Grid.z; Z += Step.z)
     for (uint32_t Y = 0; Y < Grid.y; Y += Step.y)
       for (uint32_t X = 0; X < Grid.x; X += Step.x) {
+        if (Calibrate && ProbeValue) {
+          VkSemaphoreWaitInfo WI{};
+          WI.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+          WI.semaphoreCount = 1;
+          WI.pSemaphores = &TimelineSemaphore_;
+          WI.pValues = &ProbeValue;
+          VkResult Res = vkWaitSemaphores(Device, &WI, 20'000'000);
+          // A late first slice may have waited for other streams' work, so
+          // the next one is timed too. A running callback may need the API
+          // lock held here.
+          bool Late = Res == VK_TIMEOUT && !Retimed;
+          for (unsigned I = 0; Late && Res == VK_TIMEOUT && I < 200; ++I)
+            Res = CallbackRunning ? VK_NOT_READY
+                                  : vkWaitSemaphores(Device, &WI, 10'000'000);
+          if (Res != VK_TIMEOUT && Res != VK_NOT_READY)
+            checkVk(Res, "launchImpl: vkWaitSemaphores failed", hipErrorTbd);
+          ProbeValue = 0;
+          if (Late && Res == VK_SUCCESS) {
+            Retimed = true;
+          } else {
+            Calibrate = false;
+            // Done in time: the usual size. Not done: no slice larger than it.
+            if (Res == VK_TIMEOUT)
+              Floor = Want * BlockThreads;
+            else
+              Want = SliceBlocks;
+            if (Res == VK_NOT_READY)
+              Floor = 0; // Not timed; a later launch does it.
+            if (Floor) {
+              Kernel->setSliceFloor(Floor);
+              Kernel->setSliceThreads(Want * BlockThreads);
+            } else {
+              Floor = ChipVulkanMaxThreadsPerSubmit;
+            }
+          }
+        }
         // Resize by how long a slice took from submit to done.
         uint64_t Done = 0;
         vkGetSemaphoreCounterValue(Device, TimelineSemaphore_, &Done);
         if (ProbeValue && Done >= ProbeValue) {
           auto Took = std::chrono::steady_clock::now() - ProbeTime;
-          uint64_t Threads = uint64_t(Step.x) * Step.y * Step.z * BlockThreads;
-          if (Took < std::chrono::milliseconds(50)) {
-            if (Step.x < Grid.x)
-              Step.x = std::min<uint64_t>(Grid.x, uint64_t(Step.x) * 2);
-            else if (X == 0 && Step.y < Grid.y)
-              Step.y = std::min<uint64_t>(Grid.y, uint64_t(Step.y) * 2);
-            else if (X == 0 && Y == 0 && Step.y == Grid.y)
-              Step.z = std::min<uint64_t>(Grid.z, uint64_t(Step.z) * 2);
-          } else if (Took > std::chrono::milliseconds(200) &&
-                     Threads / 2 >= ChipVulkanMaxThreadsPerSubmit) {
-            // A step above 1 in y or z means the lower ones span the grid.
-            uint32_t &S = Step.z > 1 ? Step.z : Step.y > 1 ? Step.y : Step.x;
-            S = std::max(1u, S / 2);
-          }
-          Kernel->setSliceThreads(uint64_t(Step.x) * Step.y * Step.z *
-                                  BlockThreads);
+          if (Took < std::chrono::milliseconds(50))
+            Want = std::min(Want * 2, uint64_t(Grid.x) * Grid.y * Grid.z);
+          else if (Took > std::chrono::milliseconds(200) &&
+                   Want * BlockThreads / 2 >= Floor)
+            Want /= 2;
+          Kernel->setSliceThreads(Want * BlockThreads);
           ProbeValue = 0;
+        }
+        // A dimension's step changes only where the lower dimensions restart.
+        if (Sliced) {
+          Step.x = std::min<uint64_t>(Grid.x, Want);
+          if (X == 0)
+            Step.y = std::min<uint64_t>(
+                Grid.y, std::max<uint64_t>(1, Want / Step.x));
+          if (X == 0 && Y == 0)
+            Step.z = std::min<uint64_t>(
+                Grid.z,
+                std::max<uint64_t>(1, Want / (uint64_t(Step.x) * Step.y)));
         }
         // Later slices take a new command buffer, not a wait for a free one.
         VkCommandBuffer Cmd =
@@ -3997,6 +4043,11 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
           ProbeTime = std::chrono::steady_clock::now();
         }
       }
+  // The grid ended before the second timing: slow, or later launches wait too.
+  if (Calibrate && Retimed) {
+    Kernel->setSliceFloor(Want * BlockThreads);
+    Kernel->setSliceThreads(Want * BlockThreads);
+  }
   if (LaunchEvent)
     LaunchEvent->Msg = "KernelLaunch";
   return LaunchEvent;

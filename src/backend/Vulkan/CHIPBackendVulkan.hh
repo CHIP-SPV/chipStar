@@ -276,9 +276,13 @@ public:
   /// Threads per submit of a sliced launch, as the last launch left it.
   uint64_t getSliceThreads() const { return SliceThreads_; }
   void setSliceThreads(uint64_t Threads) { SliceThreads_ = Threads; }
+  /// The fewest threads a slice shrinks to; 0 until a launch has timed one.
+  uint64_t getSliceFloor() const { return SliceFloor_; }
+  void setSliceFloor(uint64_t Threads) { SliceFloor_ = Threads; }
 
 private:
   std::atomic<uint64_t> SliceThreads_{ChipVulkanMaxThreadsPerSubmit};
+  std::atomic<uint64_t> SliceFloor_{0};
 
 public:
   const VulkanKernelReflection *getReflection() const { return Reflection_; }
