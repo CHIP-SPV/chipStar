@@ -1,5 +1,5 @@
 // https://github.com/CHIP-SPV/chipStar/issues/1384: the cross-queue marker
-// events created when the default stream and a blocking stream order against
+// events created when the legacy and per-thread default streams order against
 // each other must be released. The executable overrides the OpenCL event
 // calls to count the markers that still hold a reference.
 #include <hip/hip_runtime.h>
@@ -71,7 +71,6 @@ int main() {
     CHECK(hipMemcpyAsync(B, A, N, hipMemcpyDeviceToDevice, hipStreamPerThread));
   }
   CHECK(hipDeviceSynchronize());
-  CHECK(hipStreamSynchronize(hipStreamPerThread));
   CHECK(hipFree(A));
   CHECK(hipFree(B));
 
@@ -83,11 +82,12 @@ int main() {
     Seen = Observed;
   }
   if (!Seen) {
-    printf("SKIP: no cl_event markers observed, not the OpenCL backend\n");
-    return 77; // CHIP_SKIP_TEST
+    printf("HIP_SKIP_THIS_TEST: no cl_event markers observed, not the OpenCL "
+           "backend\n");
+    return CHIP_SKIP_TEST;
   }
   // Each queue legitimately keeps its latest few markers.
-  bool Ok = Live <= 8;
+  bool Ok = Seen >= 100 && Live <= 8;
   printf("observed=%u live=%zu\n%s\n", Seen, Live, Ok ? "PASS" : "FAIL");
   return Ok ? 0 : 1;
 }
