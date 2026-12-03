@@ -19,7 +19,7 @@ grep -q '@__chip_texbyval_k = .*\[i32 4, i32 3, i32 8\]' "$OUT/WithDirect.out.ll
 # One image and sampler pair for the one field, however often it is read.
 test "$(grep '^define' "$OUT/LocalCopy.out.ll" | grep -o 'spirv.Image' | wc -l)" -eq 1 || { echo "FAILED: not one image arg"; exit 1; }
 
-for t in TwoSlotStores TwoSlotStoresClaimed SlotOverwritten EscapedSlot SelectDirect VolatileSlotLoad; do
+for t in TwoSlotStores TwoSlotStoresClaimed SlotOverwritten EscapedSlot SelectDirect VolatileSlotLoad SlotMemcpy; do
   if run $t; then echo "FAILED: $t was lowered"; exit 1; fi
   grep -q "unsupported HIP texture object use" "$OUT/$t.err" || { echo "FAILED: $t has no diagnostic"; cat "$OUT/$t.err"; exit 1; }
   if grep -Eq "Assertion|PLEASE submit a bug report" "$OUT/$t.err"; then echo "FAILED: $t crashed"; exit 1; fi
