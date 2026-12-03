@@ -2159,6 +2159,49 @@ public:
   }
 };
 
+// Volatile on a private pointer variable that is only loaded and stored has
+// no observer on a device, and keeps a `T *volatile` parameter in memory,
+// where the buffer argument lowering cannot follow the pointer.
+class HipVulkanDropPrivateVolatilePass
+    : public HipRequiredPassInfoMixin<HipVulkanDropPrivateVolatilePass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    bool Changed = false;
+    for (Instruction &I : instructions(F)) {
+      // Pointers only: other volatile locals, such as the counter of a delay
+      // loop, compile as they are.
+      auto *AI = dyn_cast<AllocaInst>(&I);
+      if (!AI || !AI->getAllocatedType()->isPointerTy())
+        continue;
+      // The accesses, directly or through casts of the address.
+      SmallVector<Instruction *, 8> Accesses;
+      SmallVector<Value *, 4> Addrs{AI};
+      bool Escapes = false;
+      for (size_t N = 0; N < Addrs.size() && !Escapes; ++N)
+        for (User *U : Addrs[N]->users()) {
+          auto *SI = dyn_cast<StoreInst>(U);
+          auto *II = dyn_cast<IntrinsicInst>(U);
+          if (isa<LoadInst>(U) || (SI && SI->getPointerOperand() == Addrs[N]))
+            Accesses.push_back(cast<Instruction>(U));
+          else if (isa<AddrSpaceCastInst>(U) || isa<BitCastInst>(U))
+            Addrs.push_back(U);
+          else if (!II || !II->isLifetimeStartOrEnd())
+            Escapes = true;
+        }
+      if (Escapes)
+        continue;
+      for (Instruction *A : Accesses) {
+        if (auto *LI = dyn_cast<LoadInst>(A); LI && LI->isVolatile())
+          LI->setVolatile(false), Changed = true;
+        else if (auto *SI = dyn_cast<StoreInst>(A); SI && SI->isVolatile())
+          SI->setVolatile(false), Changed = true;
+      }
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+  static bool isRequired() { return true; }
+};
+
 // Logical SPIR-V cannot select between variables, so a load through a select
 // of two pointers that are safe to load becomes a select of two loads, and a
 // store through one becomes a store on each side of a branch.
@@ -4265,6 +4308,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(HipVulkanInlinePointerFunctionsPass());
   MPM.addPass(AlwaysInlinerPass());
   MPM.addPass(ModuleInlinerWrapperPass(getInlineParams(1000)));
+  MPM.addPass(
+      createModuleToFunctionPassAdaptor(HipVulkanDropPrivateVolatilePass()));
   // printf needs its constant strings out of the -O0 argument spills.
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
   MPM.addPass(HipVulkanLowerPrintfPass());
