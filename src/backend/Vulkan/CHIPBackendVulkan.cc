@@ -1354,6 +1354,30 @@ static void dropExportLinkage(std::vector<uint32_t> &W) {
   W = std::move(Out);
 }
 
+// Without NoContraction a driver may rearrange floating-point arithmetic,
+// for example a + b - a into b.
+static void addNoContraction(std::vector<uint32_t> &W) {
+  std::vector<uint32_t> Decos;
+  size_t At = 0;
+  for (size_t I = 5; I < W.size(); I += W[I] >> 16) {
+    uint32_t Len = W[I] >> 16, Op = W[I] & 0xffff;
+    if (!Len || I + Len > W.size())
+      return;
+    // FPFastMathMode states the flags itself and excludes NoContraction.
+    if (Op == 17 /*OpCapability*/ && W[I + 1] == 6029 /*FloatControls2*/)
+      return;
+    if (!At && Op == 71 /*OpDecorate*/)
+      At = I;
+    // OpFNegate, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFRem, OpFMod.
+    if (Op == 127 || Op == 129 || Op == 131 || Op == 133 || Op == 136 ||
+        Op == 140 || Op == 141)
+      Decos.insert(Decos.end(),
+                   {(3u << 16) | 71, W[I + 2], 42u /*NoContraction*/});
+  }
+  if (At)
+    W.insert(W.begin() + At, Decos.begin(), Decos.end());
+}
+
 // Removes the float-controls execution modes the device does not support,
 // which must not be used (VUID-RuntimeSpirv-shaderDenormPreserveFloat32-06297).
 static void
@@ -1458,6 +1482,7 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     dropUnsupportedFloatModes(Words, ChipDevice_->getFloatControls());
     dropExportLinkage(Words);
     lowerUnsupportedBufferFAdds(Words, *ChipDevice_);
+    addNoContraction(Words);
     decorateStorageBuffersCoherent(Words);
     if (ChipDevice_->hasDeviceClock())
       useDeviceClock(Words);
