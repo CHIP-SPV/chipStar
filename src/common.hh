@@ -111,11 +111,7 @@ constexpr char ChipSpilledArgsVarPrefix[] = "__chip_spilled_args_";
 /// HipGlobalVariables.cpp for details.
 constexpr char ChipGVarArgPrefix[] = "__chip_gvararg_";
 
-/// The prefix for global-scope annotation variables describing the image and
-/// sampler kernel arguments that HipTextureLowering appends for texture handles
-/// stored in byval struct arguments. The i32 array '<ChipTexByvalPrefix>
-/// <kernel-name>' holds (image arg index, byval arg index, byte offset)
-/// triples; the sampler argument follows its image argument.
+/// '<ChipTexByvalPrefix><kernel-name>' holds (image arg, byval arg, byte offset) i32 triples.
 constexpr char ChipTexByvalPrefix[] = "__chip_texbyval_";
 /// Name prefix of those arguments, followed by the global's name; the Vulkan
 /// runtime reads it back from the storage buffer names.

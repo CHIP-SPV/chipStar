@@ -563,8 +563,7 @@ class SPIRVmodule {
   // Kernel-name -> ordered device-global names feeding the trailing implicit
   // DeviceGlobal arguments (rusticl globals-as-kernel-args lowering).
   std::map<std::string_view, std::vector<std::string>> GVarArgAnnotations_;
-  // Kernel-name -> flat (image arg index, byval arg index, byte offset) triples
-  // for texture handles stored in byval arguments (HipTextureLowering).
+  // Kernel-name -> flat (image arg, byval arg, byte offset) triples.
   std::map<std::string_view, std::vector<uint32_t>> TexByvalAnnotations_;
 
   // This flag indicates if the module is known not to have indirect

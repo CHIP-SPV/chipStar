@@ -17,6 +17,7 @@ for t in LocalCopy SlotSwapped WithDirect; do
   grep -q "call spir_func <4 x float> @_Z11read_imagef14ocl_image1d_ro11ocl_sampleri(" "$OUT/$t.out.ll" || { echo "FAILED: $t has no read_image call"; exit 1; }
   grep -q "@__chip_texbyval_k = " "$OUT/$t.out.ll" || { echo "FAILED: $t has no annotation"; exit 1; }
 done
+grep -q '@__chip_texbyval_k = .*\[i32 4, i32 3, i32 8\]' "$OUT/WithDirect.out.ll" || { echo "FAILED: WithDirect has wrong annotation"; exit 1; }
 # One image and sampler pair for the one field, however often it is read.
 test "$(grep '^define' "$OUT/LocalCopy.out.ll" | grep -o 'spirv.Image' | wc -l)" -eq 1 || { echo "FAILED: not one image arg"; exit 1; }
 

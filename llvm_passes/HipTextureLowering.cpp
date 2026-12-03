@@ -92,10 +92,8 @@ class TextureUseGroup {
 
   std::set<User *> UnknownTexUsers_;
 
-  // Texture handles read directly out of byval kernel arguments at a fixed byte
-  // offset.
+  // Texture handles read from byval kernel arguments at a fixed offset.
   struct ByvalFieldSource {
-    LoadInst *TheLoad;
     Argument *ByvalArg;
     uint64_t Offset;
   };
@@ -116,8 +114,8 @@ public:
     assert(!IndirectTexSources_.count(V));
     UnknownTexUsers_.insert(V);
   }
-  void recordByvalFieldSource(LoadInst *LI, Argument *Arg, uint64_t Offset) {
-    ByvalFieldSources_.push_back({LI, Arg, Offset});
+  void recordByvalFieldSource(Argument *Arg, uint64_t Offset) {
+    ByvalFieldSources_.push_back({Arg, Offset});
   }
 
   void dump() const;
@@ -132,8 +130,7 @@ public:
     return ByvalFieldSources_;
   }
 
-  // True if there is at least one byval field source and they all read the
-  // same field.
+  // True if there is a byval field source and they all read the same field.
   bool hasSingleByvalField() const {
     if (ByvalFieldSources_.empty())
       return false;
@@ -185,8 +182,7 @@ void TextureUseGroup::dump() const {
          << (ByvalFieldSources_.empty() ? " none" : "") << "\n";
   for (auto &F : ByvalFieldSources_) {
     dbgs() << "- arg '" << F.ByvalArg->getName() << "' offset " << F.Offset
-           << ": ";
-    F.TheLoad->dump();
+           << "\n";
   }
 #undef DOIT
 }
@@ -194,20 +190,14 @@ void TextureUseGroup::dump() const {
 using TextureUseGroupList = std::vector<TextureUseGroup>;
 using TextureUseGroupMap = std::map<Value *, TextureUseGroup *>;
 
-// Strips pure address computations off Addr, returning the base object it was
-// computed from and the constant byte offset from that base to Addr.
+// Strips constant address computations off Addr, giving its base and byte offset.
 static Value *stripToBase(Value *Addr, const DataLayout &DL, APInt &Offset) {
   Offset = APInt(DL.getIndexTypeSizeInBits(Addr->getType()), 0);
-  Value *Base = Addr->stripAndAccumulateConstantOffsets(
-          DL, Offset, /*AllowNonInbounds=*/true);
-  while (auto *ASC = dyn_cast<AddrSpaceCastInst>(Base))
-    Base = ASC->getPointerOperand();
-  return Base;
+  return Addr->stripAndAccumulateConstantOffsets(DL, Offset,
+                                                 /*AllowNonInbounds=*/true);
 }
 
-// Collects the stores through pointers derived from Root (an alloca or a byval
-// argument) with constant offsets. Returns false if something else could write
-// to or capture Root, so that the stores are not all there is to know about it.
+// Collects the stores (and optionally loads) of Root; false if Root may be written or captured otherwise.
 static bool collectStoresToObject(Value *Root, const DataLayout &DL,
                                   SmallVectorImpl<StoreInst *> &Stores,
                                   SmallVectorImpl<LoadInst *> *Loads = nullptr) {
@@ -247,10 +237,7 @@ static bool collectStoresToObject(Value *Root, const DataLayout &DL,
   return true;
 }
 
-// Finds the stores which may provide the value that LI loads from a local
-// alloca. Returns false unless the alloca is fully accounted for: it must not
-// escape, nothing but stores may write it, and no store may partially overlap
-// the loaded bytes.
+// Finds the stores that may provide LI's value; false unless the alloca is fully accounted for.
 static bool collectLocalStoresForLoad(LoadInst *LI, const DataLayout &DL,
                                       SmallVectorImpl<StoreInst *> &Out) {
   APInt Offset;
@@ -277,8 +264,7 @@ static bool collectLocalStoresForLoad(LoadInst *LI, const DataLayout &DL,
   return !Out.empty();
 }
 
-// Checks whether LI reads a field of a byval kernel argument that nothing in
-// the kernel writes.
+// Checks whether LI reads a field of a byval kernel argument that is never written.
 static bool resolveByvalFieldSource(LoadInst *LI, const DataLayout &DL,
                                     Argument *&OutArg, uint64_t &OutOffset) {
   APInt Offset;
@@ -383,9 +369,7 @@ static void analyze(Value *V, TextureUseGroup &TexUseGroup,
     VisitDefsAndUses(I, {1, 2});
     return;
   case Instruction::Load: {
-    // Look through a local copy of the handle, or take it from a byval
-    // kernel argument. Fan out to the other users of the load so sibling calls
-    // sharing it are not orphaned.
+    // Look through a local copy of the handle, or take it from a byval argument.
     auto *LI = cast<LoadInst>(I);
     const DataLayout &DL = LI->getModule()->getDataLayout();
 
@@ -404,7 +388,7 @@ static void analyze(Value *V, TextureUseGroup &TexUseGroup,
       LLVM_DEBUG(dbgs() << "  Byval struct field tex source (arg '"
                         << ByvalArg->getName() << "', offset " << ByvalOffset
                         << ")\n");
-      TexUseGroup.recordByvalFieldSource(LI, ByvalArg, ByvalOffset);
+      TexUseGroup.recordByvalFieldSource(ByvalArg, ByvalOffset);
       VisitUses(I);
       return;
     }
@@ -527,8 +511,7 @@ static Instruction *getPlaceholder(Type *Ty, Function *F) {
                         F->getEntryBlock().getFirstNonPHIOrDbg());
 }
 
-// Replace the texture calls of a group with calls to the OpenCL read_image
-// builtins on the image and sampler values.
+// Replace the group's texture calls with read_image builtin calls.
 static void
 replaceTexCallsWithBuiltins(Module *M, const TextureUseGroup &TexUseGroup,
                             Value *Img, Value *Spl,
@@ -585,8 +568,7 @@ static void lowerTextureObjectUses(Function *F,
   auto &C = M->getContext();
   std::map<Argument *, std::vector<Value *>> ArgsToExpand;
   SmallVector<Value *, 8> ExtraArgs;
-  // One image + sampler pair (the entries of ExtraArgs, in order) per distinct
-  // byval field.
+  // One image + sampler pair per distinct byval field.
   struct ByvalPair {
     TexTypeSet TexTy;
     Value *Img;
@@ -728,8 +710,7 @@ static void lowerTextureObjectUses(Function *F,
   F->eraseFromParent();
   NewF->setName(OrigName);
 
-  // Tell the runtime where each extra image + sampler pair gets its texture
-  // handle: (image arg index, byval arg index, byte offset) triples.
+  // Annotate (image arg, byval arg, byte offset) triples for the runtime.
   if (!ByvalPairOrder.empty()) {
     unsigned FirstExtra = NewArgTys.size() - ExtraArgs.size();
     SmallVector<uint32_t> Triples;

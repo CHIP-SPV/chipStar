@@ -74,9 +74,7 @@ struct SPVArgTypeInfo {
   int PushConstOffset = -1;
   /// Descriptor binding of a storage-buffer argument, from Vulkan reflection.
   int Binding = -1;
-  /// For an Image/Sampler argument whose texture handle lives in a byval
-  /// kernel argument: the index of that argument and the byte offset of the
-  /// handle in it. Such arguments are implicit (no client arg). Otherwise -1.
+  /// Byval argument index and byte offset of the handle of an implicit Image/Sampler arg; -1 otherwise.
   int ByvalArgIndex = -1;
   unsigned ByvalOffset = 0;
 
