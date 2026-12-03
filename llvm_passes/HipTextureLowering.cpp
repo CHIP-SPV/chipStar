@@ -472,6 +472,51 @@ static Instruction *getPlaceholder(Type *Ty, Function *F) {
                         F->getEntryBlock().getFirstNonPHIOrDbg());
 }
 
+// Replace the texture calls of a group with calls to the OpenCL read_image
+// builtins on the image and sampler values.
+static void
+replaceTexCallsWithBuiltins(Module *M, const TextureUseGroup &TexUseGroup,
+                            Value *Img, Value *Spl,
+                            SmallVectorImpl<Instruction *> &EraseList) {
+  Type *ImgArgTy = Img->getType();
+  Type *SplArgTy = Spl->getType();
+  for (auto *CI : TexUseGroup.getTexFunctionCalls()) {
+    StringRef Builtin =
+        StringSwitch<StringRef>(CI->getCalledFunction()->getName())
+            .Case("_chip_tex1dfetchi",
+                  "_Z11read_imagei14ocl_image1d_ro11ocl_sampleri")
+            .Case("_chip_tex1dfetchu",
+                  "_Z12read_imageui14ocl_image1d_ro11ocl_sampleri")
+            .Case("_chip_tex1dfetchf",
+                  "_Z11read_imagef14ocl_image1d_ro11ocl_sampleri")
+            .Case("_chip_tex1di",
+                  "_Z11read_imagei14ocl_image1d_ro11ocl_samplerf")
+            .Case("_chip_tex1du",
+                  "_Z12read_imageui14ocl_image1d_ro11ocl_samplerf")
+            .Case("_chip_tex1df",
+                  "_Z11read_imagef14ocl_image1d_ro11ocl_samplerf")
+            .Case("_chip_tex2di",
+                  "_Z11read_imagei14ocl_image2d_ro11ocl_samplerDv2_f")
+            .Case("_chip_tex2du",
+                  "_Z12read_imageui14ocl_image2d_ro11ocl_samplerDv2_f")
+            .Case("_chip_tex2df",
+                  "_Z11read_imagef14ocl_image2d_ro11ocl_samplerDv2_f")
+            .Default("");
+    assert(!Builtin.empty());
+    Value *Pos = CI->getArgOperand(1);
+    FunctionCallee BuiltinF = M->getOrInsertFunction(
+        Builtin, CI->getType(), ImgArgTy, SplArgTy, Pos->getType());
+    cast<Function>(BuiltinF.getCallee())->setCallingConv(CallingConv::SPIR_FUNC);
+    auto *NewCI =
+        CallInst::Create(BuiltinF, {Img, Spl, Pos}, "", CI->getIterator());
+    // Calling convention is not inherited from the callee.
+    NewCI->setCallingConv(CallingConv::SPIR_FUNC);
+
+    CI->replaceAllUsesWith(NewCI);
+    EraseList.push_back(CI);
+  }
+}
+
 static void lowerTextureObjectUses(Function *F,
                                    const TextureUseGroupList &TexUseGroups) {
   if (TexUseGroups.empty())
@@ -505,44 +550,8 @@ static void lowerTextureObjectUses(Function *F,
       ArgsToExpand[Arg].push_back(ImgArgPlaceholder);
       ArgsToExpand[Arg].push_back(SplArgPlaceholder);
 
-      // Replace texture call with a call to the actual implementation.
-      for (auto *CI : TexUseGroup.getTexFunctionCalls()) {
-        StringRef Builtin =
-            StringSwitch<StringRef>(CI->getCalledFunction()->getName())
-                .Case("_chip_tex1dfetchi",
-                      "_Z11read_imagei14ocl_image1d_ro11ocl_sampleri")
-                .Case("_chip_tex1dfetchu",
-                      "_Z12read_imageui14ocl_image1d_ro11ocl_sampleri")
-                .Case("_chip_tex1dfetchf",
-                      "_Z11read_imagef14ocl_image1d_ro11ocl_sampleri")
-                .Case("_chip_tex1di",
-                      "_Z11read_imagei14ocl_image1d_ro11ocl_samplerf")
-                .Case("_chip_tex1du",
-                      "_Z12read_imageui14ocl_image1d_ro11ocl_samplerf")
-                .Case("_chip_tex1df",
-                      "_Z11read_imagef14ocl_image1d_ro11ocl_samplerf")
-                .Case("_chip_tex2di",
-                      "_Z11read_imagei14ocl_image2d_ro11ocl_samplerDv2_f")
-                .Case("_chip_tex2du",
-                      "_Z12read_imageui14ocl_image2d_ro11ocl_samplerDv2_f")
-                .Case("_chip_tex2df",
-                      "_Z11read_imagef14ocl_image2d_ro11ocl_samplerDv2_f")
-                .Default("");
-        assert(!Builtin.empty());
-        Value *Pos = CI->getArgOperand(1);
-        FunctionCallee BuiltinF = M->getOrInsertFunction(
-            Builtin, CI->getType(), ImgArgTy, SplArgTy, Pos->getType());
-        cast<Function>(BuiltinF.getCallee())
-            ->setCallingConv(CallingConv::SPIR_FUNC);
-        auto *NewCI = CallInst::Create(
-            BuiltinF, {ImgArgPlaceholder, SplArgPlaceholder, Pos}, "",
-            CI->getIterator());
-        // Calling convention is not inherited from the callee.
-        NewCI->setCallingConv(CallingConv::SPIR_FUNC);
-
-        CI->replaceAllUsesWith(NewCI);
-        EraseList.push_back(CI);
-      }
+      replaceTexCallsWithBuiltins(M, TexUseGroup, ImgArgPlaceholder,
+                                  SplArgPlaceholder, EraseList);
       continue;
     }
 
@@ -561,20 +570,8 @@ static void lowerTextureObjectUses(Function *F,
       ExtraArgs.push_back(ImgArgPlaceholder);
       ExtraArgs.push_back(SplArgPlaceholder);
 
-      for (auto *CI : TexUseGroup.getTexFunctionCalls()) {
-        auto *ImplF = M->getFunction(
-            (CI->getCalledFunction()->getName() + "_impl").str());
-        assert(ImplF);
-        SmallVector<Value *, 4> CallArgs{ImgArgPlaceholder, SplArgPlaceholder};
-        for (unsigned I = 1, E = CI->arg_size(); I != E; I++)
-          CallArgs.push_back(CI->getArgOperand(I));
-        auto *NewCI =
-            CallInst::Create(ImplF->getFunctionType(), ImplF, CallArgs, "",
-                             CI->getIterator());
-        NewCI->setCallingConv(CallingConv::SPIR_FUNC);
-        CI->replaceAllUsesWith(NewCI);
-        EraseList.push_back(CI);
-      }
+      replaceTexCallsWithBuiltins(M, TexUseGroup, ImgArgPlaceholder,
+                                  SplArgPlaceholder, EraseList);
       continue;
     }
 
