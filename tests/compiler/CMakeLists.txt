@@ -85,7 +85,8 @@ set(NATIVE_VULKAN_NA_SCRIPTS TestFix1677PrintfCallConv.bash
   TestDeadVTableVirtualBase.bash TestFix582VarInitWorkItems.bash
   TestPrefetchLowering.bash TestFix1911SyncwarpLocalFence.bash
   TestTextureUnsupportedMixedDim.bash CanarySitofpI1Backend.bash
-  TestFix2605TextureBuiltin.bash)
+  TestFix2605TextureBuiltin.bash
+  TestFix2621NoinlineTexture.bash)
 
 function(add_shell_test SCRIPT)
   if(CHIP_USE_NATIVE_VULKAN_SPIRV AND SCRIPT IN_LIST NATIVE_VULKAN_NA_SCRIPTS)
@@ -331,6 +332,7 @@ set_tests_properties(CanaryIgcShuffleRotateGather PROPERTIES
   SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST")
 
 add_shell_test(TestTextureUnsupportedMixedDim.bash)
+add_shell_test(TestFix2621NoinlineTexture.bash)
 
 add_hipcc_test(TestLdg.hip HIPCC_OPTIONS -fsyntax-only)
 add_hipcc_test(TestSwitchCase.hip HIPCC_OPTIONS -O1 -c)
