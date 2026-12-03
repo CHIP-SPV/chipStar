@@ -102,6 +102,7 @@ struct VulkanKernelReflection {
   /// Bytes of private arrays per invocation, and the binding of their buffer.
   uint32_t LocalMemBytes = 0;
   int32_t LocalMemBinding = -1;
+  int32_t SliceOffset = -1; ///< Of the ChipVulkanSliceArg push constant.
   uint32_t pushConstantRangeSize() const {
     return PodBufferBinding >= 0 ? 0 : PushConstantBlockSize;
   }
@@ -214,7 +215,6 @@ class CHIPModuleVulkan : public chipstar::Module {
   std::unordered_map<std::string, VkPipeline> Pipelines_;
   /// Largest element of a dynamic shared array; 0 if the module has none.
   uint32_t DynSharedElemBytes_ = 0;
-  std::set<std::string> NumWorkgroupsKernels_;
   /// Each kernel's workgroup memory other than dynamic shared memory.
   std::unordered_map<std::string, uint32_t> StaticSharedBytes_;
   /// Each kernel's dynamic shared array element size.
@@ -243,9 +243,6 @@ public:
 
   /// Reflection for a kernel, or nullptr if absent.
   const VulkanKernelReflection *getReflection(const std::string &Name) const;
-  bool usesNumWorkgroups(const std::string &Kernel) const {
-    return NumWorkgroupsKernels_.count(Kernel);
-  }
 
   VkDescriptorSetLayout getOrCreateDescriptorSetLayout(const std::string &KernelName);
   VkPipelineLayout getOrCreatePipelineLayout(const std::string &KernelName);
@@ -466,9 +463,6 @@ public:
     return FloatControls_;
   }
   uint32_t getRequiredSubgroupSize() const { return RequiredSubgroupSize_; }
-  /// NVIDIA loses the writes of every slice but the first in some kernels,
-  /// and has no submit time limit.
-  bool slicesLaunches() const { return Properties_.vendorID != 0x10de; }
   VmaAllocator getAllocator() const { return Allocator_; }
   std::mutex &getSubmitMtx() const { return SubmitMtx_; }
   VkPipelineCache getPipelineCache() const { return PipelineCache_; }

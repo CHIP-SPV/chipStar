@@ -48,6 +48,7 @@
 #include "HipCoalesceDuplicatePhiPreds.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Analysis/ConstantFolding.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
@@ -2601,10 +2602,103 @@ public:
   }
 };
 
+// A large grid launches as several dispatches (slices). A kernel that asks for
+// its block or thread position gets the hidden argument ChipVulkanSliceArg,
+// {first block of the slice, grid size}, and its queries count from the grid.
+class HipVulkanSliceArgPass
+    : public HipRequiredPassInfoMixin<HipVulkanSliceArgPass> {
+public:
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    LLVMContext &C = M.getContext();
+    auto *I32 = Type::getInt32Ty(C);
+    auto *SliceTy = StructType::getTypeByName(C, ChipVulkanSliceArg);
+    if (!SliceTy)
+      SliceTy = StructType::create({ArrayType::get(I32, 6)}, ChipVulkanSliceArg);
+    bool Changed = false;
+    SmallVector<Function *, 8> Kernels(make_pointer_range(M.functions()));
+    for (Function *FP : Kernels) {
+      Function &F = *FP;
+      // The runtime launches a variable's initializer itself, as one block.
+      if (F.getCallingConv() != CallingConv::SPIR_KERNEL || F.isDeclaration() ||
+          F.getName().starts_with(ChipVarInitPrefix))
+        continue;
+      // 0: block index, 1: thread index, 2: grid size.
+      SmallVector<std::pair<CallInst *, int>, 8> Queries;
+      for (Instruction &I : instructions(F))
+        if (auto *CI = dyn_cast<CallInst>(&I))
+          if (Function *Callee = CI->getCalledFunction()) {
+            int Kind = StringSwitch<int>(Callee->getName())
+                           .Case("_Z12get_group_idj", 0)
+                           .Case("_Z13get_global_idj", 1)
+                           .Case("_Z14get_num_groupsj", 2)
+                           .Default(-1);
+            if (Kind >= 0)
+              Queries.emplace_back(CI, Kind);
+          }
+      if (Queries.empty())
+        continue;
+      Changed = true;
+      SmallVector<Type *, 8> Params;
+      for (Argument &A : F.args())
+        Params.push_back(A.getType());
+      Params.push_back(PointerType::getUnqual(C));
+      auto *NF = Function::Create(
+          FunctionType::get(F.getReturnType(), Params, false), F.getLinkage(),
+          F.getAddressSpace(), "", &M);
+      NF->copyMetadata(&F, 0);
+      NF->setCallingConv(F.getCallingConv());
+      NF->setAttributes(F.getAttributes());
+      NF->takeName(&F);
+      NF->splice(NF->begin(), &F);
+      for (auto [A, NA] : zip(F.args(), NF->args())) {
+        A.replaceAllUsesWith(&NA);
+        NA.takeName(&A);
+      }
+      F.replaceAllUsesWith(NF);
+      F.eraseFromParent();
+      Argument *Slice = NF->getArg(NF->arg_size() - 1);
+      Slice->setName(ChipVulkanSliceArg);
+      Slice->addAttr(Attribute::getWithByValType(C, SliceTy));
+      IRBuilder<> B(C);
+      for (auto [CI, Kind] : Queries) {
+        B.SetInsertPoint(CI->getNextNode());
+        auto Field = [&](unsigned First) {
+          Value *Dim = B.CreateZExt(CI->getArgOperand(0), B.getInt64Ty());
+          Value *P = B.CreateInBoundsGEP(
+              SliceTy, Slice,
+              {B.getInt64(0), B.getInt32(0),
+               B.CreateAdd(Dim, B.getInt64(First))});
+          return B.CreateZExt(B.CreateLoad(I32, P), CI->getType());
+        };
+        if (Kind == 2) {
+          CI->replaceAllUsesWith(Field(3));
+          CI->eraseFromParent();
+          continue;
+        }
+        Value *Base = Field(0);
+        if (Kind == 1) {
+          FunctionCallee Size = M.getOrInsertFunction("_Z14get_local_sizej",
+                                                      CI->getFunctionType());
+          cast<Function>(Size.getCallee())
+              ->setCallingConv(CI->getCallingConv());
+          CallInst *S = B.CreateCall(Size, CI->getArgOperand(0));
+          S->setCallingConv(CI->getCallingConv());
+          Base = B.CreateMul(Base, S);
+        }
+        SmallVector<Use *, 4> Uses(make_pointer_range(CI->uses()));
+        Value *New = B.CreateAdd(CI, Base);
+        for (Use *U : Uses)
+          U->set(New);
+      }
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Private arrays of a kernel that exceed what a driver gives each invocation
 // as scratch move into one storage buffer, hidden argument
-// __chip_localmem_<bytes per invocation>, that the runtime sizes for the whole
-// grid. Invocation `lid` of group `g` (`WG` invocations per group) reads
+// __chip_localmem_<bytes per invocation>, that the runtime sizes for one
+// dispatch. Invocation `lid` of its group `g` (`WG` invocations per group) reads
 // element `i` of array k at
 //   ((g * WG * Bt + off_k * WG) / sizeof(T)) + i * WG + lid
 // so neighbouring invocations touch neighbouring elements.
@@ -3784,6 +3878,13 @@ public:
     for (GlobalVariable &GV : M.globals())
       if (GV.getAddressSpace() == SPIRV_WORKGROUP_AS)
         Walk(&GV);
+    // HipVulkanSliceArgPass rewrites these in kernels only.
+    for (const char *Query : {"_Z12get_group_idj", "_Z13get_global_idj",
+                              "_Z14get_num_groupsj", "_Z15get_global_sizej"})
+      if (Function *Q = M.getFunction(Query))
+        for (User *U : Q->users())
+          if (auto *I = dyn_cast<Instruction>(U))
+            Shared.insert(I->getFunction());
     for (unsigned I = 0; I < Shared.size(); ++I)
       for (User *U : Shared[I]->users())
         if (auto *CB = dyn_cast<CallBase>(U))
@@ -4354,6 +4455,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(GlobalDCEPass());
   MPM.addPass(HipDropUnusedGlobalsPass());
   MPM.addPass(HipVulkanDropDeadHiddenArgsPass());
+  // Before the pass below, whose buffer is per slice.
+  MPM.addPass(HipVulkanSliceArgPass());
   MPM.addPass(HipVulkanLocalMemoryPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanTypeByteStrideGEPsPass()));
   // WORKAROUND(CHIP-SPV/chipStar#1738, no upstream report): the SPIR-V

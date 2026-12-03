@@ -119,14 +119,19 @@ constexpr char ChipArgFieldPrefix[] = "__chip_argfield_";
 /// Name prefix of the hidden Vulkan kernel argument holding the large private
 /// arrays moved out of the kernel: "<prefix><bytes per invocation>".
 constexpr char ChipVulkanLocalMemPrefix[] = "__chip_localmem_";
+/// Name of the hidden Vulkan kernel argument describing the slice of the grid
+/// a dispatch runs: first block x, y, z, then grid size x, y, z.
+constexpr char ChipVulkanSliceArg[] = "__chip_slice";
 /// A kernel whose private arrays total more than this has those of at least
 /// ChipVulkanLocalMemMinArrayBytes moved (the Intel ANV scratch budget is 8 KB
 /// per invocation).
 constexpr unsigned ChipVulkanLocalMemTriggerBytes = 4096;
 constexpr unsigned ChipVulkanLocalMemMinArrayBytes = 1024;
-/// Nothing moves above this many bytes per invocation: the buffer is sized for
-/// the whole grid, which would not fit, while other drivers' scratch does.
-constexpr unsigned ChipVulkanLocalMemMaxBytes = 16 * 1024;
+/// Nothing moves above this many bytes per invocation.
+constexpr unsigned ChipVulkanLocalMemMaxBytes = 64 * 1024;
+/// A launch of a kernel with moved arrays is split so that the arrays of one
+/// submit's threads fit in this many bytes.
+constexpr unsigned ChipVulkanLocalMemSubmitBytes = 256u << 20;
 /// A Vulkan launch of more threads than this starts out split into submits of
 /// this many.
 constexpr unsigned ChipVulkanMaxThreadsPerSubmit = 1 << 16;
