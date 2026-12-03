@@ -58,14 +58,7 @@
 //      a device pointer, which points to a device buffer having the argument
 //      value, is passed instead at the argument position.
 //
-// Texture handles stored in a byval struct argument get implicit Image and
-// Sampler kernel arguments (SPVArgTypeInfo::isByvalTexture()) which have no
-// client argument. Their data is the address of the handle inside the byval
-// argument's bytes, which is what a direct texture argument passes as well:
-//
-//    S s,                [POD]     --> [POD],      ArgList[0]
-//                                  --> [Image],    ArgList[0] + offset
-//                                  --> [Sampler],  ArgList[0] + offset
+// Byval texture fields: implicit Image/Sampler args pointing into ArgList[byval].
 
 #include "SPIRVFuncInfo.hh"
 

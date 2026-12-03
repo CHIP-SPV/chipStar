@@ -4564,9 +4564,7 @@ llvmGetPassPluginInfo() {
                     MPM.addPass(HipLowerHintIntrinsicsPass());
                     return true;
                   }
-                  // Register the texture lowering as standalone, which makes
-                  // it directly testable with opt (the full pipeline runs
-                  // SROA first, which hides most local copies).
+                  // Standalone registration so opt can test the pass directly.
                   if (Name == "hip-tex-lowering") {
                     MPM.addPass(HipTextureLoweringPass());
                     return true;
