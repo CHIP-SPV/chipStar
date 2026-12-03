@@ -198,6 +198,7 @@ static Value *stripToBase(Value *Addr, const DataLayout &DL, APInt &Offset) {
 }
 
 // Collects the stores (and optionally loads) of Root; false if Root may be written or captured otherwise.
+// With Loads, a memcpy source read is an untraced read and returns false.
 static bool collectStoresToObject(Value *Root, const DataLayout &DL,
                                   SmallVectorImpl<StoreInst *> &Stores,
                                   SmallVectorImpl<LoadInst *> *Loads = nullptr) {
@@ -224,7 +225,7 @@ static bool collectStoresToObject(Value *Root, const DataLayout &DL,
           return false; // The address itself is stored.
         Stores.push_back(SI);
       } else if (isa<MemTransferInst>(Usr)) {
-        if (U.getOperandNo() != 1) // Not the source.
+        if (U.getOperandNo() != 1 || Loads) // Not the source, or untraced.
           return false;
       } else if (auto *II = dyn_cast<IntrinsicInst>(Usr);
                  II && II->isLifetimeStartOrEnd()) {
