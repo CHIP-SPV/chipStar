@@ -661,11 +661,13 @@ public:
         auto &Triples = TexByvalIt->second;
         auto &Args = FnInfo->ArgTypeInfo_;
         for (size_t J = 0; J + 2 < Triples.size(); J += 3) {
-          uint32_t Img = Triples[J];
-          if (Img + 1 >= Args.size() || Triples[J + 1] >= Args.size())
+          size_t Img = Triples[J], Byval = Triples[J + 1];
+          if (Img + 1 >= Args.size() || Byval >= Img ||
+              Args[Img].Kind != SPVTypeKind::Image ||
+              Args[Img + 1].Kind != SPVTypeKind::Sampler)
             continue;
-          for (uint32_t K : {Img, Img + 1}) {
-            Args[K].ByvalArgIndex = Triples[J + 1];
+          for (size_t K : {Img, Img + 1}) {
+            Args[K].ByvalArgIndex = Byval;
             Args[K].ByvalOffset = Triples[J + 2];
           }
         }
