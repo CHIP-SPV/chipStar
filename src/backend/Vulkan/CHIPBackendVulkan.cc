@@ -568,6 +568,8 @@ void CHIPEventVulkan::hostSignal() {
 
 // Set while this thread runs drainDevicePrintf; its submits skip event tracking.
 static thread_local bool InDrain = false;
+// A stream callback is executing on the monitor thread.
+static std::atomic<bool> CallbackRunning{false};
 
 CHIPCallbackDataVulkan::CHIPCallbackDataVulkan(hipStreamCallback_t CallbackF,
                                                 void *CallbackArgs,
@@ -635,7 +637,9 @@ void EventMonitorVulkan::monitor() {
       auto *V = static_cast<CHIPCallbackDataVulkan *>(CbData);
       InCallbackThread = true;
       RunningCallback = V;
+      CallbackRunning = true;
       CbData->execute(hipSuccess);
+      CallbackRunning = false;
       InCallbackThread = false;
       RunningCallback = nullptr;
       openGate(V);
@@ -4291,44 +4295,55 @@ hipError_t CHIPQueueVulkan::getBackendHandles(uintptr_t *NativeHandles,
 
 VkCommandBuffer CHIPQueueVulkan::acquireCmdBuffer(bool NoWait) {
   VkCommandBuffer Cb;
-  uint64_t Pending;
-  {
-    std::lock_guard<std::mutex> Lock(QueueOpMtx_);
-    // A callback cannot wait: the slot may be gated on its own DoneValue.
-    if ((InCallbackThread || NoWait) && RingSlotValue_[RingHead_] > 0 &&
-        TimelineSemaphore_ != VK_NULL_HANDLE) {
-      auto Dev = ChipDevice_->getLogicalDevice();
+  auto Dev = ChipDevice_->getLogicalDevice();
+  // A callback cannot wait: the slot may be gated on its own DoneValue.
+  bool Grow = InCallbackThread || NoWait;
+  for (;;) {
+    uint64_t Pending = 0;
+    {
+      std::lock_guard<std::mutex> Lock(QueueOpMtx_);
       uint64_t Cur = 0;
-      checkVk(vkGetSemaphoreCounterValue(Dev, TimelineSemaphore_, &Cur),
-              "acquireCmdBuffer: vkGetSemaphoreCounterValue failed",
-              hipErrorTbd);
-      if (Cur < RingSlotValue_[RingHead_]) {
-        VkCommandBufferAllocateInfo CBAI{};
-        CBAI.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        CBAI.commandPool = CommandPool_;
-        CBAI.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        CBAI.commandBufferCount = 1;
-        CmdBufferRing_.reserve(CmdBufferRing_.size() + 1);
-        RingSlotValue_.reserve(RingSlotValue_.size() + 1);
-        VkCommandBuffer New;
-        checkVk(vkAllocateCommandBuffers(Dev, &CBAI, &New),
-                "vkAllocateCommandBuffers (ring growth) failed", hipErrorTbd);
-        CmdBufferRing_.insert(CmdBufferRing_.begin() + RingHead_, New);
-        RingSlotValue_.insert(RingSlotValue_.begin() + RingHead_, 0);
+      if (RingSlotValue_[RingHead_] > 0 && TimelineSemaphore_ != VK_NULL_HANDLE)
+        checkVk(vkGetSemaphoreCounterValue(Dev, TimelineSemaphore_, &Cur),
+                "acquireCmdBuffer: vkGetSemaphoreCounterValue failed",
+                hipErrorTbd);
+      if (Cur < RingSlotValue_[RingHead_] &&
+          TimelineSemaphore_ != VK_NULL_HANDLE) {
+        // Resetting a command buffer that is still pending drops its commands.
+        if (!Grow) {
+          Pending = RingSlotValue_[RingHead_];
+        } else {
+          VkCommandBufferAllocateInfo CBAI{};
+          CBAI.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+          CBAI.commandPool = CommandPool_;
+          CBAI.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+          CBAI.commandBufferCount = 1;
+          CmdBufferRing_.reserve(CmdBufferRing_.size() + 1);
+          RingSlotValue_.reserve(RingSlotValue_.size() + 1);
+          VkCommandBuffer New;
+          checkVk(vkAllocateCommandBuffers(Dev, &CBAI, &New),
+                  "vkAllocateCommandBuffers (ring growth) failed", hipErrorTbd);
+          CmdBufferRing_.insert(CmdBufferRing_.begin() + RingHead_, New);
+          RingSlotValue_.insert(RingSlotValue_.begin() + RingHead_, 0);
+        }
+      }
+      if (!Pending) {
+        Cb = CmdBufferRing_[RingHead_];
+        RingHead_ = (RingHead_ + 1) % CmdBufferRing_.size();
+        break;
       }
     }
-    Cb = CmdBufferRing_[RingHead_];
-    Pending = RingSlotValue_[RingHead_];
-    RingHead_ = (RingHead_ + 1) % CmdBufferRing_.size();
-  }
-  // Resetting a command buffer that is still pending drops its commands.
-  if (Pending > 0 && TimelineSemaphore_ != VK_NULL_HANDLE) {
     VkSemaphoreWaitInfo WI{};
     WI.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
     WI.semaphoreCount = 1;
     WI.pSemaphores = &TimelineSemaphore_;
     WI.pValues = &Pending;
-    (void)vkWaitSemaphores(ChipDevice_->getLogicalDevice(), &WI, UINT64_MAX);
+    // A running callback may gate the slot and need the API lock held here.
+    while (vkWaitSemaphores(Dev, &WI, 10'000'000) == VK_TIMEOUT &&
+           !CallbackRunning)
+      ;
+    // A slot that is still busy after this is replaced, not waited for again.
+    Grow = true;
   }
   if (Cb != VK_NULL_HANDLE) {
     (void)vkResetCommandBuffer(Cb, /*flags=*/0);
