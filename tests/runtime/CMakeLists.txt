@@ -149,6 +149,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestFix2348VulkanCallbackBlockingCalls.hip)
   # Fills the native Vulkan command buffer ring while a stream callback gates it.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2349VulkanFullRingCallback.hip)
+  # Native Vulkan only: that queue's cross-stream wait on an event.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2379VulkanWaitEventCallback.hip)
   # Native Vulkan only: its atomic helper lowering.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2412VulkanSharedScalarAtomic.hip
     TestVulkanLocalMemory.hip)
