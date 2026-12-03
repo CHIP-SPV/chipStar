@@ -99,6 +99,7 @@ set(RUNTIME_TESTS_MANUAL
   TestFix1393ExitDuringModuleBuild.hip # run under an interposer by a driver script
   TestFix1962PooledResidencyEviction.hip # guarded on LevelZero_LIBRARY
   TestFix2282ReinitPerThreadQueue.hip # guarded on LevelZero_LIBRARY
+  TestFix2622MarkerReset.hip      # guarded on LevelZero_LIBRARY, defines interposers
   TestFix315PlatformOutOfRange.hip # run under env -u CHIP_DEVICE_TYPE, registered below
   TestFix1604ClFlushErrorMap.hip  # run under an interposer by a driver script
   TestFix2008ClSetEventCallbackErrorMap.hip # links an interposer
@@ -283,6 +284,10 @@ endif()
 if(LevelZero_LIBRARY) # Depends on Level Zero
   add_hip_runtime_test(TestFix1962PooledResidencyEviction.hip)
   add_hip_runtime_test(TestFix2282ReinitPerThreadQueue.hip)
+  add_hip_runtime_test(TestFix2622MarkerReset.hip)
+  # Exports its zeCommandListAppendLaunchKernel/zeEventHostReset interposers so libCHIP binds to them.
+  set_target_properties(TestFix2622MarkerReset PROPERTIES ENABLE_EXPORTS ON)
+  target_link_libraries(TestFix2622MarkerReset ${CMAKE_DL_LIBS})
 endif()
 # String literals are initialized program-scope globals, which rusticl/Mesa
 # rejects ("Initializer for CrossWorkgroup variable not yet supported"), and
