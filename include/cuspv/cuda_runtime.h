@@ -1548,31 +1548,31 @@ template <class T> inline cudaChannelFormatDesc cudaCreateChannelDesc(void) {
 #define DEF_CREATE_CH_DESC_SCL(ITYPE, SUFFIX)                                  \
   template <>                                                                  \
   inline cudaChannelFormatDesc cudaCreateChannelDesc<ITYPE>(void) {            \
-    return hipCreateChannelDesc(sizeof(ITYPE), 0, 0, 0,                        \
+    return hipCreateChannelDesc(sizeof(ITYPE) * 8, 0, 0, 0,                    \
                                 cudaChannelFormatKind##SUFFIX);                \
   }
 
 #define DEF_CREATE_CH_DESC_VEC(ITYPE, SUFFIX)                                  \
   template <>                                                                  \
   inline cudaChannelFormatDesc cudaCreateChannelDesc<ITYPE##1>(void) {         \
-    return hipCreateChannelDesc(sizeof(ITYPE##1), 0, 0, 0,                     \
+    return hipCreateChannelDesc(sizeof(ITYPE##1) * 8, 0, 0, 0,                 \
                                 cudaChannelFormatKind##SUFFIX);                \
   }                                                                            \
   template <>                                                                  \
   inline cudaChannelFormatDesc cudaCreateChannelDesc<ITYPE##2>(void) {         \
-    return hipCreateChannelDesc(sizeof(ITYPE##1), sizeof(ITYPE##1), 0, 0,      \
-                                cudaChannelFormatKind##SUFFIX);                \
+    return hipCreateChannelDesc(sizeof(ITYPE##1) * 8, sizeof(ITYPE##1) * 8, 0, \
+                                0, cudaChannelFormatKind##SUFFIX);             \
   }                                                                            \
   template <>                                                                  \
   inline cudaChannelFormatDesc cudaCreateChannelDesc<ITYPE##3>(void) {         \
-    return hipCreateChannelDesc(sizeof(ITYPE##1), sizeof(ITYPE##1),            \
-                                sizeof(ITYPE##1), 0,                           \
+    return hipCreateChannelDesc(sizeof(ITYPE##1) * 8, sizeof(ITYPE##1) * 8,    \
+                                sizeof(ITYPE##1) * 8, 0,                       \
                                 cudaChannelFormatKind##SUFFIX);                \
   }                                                                            \
   template <>                                                                  \
   inline cudaChannelFormatDesc cudaCreateChannelDesc<ITYPE##4>(void) {         \
-    return hipCreateChannelDesc(sizeof(ITYPE##1), sizeof(ITYPE##1),            \
-                                sizeof(ITYPE##1), sizeof(ITYPE##1),            \
+    return hipCreateChannelDesc(sizeof(ITYPE##1) * 8, sizeof(ITYPE##1) * 8,    \
+                                sizeof(ITYPE##1) * 8, sizeof(ITYPE##1) * 8,    \
                                 cudaChannelFormatKind##SUFFIX);                \
   }
 
