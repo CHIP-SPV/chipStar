@@ -837,6 +837,8 @@ chipstar-rusticl: # AMD Radeon Pro W6400 via rusticl/radeonsi (self-hosted runne
     Unit_Device_y1f_Accuracy_Limited_Positive_MathsTest: 'rusticl: spirv_to_nir fails on the special functions module (#1784)'
     Unit_Device_yn_Accuracy_Limited_Positive_MathsTest: 'rusticl: spirv_to_nir fails on the special functions module (#1784)'
     Unit_Device_ynf_Accuracy_Limited_Positive_MathsTest: 'rusticl: spirv_to_nir fails on the special functions module (#1784)'
+    'Unit_hipMemcpy2D(ToArray|FromArray)Async_Positive_Default_MemoryTest1': 'https://github.com/CHIP-SPV/chipStar/issues/2666'
+    'Unit_hipMemcpy3D(Async)?_Positive_Parameters_MemoryTest1': 'https://github.com/CHIP-SPV/chipStar/issues/2666'
 'x4\d\d\dc\ds\db0n0': # aurora
   ALL:
     # Stress/perf tests are resource- and timing-sensitive; on a single-tile
@@ -1060,6 +1062,7 @@ pastrami: # macOS on Apple silicon, PoCL 7.2
     Unit_Device_y1_Accuracy_Limited_Positive_MathsTest: 'double Bessel j0/j1/jn/y0/y1/yn return NaN for large arguments, native_rsqrt is float only (#1814)'
     Unit_Device_yn_Accuracy_Limited_Positive_MathsTest: 'SEGFAULT in the Bessel y0/y1/yn sweep, parallel validation corrupts the heap (#1815)'
     Unit_Device_ynf_Accuracy_Limited_Positive_MathsTest: 'Timeout: exhaustive sweep exceeds the ctest timeout on this device'
+    'Unit_hipMemcpy(2DToArray|2DFromArray|3D)Async_Positive_Synchronization_Behavior_MemoryTest1': 'https://github.com/CHIP-SPV/chipStar/issues/2668 and https://github.com/CHIP-SPV/chipStar/issues/1550'
 
 '^k3$': # SpacemiT K3 RISC-V CPU, PoCL
   ALL:
