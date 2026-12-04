@@ -14,10 +14,10 @@ __global__ void k(unsigned Seed, unsigned Rounds, unsigned *Out) {
 }
 
 int main(int Argc, char **Argv) {
-  constexpr unsigned GX = 20, GY = 3, GZ = 2, Threads = 64,
+  constexpr unsigned GX = 20, GY = 5, GZ = 3, Threads = 64,
                      Total = GX * GY * GZ * Threads;
   // Run time values: the loop is not folded at compile time.
-  unsigned Seed = 12345 + Argc, Rounds = 12000000 + Argc;
+  unsigned Seed = 12345 + Argc, Rounds = 8000000 + Argc;
   unsigned *DR;
   if (hipMalloc(&DR, Total * sizeof(unsigned)) != hipSuccess)
     return 1;
