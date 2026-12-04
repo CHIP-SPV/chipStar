@@ -930,6 +930,39 @@ static bool globalsAsKernelArgs(const Module &M) {
 #endif
 }
 
+static bool hasImageArg(const Function &F) {
+  for (const Argument &A : F.args())
+    if (auto *TT = dyn_cast<TargetExtType>(A.getType()))
+      if (TT->getName() == "spirv.Image")
+        return true;
+  return false;
+}
+
+static bool hasGlobalOrConstantPtrArg(const Function &F) {
+  for (const Argument &A : F.args())
+    if (auto *PT = dyn_cast<PointerType>(A.getType()))
+      if (PT->getAddressSpace() == SPIRV_CROSSWORKGROUP_AS ||
+          PT->getAddressSpace() == SPIRV_UNIFORMCONSTANT_AS)
+        return true;
+  return false;
+}
+
+// WORKAROUND(CHIP-SPV/chipStar#2702): Intel's driver tiles work-item ids if a kernel has images but no buffer argument.
+static bool padImageOnlyKernels(Module &M) {
+  if (Triple(M.getTargetTriple()).getEnvironmentName() == "shadervulkan")
+    return false;
+  SmallVector<Function *, 4> Kernels;
+  for (auto &F : M)
+    if (F.getCallingConv() == CallingConv::SPIR_KERNEL && !F.isDeclaration() &&
+        !isShadowKernel(F) && hasImageArg(F) && !hasGlobalOrConstantPtrArg(F))
+      Kernels.push_back(&F);
+  for (Function *F : Kernels) {
+    Function *NF = appendPtrArgs(F, 1);
+    emitGVarArgAnnotation(M, NF->getName(), {std::string(ChipNullKernelArgName)});
+  }
+  return !Kernels.empty();
+}
+
 static bool lowerGlobalVariables(Module &M) {
   bool Changed = false;
 
@@ -978,6 +1011,8 @@ static bool lowerGlobalVariables(Module &M) {
     if (globalsAsKernelArgs(M))
       lowerGlobalsToKernelArgs(M, GVarMap);
   }
+
+  Changed |= padImageOnlyKernels(M);
 
   // Keep the reset kernel last: JIT caches key on the module's function order.
   if (auto *ResetKernel = M.getFunction(ChipNonSymbolResetKernelName)) {
