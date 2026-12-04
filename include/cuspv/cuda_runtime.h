@@ -1539,6 +1539,24 @@ cudaUnbindTexture(const struct texture<T, dim, readMode> &tex) {
 
 //#########################
 
+#ifdef __HIP__
+// CUDA has float overloads of these; without them a float call uses double.
+static inline __host__ __device__ float rcbrt(float x) { return rcbrtf(x); }
+static inline __host__ __device__ float erfinv(float x) { return erfinvf(x); }
+static inline __host__ __device__ float erfcinv(float x) { return erfcinvf(x); }
+static inline __host__ __device__ float erfcx(float x) { return erfcxf(x); }
+static inline __host__ __device__ float normcdf(float x) { return normcdff(x); }
+static inline __host__ __device__ float normcdfinv(float x) { return normcdfinvf(x); }
+static inline __host__ __device__ float j0(float x) { return j0f(x); }
+static inline __host__ __device__ float j1(float x) { return j1f(x); }
+static inline __host__ __device__ float y0(float x) { return y0f(x); }
+static inline __host__ __device__ float y1(float x) { return y1f(x); }
+static inline __host__ __device__ float jn(int n, float x) { return jnf(n, x); }
+static inline __host__ __device__ float yn(int n, float x) { return ynf(n, x); }
+static inline __device__ float cyl_bessel_i0(float x) { return cyl_bessel_i0f(x); }
+static inline __device__ float cyl_bessel_i1(float x) { return cyl_bessel_i1f(x); }
+#endif
+
 template <class T> inline cudaChannelFormatDesc cudaCreateChannelDesc(void) {
   return hipCreateChannelDesc(0, 0, 0, 0, cudaChannelFormatKindNone);
 }
