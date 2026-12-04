@@ -17,3 +17,25 @@ cudaError_t alloc(void **p) {
              ? cudaErrorDevicesUnavailable
              : cudaMallocHost(p, 64, cudaHostAllocDefault);
 }
+
+cudaError_t (*fn)(void **, size_t) = cudaMallocHost;
+
+cudaError_t allocTyped(int **ip, void **vp) {
+  cudaMallocHost(ip, 64);
+  cudaMallocHost(ip, 64, cudaHostAllocPortable);
+  cudaMallocHost<int>(ip, 64);
+  cudaMallocHost<int>(ip, 64, cudaHostAllocMapped);
+  cudaMallocHost(vp, 64);
+  return cudaMallocHost(vp, 64, cudaHostAllocWriteCombined);
+}
+
+bool busy(cudaError_t e) {
+  switch (e) {
+  case cudaErrorDevicesUnavailable:
+    return true;
+  case cudaSuccess:
+    return false;
+  default:
+    return false;
+  }
+}

@@ -182,8 +182,6 @@
 #define cudaErrorRuntimeMemory hipErrorRuntimeMemory
 #define cudaErrorRuntimeOther hipErrorRuntimeOther
 #define cudaErrorTbd hipErrorTbd
-// HIP has no equivalent; 46 is CUDA's value and is unused by hipError_t.
-#define cudaErrorDevicesUnavailable static_cast<cudaError_t>(46)
 #define cudaMemcpyDefault hipMemcpyDefault
 #define cudaMemcpyHostToDevice hipMemcpyHostToDevice
 #define cudaMemcpyDeviceToHost hipMemcpyDeviceToHost
@@ -381,6 +379,9 @@ using cudaDevice_t = hipDevice_t;
 using cudaMemPool_t = hipMemPool_t;
 using cudaError = hipError_t;
 using cudaError_t = hipError_t;
+// HIP has no equivalent; a constant, not a macro, so case labels do not warn.
+static constexpr cudaError_t cudaErrorDevicesUnavailable =
+    static_cast<cudaError_t>(46);
 using cudaEvent_t = hipEvent_t;
 using cudaFuncAttributes = hipFuncAttributes;
 using cudaFuncCache = hipFuncCache_t;
@@ -802,6 +803,9 @@ template <typename T>
 static inline cudaError_t cudaMallocManaged(T **DevPtr, size_t Size,
                                             unsigned int Flags = cudaMemAttachGlobal) {
   return hipMallocManaged((void**)DevPtr, Size, Flags);
+}
+static inline cudaError_t cudaMallocHost(void **ptr, size_t size) {
+  return hipHostMalloc(ptr, size, 0);
 }
 template <typename T>
 static inline cudaError_t cudaMallocHost(T **ptr, size_t size,
