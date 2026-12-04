@@ -187,3 +187,7 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# chipStar's <cuda_profiler_api.h> must be found, not NVIDIA's.
+add_compile_test(NAME TestFix2681ProfilerApi
+  COMPILE_OPTIONS "-fsyntax-only -c profiler-api.cu")
