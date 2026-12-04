@@ -22,4 +22,4 @@
 | Primary Context API           |     5     |     2     | hipDevicePrimaryCtxRelease, hipDevicePrimaryCtxRetain,  hipDevicePrimaryCtxSetFlags |
 | Module API                    |     3     |     3     | hipModuleLaunchKernel has some caveats |
 |                               |           |           | |
-| Total                         |     200   |     105   | 52% |
+| Total                         |     200   |     107   | 53% |
