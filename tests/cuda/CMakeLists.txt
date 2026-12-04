@@ -92,6 +92,11 @@ set_tests_properties(TestFix2677CuccDebug PROPERTIES
   ENVIRONMENT CHIP_CUCC_VERBOSE=1
   PASS_REGULAR_EXPRESSION "Executing: .* --debug .*-Wall .*hello.cu")
 
+# cudaMemoryType*, cudaErrorDevicesUnavailable (also as a case label) and the
+# cudaMallocHost overloads must compile.
+add_compile_test(NAME TestFix2680HostAllocNames
+  COMPILE_OPTIONS "-fsyntax-only -Werror=switch host-alloc-names.cu")
+
 # Test accidental inclusion of NVidia's cuda_runtime.h which is simulated by
 # defining its include guard macro.
 add_compile_test(NAME cucc-accidental-nvidia-header-inclusion
@@ -152,8 +157,3 @@ endif()
 
 add_compile_test(NAME TestFix2800FuncSetAttribute
   COMPILE_OPTIONS "-c TestFix2800FuncSetAttribute.cu -o /dev/null")
-
-# cudaMemoryType*, cudaErrorDevicesUnavailable and the flags overload of
-# cudaMallocHost must exist.
-add_compile_test(NAME TestFix2680HostAllocNames
-  COMPILE_OPTIONS "-fsyntax-only -c host-alloc-names.cu")
