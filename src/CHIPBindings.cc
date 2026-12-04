@@ -6479,6 +6479,41 @@ hipError_t hipDestroyTextureObject(hipTextureObject_t TextureObject) {
   CHIP_CATCH
 }
 
+// A texture reference only supports tex1Dfetch on linear memory: the device
+// pointer is stored in the device-side reference's textureObject field.
+static hipError_t setTexRefPointer(const textureReference *Tex,
+                                   const void *DevPtr) {
+  auto ChipQueue = Backend->getActiveDevice()->getDefaultQueue();
+  hipError_t Res = hipMemcpyToSymbolAsyncInternal(
+      Tex, &DevPtr, sizeof(DevPtr), offsetof(textureReference, textureObject),
+      hipMemcpyHostToDevice, ChipQueue);
+  if (Res == hipSuccess)
+    ChipQueue->finish();
+  return Res;
+}
+
+hipError_t hipBindTexture(size_t *Offset, const textureReference *Tex,
+                          const void *DevPtr, const hipChannelFormatDesc *Desc,
+                          size_t Size) {
+  CHIP_TRY
+  LOCK(ApiMtx);
+  CHIPInitialize();
+  NULLCHECK(Tex, DevPtr, Desc);
+  if (Offset)
+    *Offset = 0;
+  RETURN(setTexRefPointer(Tex, DevPtr));
+  CHIP_CATCH
+}
+
+hipError_t hipUnbindTexture(const textureReference *Tex) {
+  CHIP_TRY
+  LOCK(ApiMtx);
+  CHIPInitialize();
+  NULLCHECK(Tex);
+  RETURN(setTexRefPointer(Tex, nullptr));
+  CHIP_CATCH
+}
+
 hipError_t hipGetTextureObjectResourceDesc(hipResourceDesc *ResDesc,
                                            hipTextureObject_t TextureObject) {
   CHIP_TRY
@@ -6926,9 +6961,14 @@ extern "C" void __hipRegisterTexture(
     int TextureType,                        // 1D/2D/3D
     int Normalized,                         //
     int Extern) {
-  // Not implemented - just the symbol is exposed for Clang in HIP
-  // compilation which expects this when using the new offload driver.
-  assert(!"Unsupported legacy texture reference!");
+  if (!fatCubinHandle) // May happen if the fatbin registration failed.
+    return;
+
+  CHIP_TRY
+  SPVRegister::Handle ModHandle{reinterpret_cast<void *>(fatCubinHandle)};
+  getSPVRegister().bindVariable(ModHandle, HostPtr(hostVar), deviceName,
+                                sizeof(textureReference));
+  CHIP_CATCH_NO_RETURN
 }
 
 extern "C" void __hipRegisterManagedVar(void **, char *, char *, const char *,
