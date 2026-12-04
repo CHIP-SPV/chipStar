@@ -42,6 +42,8 @@ int main() {
   }
   int Bad = run(T[0], 0) + run(T[1], 100); // second bind replaces the first
   CHECK(hipUnbindTexture(pos_tex));
+  CHECK(hipFree(T[0]));
+  CHECK(hipFree(T[1]));
   puts(Bad ? "FAIL" : "PASS");
   return Bad != 0;
 }
