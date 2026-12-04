@@ -21,7 +21,6 @@ int main() {
            hipGetErrorName(Err));
     return 1;
   }
-  (void)hipGetLastError();
   printf("PASSED\n");
   return 0;
 }
