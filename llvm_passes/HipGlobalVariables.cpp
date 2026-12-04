@@ -949,8 +949,6 @@ static bool hasGlobalOrConstantPtrArg(const Function &F) {
 
 // WORKAROUND(CHIP-SPV/chipStar#2702): Intel's driver tiles work-item ids if a kernel has images but no buffer argument.
 static bool padImageOnlyKernels(Module &M) {
-  if (Triple(M.getTargetTriple()).getEnvironmentName() == "shadervulkan")
-    return false;
   SmallVector<Function *, 4> Kernels;
   for (auto &F : M)
     if (F.getCallingConv() == CallingConv::SPIR_KERNEL && !F.isDeclaration() &&
