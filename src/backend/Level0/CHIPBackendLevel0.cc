@@ -3735,7 +3735,8 @@ void CHIPExecItemLevel0::setupAllArgs() {
       logTrace("setArg {} for device global '{}' -> {}", Arg.Index,
                Arg.DevGlobalName, DevPtr);
       zeStatus = zeKernelSetArgumentValue(Kernel->get(), Arg.Index,
-                                          sizeof(void *), &DevPtr);
+                                          sizeof(void *),
+                                          DevPtr ? &DevPtr : nullptr);
       break;
     }
     default:

@@ -2773,8 +2773,13 @@ void CHIPExecItemOpenCL::setupAllArgs() {
       void *DevPtr = chipstar::getDeviceGlobalArgAddr(Kernel, Arg);
       logTrace("clSetKernelArgSVMPointer {} for device global '{}' -> {}",
                Arg.Index, Arg.DevGlobalName, DevPtr);
-      Err = ::clSetKernelArgSVMPointer(KernelHandle, Arg.Index, DevPtr);
-      CHIPERR_CHECK_LOG_AND_THROW_TABLE(clSetKernelArgSVMPointer);
+      if (DevPtr) {
+        Err = ::clSetKernelArgSVMPointer(KernelHandle, Arg.Index, DevPtr);
+        CHIPERR_CHECK_LOG_AND_THROW_TABLE(clSetKernelArgSVMPointer);
+      } else {
+        Err = ::clSetKernelArg(KernelHandle, Arg.Index, sizeof(cl_mem), nullptr);
+        CHIPERR_CHECK_LOG_AND_THROW_TABLE(clSetKernelArg);
+      }
       break;
     }
     }
