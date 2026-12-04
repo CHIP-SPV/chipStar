@@ -5,11 +5,11 @@
 #include <cstring>
 
 __global__ void votes(int *Out) {
-  unsigned L = __lane_id();
+  unsigned L = __lane_id(), M = L < 2 ? 0x3u : ~0x3u;
   Out[threadIdx.x] = (__any_sync(0xFFFFFFFF, 0) != 0) |
                      ((__any_sync(0xFFFFFFFF, L == 1) != 0) << 1) |
-                     ((__any_sync(0x3, L == 1) != 0) << 2) |
-                     ((__any_sync(0x3, L == 2) != 0) << 3);
+                     ((__any_sync(M, L == 1) != 0) << 2) |
+                     ((__any_sync(M, L == 2) != 0) << 3);
 }
 
 int main() {
@@ -27,8 +27,8 @@ int main() {
   (void)hipFree(D);
   int Bad = 0;
   for (int T = 0; T < N; ++T)
-    if (H[T] != 0b0110 && Bad++ < 4)
-      printf("lane %d: got %#x, expected 0x6\n", T, H[T]);
+    if (H[T] != (T < 2 ? 0b0110 : 0b1010) && Bad++ < 4)
+      printf("lane %d: got %#x, expected %#x\n", T, H[T], T < 2 ? 0x6 : 0xa);
   printf("%s\n", Bad ? "FAILED" : "PASSED");
   return Bad != 0;
 }
