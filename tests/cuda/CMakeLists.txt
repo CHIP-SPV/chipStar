@@ -72,6 +72,11 @@ set_tests_properties(cucc-alt-version-string PROPERTIES
   ENVIRONMENT CUCC_VERSION_STRING="My custom version string"
   PASS_REGULAR_EXPRESSION "My custom version string")
 
+# cudaMemoryType*, cudaErrorDevicesUnavailable (also as a case label) and the
+# cudaMallocHost overloads must compile.
+add_compile_test(NAME TestFix2680HostAllocNames
+  COMPILE_OPTIONS "-fsyntax-only -Werror=switch host-alloc-names.cu")
+
 # Test accidental inclusion of NVidia's cuda_runtime.h which is simulated by
 # defining its include guard macro.
 add_compile_test(NAME cucc-accidental-nvidia-header-inclusion
@@ -125,8 +130,3 @@ if(UNIX AND NOT APPLE)
     COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc -c hello.cu -o ${CMAKE_CURRENT_BINARY_DIR}/pie.o && ${CMAKE_BINARY_DIR}/bin/cucc -pie ${CMAKE_CURRENT_BINARY_DIR}/pie.o -o ${CMAKE_CURRENT_BINARY_DIR}/pie"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
-
-# cudaMemoryType*, cudaErrorDevicesUnavailable and the flags overload of
-# cudaMallocHost must exist.
-add_compile_test(NAME TestFix2680HostAllocNames
-  COMPILE_OPTIONS "-fsyntax-only -c host-alloc-names.cu")
