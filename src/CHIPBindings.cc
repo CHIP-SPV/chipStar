@@ -6499,9 +6499,10 @@ hipError_t hipBindTexture(size_t *Offset, const textureReference *Tex,
   LOCK(ApiMtx);
   CHIPInitialize();
   NULLCHECK(Tex, DevPtr, Desc);
-  if (Offset)
+  hipError_t Res = setTexRefPointer(Tex, DevPtr);
+  if (Res == hipSuccess && Offset)
     *Offset = 0;
-  RETURN(setTexRefPointer(Tex, DevPtr));
+  RETURN(Res);
   CHIP_CATCH
 }
 
