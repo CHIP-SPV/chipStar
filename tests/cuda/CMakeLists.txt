@@ -63,6 +63,10 @@ add_compile_test(NAME cucc-xcompiler-opt
   COMPILE_OPTIONS
   "-Xcompiler -DFOO=123 -Xcompiler=-DBAR=321 check-macros.cu -E -o /dev/null")
 
+# The cudaError* macros must be usable.
+add_compile_test(NAME TestFix2679ErrorMacros
+  COMPILE_OPTIONS "-fsyntax-only -c error-macros.cu")
+
 # Check --version response can be user defined. A use case is for
 # masquerading as another compiler (see docs/Usage.md: Configuring
 # CMake-based CUDA Projects).
@@ -125,7 +129,3 @@ if(UNIX AND NOT APPLE)
     COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc -c hello.cu -o ${CMAKE_CURRENT_BINARY_DIR}/pie.o && ${CMAKE_BINARY_DIR}/bin/cucc -pie ${CMAKE_CURRENT_BINARY_DIR}/pie.o -o ${CMAKE_CURRENT_BINARY_DIR}/pie"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
-
-# The cudaError* macros must be usable (they once had stray '=' signs).
-add_compile_test(NAME TestFix2679ErrorMacros
-  COMPILE_OPTIONS "-fsyntax-only -c error-macros.cu")
