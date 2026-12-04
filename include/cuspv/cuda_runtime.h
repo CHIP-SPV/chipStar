@@ -183,6 +183,8 @@
 #define cudaErrorRuntimeMemory hipErrorRuntimeMemory
 #define cudaErrorRuntimeOther hipErrorRuntimeOther
 #define cudaErrorTbd hipErrorTbd
+// HIP has no equivalent; 46 is CUDA's value and is unused by hipError_t.
+#define cudaErrorDevicesUnavailable static_cast<cudaError_t>(46)
 #define cudaMemcpyDefault hipMemcpyDefault
 #define cudaMemcpyHostToDevice hipMemcpyHostToDevice
 #define cudaMemcpyDeviceToHost hipMemcpyDeviceToHost
@@ -493,6 +495,11 @@ using CUtexObject = hipTextureObject_t;
  * most CPUs. It's a good option for data tranfer from host to device via mapped
  * pinned memory.*/
 #define cudaHostAllocWriteCombined hipHostMallocWriteCombined
+
+#define cudaMemoryTypeUnregistered hipMemoryTypeUnregistered
+#define cudaMemoryTypeHost hipMemoryTypeHost
+#define cudaMemoryTypeDevice hipMemoryTypeDevice
+#define cudaMemoryTypeManaged hipMemoryTypeManaged
 
 /** Memory can be accessed by any stream on any device*/
 #define cudaMemAttachGlobal hipMemAttachGlobal
@@ -813,8 +820,9 @@ static inline cudaError_t cudaMallocManaged(T **DevPtr, size_t Size,
   return hipMallocManaged((void**)DevPtr, Size, Flags);
 }
 template <typename T>
-static inline cudaError_t cudaMallocHost(T **ptr, size_t size) {
-  return hipHostMalloc((void **)ptr, size, 0);
+static inline cudaError_t cudaMallocHost(T **ptr, size_t size,
+                                         unsigned int flags = 0) {
+  return hipHostMalloc((void **)ptr, size, flags);
 }
 template <class T>
 static inline cudaError_t cudaHostMalloc(T **ptr, size_t size,

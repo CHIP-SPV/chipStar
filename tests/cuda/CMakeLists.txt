@@ -152,3 +152,8 @@ endif()
 
 add_compile_test(NAME TestFix2800FuncSetAttribute
   COMPILE_OPTIONS "-c TestFix2800FuncSetAttribute.cu -o /dev/null")
+
+# cudaMemoryType*, cudaErrorDevicesUnavailable and the flags overload of
+# cudaMallocHost must exist.
+add_compile_test(NAME TestFix2680HostAllocNames
+  COMPILE_OPTIONS "-fsyntax-only -c host-alloc-names.cu")
