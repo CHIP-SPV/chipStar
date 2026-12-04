@@ -789,11 +789,15 @@ static inline cudaError_t cudaGraphExecDestroy(cudaGraphExec_t Exec) {
 static inline cudaError_t
 cudaGraphExecUpdate(cudaGraphExec_t Exec, cudaGraph_t Graph,
                     cudaGraphExecUpdateResultInfo *Info) {
-  // HIP has no errorFromNode and the success path writes no outputs.
-  Info->result = cudaGraphExecUpdateSuccess;
+  // HIP has no errorFromNode and may return without writing its outputs.
+  Info->result = cudaGraphExecUpdateError;
   Info->errorNode = nullptr;
   Info->errorFromNode = nullptr;
-  return hipGraphExecUpdate(Exec, Graph, &Info->errorNode, &Info->result);
+  cudaError_t Err =
+      hipGraphExecUpdate(Exec, Graph, &Info->errorNode, &Info->result);
+  if (Err == cudaSuccess)
+    Info->result = cudaGraphExecUpdateSuccess;
+  return Err;
 }
 static inline cudaError_t cudaStreamGetFlags(cudaStream_t Stream,
                                              unsigned int *Flags) {
