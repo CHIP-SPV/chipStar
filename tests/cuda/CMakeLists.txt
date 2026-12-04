@@ -125,3 +125,8 @@ if(UNIX AND NOT APPLE)
     COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc -c hello.cu -o ${CMAKE_CURRENT_BINARY_DIR}/pie.o && ${CMAKE_BINARY_DIR}/bin/cucc -pie ${CMAKE_CURRENT_BINARY_DIR}/pie.o -o ${CMAKE_CURRENT_BINARY_DIR}/pie"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
+
+# cudaMemoryType*, cudaErrorDevicesUnavailable and the flags overload of
+# cudaMallocHost must exist.
+add_compile_test(NAME TestFix2680HostAllocNames
+  COMPILE_OPTIONS "-fsyntax-only -c host-alloc-names.cu")
