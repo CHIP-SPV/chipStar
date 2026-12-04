@@ -104,9 +104,10 @@ is a non-exhaustive list of known issues and limitations:
 * Some nvcc preprocessor defines are not set currently -
   e.g. `__CUDA_ARCH__` and `__CUDA_ARCH_LIST__`.
 
-* CUB is supported through hipCUB for `<cub/cub.cuh>` and
-  `<cub/device/device_scan.cuh>`; install it with
-  `install_chipstar.py --components hipcub`.
+* The parts of CUB that hipCUB provides are available through
+  `<cub/cub.cuh>` and `<cub/device/device_scan.cuh>` when chipStar is
+  installed with hipCUB (`install_chipstar.py --components hipcub`).
+  hipCUB's `ShuffleIndex` ignores its member mask.
 
 * Sources depending on CUDA libraries (thrust, cuBLAS, cuFFT, etc)
   won't compile for now and might produce possibly obscure error

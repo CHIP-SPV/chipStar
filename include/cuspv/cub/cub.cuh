@@ -24,14 +24,13 @@
 #define CHIP_CUSPV_CUB_CUB_CUH
 
 #if !__has_include(<hipcub/hipcub.hpp>)
-#error "<cub/cub.cuh> needs hipCUB, which was not found. Install it with:" \
-    "install_chipstar.py --components hipcub"
-#else
+#error <cub/cub.cuh> needs hipCUB. To install chipStar with hipCUB, run: install_chipstar.py --components hipcub
+#endif
+
 #include <hipcub/hipcub.hpp>
 
 namespace cub {
 using namespace hipcub;
 }
-#endif
 
 #endif
