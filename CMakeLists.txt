@@ -101,13 +101,17 @@ if(NOT DEFINED OpenCL_LIBRARY)
     # On macOS, search DYLD_LIBRARY_PATH and LIBRARY_PATH for ocl-icd-loader
     # Prefer ocl-icd-loader over macOS OpenCL framework (which lacks SPIR-V support)
     message(STATUS "OpenCL_LIBRARY was not set. Searching for libOpenCL in DYLD_LIBRARY_PATH/LIBRARY_PATH")
+    # Never Apple's OpenCL.framework (OpenCL 1.2, no SPIR-V)
+    set(_CHIP_FIND_FRAMEWORK "${CMAKE_FIND_FRAMEWORK}")
+    set(CMAKE_FIND_FRAMEWORK NEVER)
     find_library(OpenCL_LIBRARY NAMES OpenCL libOpenCL.dylib
       PATHS ENV DYLD_LIBRARY_PATH ENV LIBRARY_PATH
       NO_DEFAULT_PATH NO_CACHE)
     if(NOT OpenCL_LIBRARY)
-      # Fallback to default search (will find macOS framework)
+      # Fallback to default search
       find_library(OpenCL_LIBRARY NAMES OpenCL NO_CACHE)
     endif()
+    set(CMAKE_FIND_FRAMEWORK "${_CHIP_FIND_FRAMEWORK}")
   else()
     message(STATUS "OpenCL_LIBRARY was not set. Searching for libOpenCL.so in LD_LIBRARY_PATH")
     find_library(OpenCL_LIBRARY NAMES OpenCL libOpenCL.so.1 PATHS ENV LD_LIBRARY_PATH ./ NO_CACHE)
@@ -176,8 +180,17 @@ endif()
 message(STATUS "OpenCL_LIBRARY: ${OpenCL_LIBRARY}")
 message(STATUS "LevelZero_LIBRARY: ${LevelZero_LIBRARY}")
 
-if(NOT OpenCL_LIBRARY AND NOT LevelZero_LIBRARY)
-  message(FATAL_ERROR "At least one of OpenCL,Level0 libraries must be available")
+option(CHIP_USE_NATIVE_VULKAN_SPIRV
+  "Compile HIP kernels to Vulkan SPIR-V (spirv64-unknown-chipstar-shadervulkan) \
+and build the native Vulkan backend. Requires LLVM 24+."
+  OFF)
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  find_package(Vulkan 1.3 REQUIRED)
+  message(STATUS "Vulkan_LIBRARY: ${Vulkan_LIBRARY}")
+endif()
+
+if(NOT OpenCL_LIBRARY AND NOT LevelZero_LIBRARY AND NOT Vulkan_FOUND)
+  message(FATAL_ERROR "At least one of OpenCL,Level0,Vulkan libraries must be available")
 endif()
 
 set(CMAKE_THREAD_PREFER_PTHREAD TRUE)
@@ -226,6 +239,12 @@ if(LevelZero_LIBRARY)
     src/backend/Level0/CHIPBackendLevel0.cc)
 endif()
 
+if(Vulkan_FOUND)
+  list(APPEND CHIP_SRC
+    src/SPVReflection.cc
+    src/backend/Vulkan/CHIPBackendVulkan.cc)
+endif()
+
 set(CHIP_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR} CACHE INTERNAL "chipStar source directory")
 
 list(APPEND CHIP_SPV_DEFINITIONS "")
@@ -244,12 +263,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # INSTALL DIRECTORY VARIABLES
-set(BIN_INSTALL_DIR ${CMAKE_INSTALL_PREFIX}/bin CACHE PATH "binary install dir")
-set(LIB_INSTALL_DIR ${CMAKE_INSTALL_PREFIX}/lib CACHE PATH "include install dir")
-set(INCLUDE_INSTALL_DIR ${CMAKE_INSTALL_PREFIX}/include CACHE PATH "include install dir")
-set(SHARE_INSTALL_DIR ${CMAKE_INSTALL_PREFIX}/share CACHE PATH "share install dir")
-set(CONFIG_PACKAGE_INSTALL_DIR ${LIB_INSTALL_DIR}/cmake/hip CACHE PATH "cmake config install dir")
-set(CONFIG_LANG_PACKAGE_INSTALL_DIR ${LIB_INSTALL_DIR}/cmake/hip-lang CACHE PATH "cmake lang install dir")
+# Relative to the install prefix so `cmake --install --prefix` and DESTDIR apply.
+set(BIN_INSTALL_DIR bin)
+set(LIB_INSTALL_DIR lib)
+set(INCLUDE_INSTALL_DIR include)
+set(SHARE_INSTALL_DIR share)
+set(CONFIG_PACKAGE_INSTALL_DIR ${LIB_INSTALL_DIR}/cmake/hip)
+set(CONFIG_LANG_PACKAGE_INSTALL_DIR ${LIB_INSTALL_DIR}/cmake/hip-lang)
 
 set(HAVE_CLANG_NEW_OFFLOAD_DRIVER OFF)
 if(LLVM_VERSION_MAJOR GREATER_EQUAL 23)
@@ -277,6 +297,7 @@ option(CHIP_BUILD_SHARED_LIBS "Build chipStar as a shared library" ON)
 option(CHIP_BUILD_DOCS "Build doxygen documentation" OFF)
 option(CHIP_LLVM_USE_INTERGRATED_SPIRV "Use LLVM's intergrated SPIR-V backend for emitting device binary instead of SPIR-V translator. Auto-detected from LLVM targets when LLVM >= 22." OFF)
 option(CHIP_ATOMICS_CACHE_BYPASS_WORKAROUND "Lower volatile global accesses to relaxed device-scope atomics instead of SPV_INTEL_cache_controls decorations. The decorations are the better lowering (they bypass only the core-private cache and need no atomic capability on the allocation), but a module carrying OpCapability CacheControlsINTEL is rejected by a consumer that does not support it: rusticl fails clBuildProgram with -11 spirv_to_nir failed. Enable this when building for such a target." OFF)
+option(CHIP_FP64_EMU_SHUFFLE_WORKAROUND "Shuffle doubles as long, for Intel GPUs that run IGC fp64 emulation, where a double add of a sub-group shuffle hangs (CHIP-SPV/chipStar#2106)." OFF)
 
 option(CHIP_KEEP_KERNEL_DEBUG_INFO "Keep device debug info in kernels. No SPIR-V producer emits debug info that validates, and only IGC on Intel Data Center GPU Max tolerates it, so this is off by default and should only be enabled for that device." OFF)
 option(CHIP_SET_RPATH "Add CMAKE_INSTALL_PREFIX/lib to the RPATH for chipStar executables" ON)
@@ -286,6 +307,7 @@ option(CHIP_ENABLE_UNCOMPILABLE_TESTS "Enable tests which are known to not compi
 option(CHIP_BUILD_TESTS "Enable build_tests target" ON)
 option(CHIP_BUILD_SAMPLES "Build samples" ON)
 option(CHIP_USE_EXTERNAL_HIP_TESTS "Use Catch2 tests from the hip-tests submodule" ON)
+option(CHIP_FETCH_BOOST "Download the Boost headers hip-tests needs instead of using a system Boost" ON)
 option(CHIP_USE_INTEL_USM "When enabled, cl_intel_unified_shared_memory extension, when available, will be used for HIP allocations in the OpenCL backend" ON)
 option(CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS "Enable device-side features that emit program-scope \
 CrossWorkgroup globals: dynamic memory allocation (malloc/free, via __chipspv_device_heap) and \
@@ -434,7 +456,8 @@ include(CheckIPOSupported)
 check_ipo_supported(RESULT SUPPORTS_IPO OUTPUT IPO_ERROR)
 message(STATUS "Interprocedural optimizations (IPO): ${SUPPORTS_IPO}.")
 if(SUPPORTS_IPO)
-  set_property(TARGET CHIP PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+  # A static libCHIP.a would hold bitcode that consumers link without LTO.
+  set_property(TARGET CHIP PROPERTY INTERPROCEDURAL_OPTIMIZATION ${CHIP_BUILD_SHARED_LIBS})
 else()
   message(NOTICE "To enable IPO with clang you may need to re-configure \
   LLVM/Clang with -DLLVM_BINUTILS_INCDIR for locating plugin-api.h from \
@@ -454,13 +477,23 @@ if(LevelZero_LIBRARY)
   list(PREPEND CHIP_INTERFACE_LIBS ${LevelZero_LIBRARY})
 endif()
 
+if(Vulkan_FOUND)
+  set(HAVE_VULKAN 1)
+  list(PREPEND CHIP_INTERFACE_LIBS Vulkan::Vulkan)
+endif()
+
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
   set(CMAKE_INSTALL_PREFIX "${CHIP_SPV_DEFAULT_INSTALL_DIR}" CACHE PATH "Install path prefix")
 endif()
 
 message(STATUS "chipStar will be installed to: ${CMAKE_INSTALL_PREFIX}")
 
-if(LLVM_VERSION_MAJOR GREATER_EQUAL 23)
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  if(LLVM_VERSION_MAJOR LESS 24)
+    message(FATAL_ERROR "CHIP_USE_NATIVE_VULKAN_SPIRV requires LLVM 24+")
+  endif()
+  set(OFFLOAD_TRIPLE spirv64-unknown-chipstar-shadervulkan)
+elseif(LLVM_VERSION_MAJOR GREATER_EQUAL 23)
   # On LLVM-23+ the emitted SPIR-V version can be controlled with the
   # subarch string (v#.#). The "chipstar" OS component sets allowed
   # SPIR-V extensions tailored for chipStar; both variants use it, since
@@ -491,7 +524,8 @@ endif()
 # clang reports it as an unused argument.
 set(RDC_EMITTER_SUPPLEMENT "")
 set(NONRDC_EMITTER_OPTS "")
-if(LLVM_VERSION_MAJOR GREATER_EQUAL 23 AND NOT CHIP_LLVM_USE_INTERGRATED_SPIRV)
+if(LLVM_VERSION_MAJOR GREATER_EQUAL 23 AND NOT CHIP_LLVM_USE_INTERGRATED_SPIRV
+   AND NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   # Select the llvm-spirv translator in the HIPSPV toolchain. The flag must
   # travel via -Xoffload-compiler: passed plainly in -xhip offload mode the
   # driver validates it against the host toolchain, which rejects it, and
@@ -541,7 +575,10 @@ if(_cc_cmds MATCHES "spirv-ext=[^ \"]*(\\+all|\\+SPV_INTEL_cache_controls)")
 else()
   set(_cc_supported OFF)
 endif()
-if(NOT _cc_cmds MATCHES "spirv-ext=")
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  # Vulkan SPIR-V has no extension list and no cache controls.
+  set(_cc_supported OFF)
+elseif(NOT _cc_cmds MATCHES "spirv-ext=")
   # No extension list at all means the probe did not reach a device
   # compilation, so its answer says nothing about the toolchain.
   message(WARNING "Could not read an extension list from ${CMAKE_CXX_COMPILER} "
@@ -568,7 +605,24 @@ else()
                  "to cache-control decorations")
 endif()
 
+# HipVerify validates with the producer the probe shows: clang -cc1 with the
+# probe's extension list when clang's in-tree backend emits the SPIR-V.
+if(CHIP_LLVM_USE_INTERGRATED_SPIRV AND
+   _cc_cmds MATCHES "\"-emit-obj\" \"-mllvm\" \"-spirv-ext=([^\"]*)\"")
+  set(CHIP_HIPVERIFY_BACKEND_EXT "${CMAKE_MATCH_1}")
+endif()
+
 add_subdirectory(llvm_passes)
+# Shared LLVM libraries that device code compilation loads; bitcode commands depend on them.
+set(CHIP_LLVM_SHARED_LIBS)
+foreach(_lib libLLVM${CMAKE_SHARED_LIBRARY_SUFFIX} libclang-cpp${CMAKE_SHARED_LIBRARY_SUFFIX})
+  if(EXISTS ${LLVM_LIBRARY_DIR}/${_lib})
+    file(REAL_PATH ${LLVM_LIBRARY_DIR}/${_lib} _real)
+    list(APPEND CHIP_LLVM_SHARED_LIBS ${_real})
+  endif()
+endforeach()
+unset(_lib)
+unset(_real)
 add_subdirectory(bitcode)
 
 # Embed HIP device built-in implementations which are linked into users' device
@@ -614,13 +668,28 @@ unset(_hip_ver_patch)
 # utility target is waited on completely, and so is every target it
 # depends on.
 #
-# HIP objects list this stamp in their depfile, so a device library or pass
-# plugin change recompiles them.
+# HIP objects list this stamp in their depfile, so a device library, pass
+# plugin, LLVM tool, hipcc or .hipInfo change recompiles them.
 set(HIP_DEVICE_TOOLCHAIN_STAMP ${CMAKE_BINARY_DIR}/hip_device_toolchain.stamp)
+# LLVM executables hipcc runs to emit device code, and the shared libraries they load.
+set(HIP_DEVICE_LLVM_TOOLS)
+foreach(_tool clang clang++ llvm-link opt llvm-spirv-${LLVM_VERSION_MAJOR} llvm-spirv
+    clang-offload-bundler llvm-objcopy llvm-offload-binary clang-linker-wrapper)
+  unset(_path CACHE)
+  find_program(_path ${_tool} NO_DEFAULT_PATH PATHS ${CLANG_ROOT_PATH_BIN} ENV PATH)
+  if(_path)
+    list(APPEND HIP_DEVICE_LLVM_TOOLS ${_path})
+  endif()
+endforeach()
+list(APPEND HIP_DEVICE_LLVM_TOOLS ${CHIP_LLVM_SHARED_LIBS})
+unset(_tool)
+unset(_path CACHE)
 add_custom_command(OUTPUT ${HIP_DEVICE_TOOLCHAIN_STAMP}
   COMMAND ${CMAKE_COMMAND} -E touch ${HIP_DEVICE_TOOLCHAIN_STAMP}
-  DEPENDS $<TARGET_FILE:LLVMHipPasses>
+  DEPENDS $<TARGET_FILE:LLVMHipPasses> $<TARGET_FILE:hipcc.bin>
+    ${CMAKE_BINARY_DIR}/share/.hipInfo
     ${CMAKE_BINARY_DIR}/lib/hip-device-lib/hipspv-${OFFLOAD_TRIPLE}.bc
+    ${HIP_DEVICE_LLVM_TOOLS}
   VERBATIM)
 add_custom_target(hip_device_toolchain DEPENDS ${HIP_DEVICE_TOOLCHAIN_STAMP})
 add_dependencies(hip_device_toolchain LLVMHipPasses devicelib_bc hipcc.bin)
@@ -653,7 +722,9 @@ else()
 endif()
 
 add_subdirectory(tools/spirv-extractor)
-add_subdirectory(tools/opencl-spirv-compiler)
+if(OpenCL_LIBRARY)
+  add_subdirectory(tools/opencl-spirv-compiler)
+endif()
 if (CHIP_SKIP_TESTS_WITH_DOUBLES)
   set(SKIP_DOUBLE_TESTS "${CMAKE_BINARY_DIR}/bin/spirv-extractor" "--check-for-doubles")
   else()
@@ -664,6 +735,8 @@ endif()
 add_custom_command(
   OUTPUT ${CMAKE_BINARY_DIR}/hipInfo
   COMMAND ${HIPCC_BUILD_PATH}/hipcc ${CMAKE_SOURCE_DIR}/samples/hipInfo/hipInfo.cpp -o ${CMAKE_BINARY_DIR}/hipInfo
+    -MD -MF ${CMAKE_BINARY_DIR}/hipInfo.d -MT ${CMAKE_BINARY_DIR}/hipInfo
+  DEPFILE ${CMAKE_BINARY_DIR}/hipInfo.d
   DEPENDS ${CMAKE_SOURCE_DIR}/samples/hipInfo/hipInfo.cpp hipcc.bin CHIP devicelib_bc
     ${HIP_DEVICE_TOOLCHAIN_STAMP}
 )
@@ -672,6 +745,9 @@ add_custom_target(hipInfoBin ALL
   DEPENDS ${CMAKE_BINARY_DIR}/hipInfo
 )
 
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/known_failures.yaml
+  ${CMAKE_CURRENT_SOURCE_DIR}/scripts/manage_known_failures.py)
 execute_process(
   COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/manage_known_failures.py
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/known_failures.yaml
@@ -719,6 +795,16 @@ target_include_directories(CHIP
   "${CMAKE_BINARY_DIR}/bitcode"
 )
 
+if(Vulkan_FOUND)
+  include(FetchContent)
+  FetchContent_Declare(VulkanMemoryAllocator
+    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+    GIT_TAG        b3cbbb43ea3a506dffe10759e205a41c27c35ae2)
+  FetchContent_MakeAvailable(VulkanMemoryAllocator)
+  target_include_directories(CHIP PRIVATE
+    "${vulkanmemoryallocator_SOURCE_DIR}/include")
+endif()
+
 # For cucc tool which uses HIP_PATH for locating headers.
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/include")
 if(NOT EXISTS "${CMAKE_BINARY_DIR}/include/cuspv")
@@ -735,6 +821,15 @@ set(HIP_OFFLOAD_COMPILE_ONLY_OPTIONS_
   # errors when compiling HIP sources for SPIR-V target.  This flag
   # excludes the wrappers.
   -nohipwrapperinc)
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  # Vulkan has no double transcendentals: keep libm calls, which the device
+  # library implements, instead of LLVM math intrinsics.
+  list(APPEND HIP_OFFLOAD_COMPILE_ONLY_OPTIONS_ -fmath-errno)
+  # WORKAROUND(CHIP-SPV/chipStar#2510, no Mesa report): keep int loop counters
+  # 32-bit; ANV miscomputes a widened 64-bit one masked back to 32 bits.
+  list(APPEND HIP_OFFLOAD_COMPILE_ONLY_OPTIONS_
+    -Xarch_device -mllvm=-indvars-widen-indvars=false)
+endif()
 
 if(LLVM_VERSION_MAJOR GREATER_EQUAL 23 AND NOT USE_NEW_OFFLOAD_DRIVER)
   list(APPEND HIP_OFFLOAD_COMPILE_ONLY_OPTIONS_ --no-offload-new-driver)
@@ -744,7 +839,7 @@ endif()
 set(HIP_FIXUPS_HEADER_BUILD
   -include ${CMAKE_SOURCE_DIR}/include/hip/spirv_fixups.h)
 set(HIP_FIXUPS_HEADER_INSTALL
-  -include ${CMAKE_INSTALL_PREFIX}/include/hip/spirv_fixups.h)
+  -include $<INSTALL_PREFIX>/include/hip/spirv_fixups.h)
 
 # Flags needed additionally for linking phase with -fgpu-rdc.
 #
@@ -818,7 +913,7 @@ endif()
 set(HIP_OFFLOAD_COMPILE_OPTIONS_INSTALL_
   ${HIP_ENABLE_SPIRV}
   ${HIP_OFFLOAD_COMPILE_ONLY_OPTIONS_}
-  --hip-path=${CMAKE_INSTALL_PREFIX}
+  --hip-path=$<INSTALL_PREFIX>
   ${HOST_ARCH}
   ${HIP_SYSROOT_OPTIONS}
   ${HIP_FIXUPS_HEADER_INSTALL})
@@ -848,7 +943,7 @@ set(HIP_OFFLOAD_COMPILE_OPTIONS_BUILD_
 list(APPEND HIP_OFFLOAD_LINK_OPTIONS_INSTALL_
   ${HOST_ARCH}
   ${HIP_SYSROOT_LINK_OPTIONS}
-  "-L${LIB_INSTALL_DIR}" "-lCHIP" "-no-hip-rt -Wl,-locml_host_math_funcs")
+  "-L$<INSTALL_PREFIX>/lib" "-lCHIP" "-no-hip-rt -Wl,-locml_host_math_funcs")
 list(APPEND HIP_OFFLOAD_LINK_OPTIONS_BUILD_
   ${HOST_ARCH}
   ${HIP_SYSROOT_LINK_OPTIONS}
@@ -857,7 +952,9 @@ list(APPEND HIP_OFFLOAD_LINK_OPTIONS_BUILD_
 
 if(OpenCL_LIBRARY)
   if(CHIP_SET_RPATH_OCL)
-    target_link_options(CHIP PUBLIC -Wl,-rpath,${OpenCL_DIR})
+    target_link_options(CHIP INTERFACE -Wl,-rpath,${OpenCL_DIR})
+    set_property(TARGET CHIP APPEND PROPERTY BUILD_RPATH "${OpenCL_DIR}")
+    set_property(TARGET CHIP APPEND PROPERTY INSTALL_RPATH "${OpenCL_DIR}")
   endif()
   target_link_directories(CHIP PUBLIC ${OpenCL_DIR})
 endif()
@@ -871,9 +968,13 @@ if(LevelZero_LIBRARY)
 endif()
 
 if(CHIP_SET_RPATH)
-  list(APPEND HIP_OFFLOAD_LINK_OPTIONS_INSTALL_ "-Wl,-rpath,${LIB_INSTALL_DIR}")
+  list(APPEND HIP_OFFLOAD_LINK_OPTIONS_INSTALL_ "-Wl,-rpath,$<INSTALL_PREFIX>/lib")
   list(APPEND HIP_OFFLOAD_LINK_OPTIONS_BUILD_ "-Wl,-rpath,${CMAKE_BINARY_DIR}")
-  set(CMAKE_INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/lib")
+  set(CHIP_RPATH_ORIGIN "$ORIGIN")
+  if(APPLE)
+    set(CHIP_RPATH_ORIGIN "@loader_path")
+  endif()
+  set(CMAKE_INSTALL_RPATH "${CHIP_RPATH_ORIGIN}")
 endif()
 
 # Workaround istead of trying to generate the CMake generator expression
@@ -927,7 +1028,7 @@ target_compile_options(deviceRDC INTERFACE -fgpu-rdc)
 target_link_options(deviceRDC INTERFACE
   -fgpu-rdc ${HIP_RDC_SUPPLEMENT_LINK_FLAGS_}
   $<$<BOOL:${USE_NEW_OFFLOAD_DRIVER}>:-Xoffload-compiler-${OFFLOAD_TRIPLE}>
-  --hip-path=${CMAKE_INSTALL_PREFIX})
+  --hip-path=$<INSTALL_PREFIX>)
 target_link_libraries(deviceRDC INTERFACE device)
 
 
@@ -996,6 +1097,22 @@ add_to_config(_versionInfo HIP_VERSION_GITHASH "${HIP_VERSION_GITHASH}")
 file(WRITE ${PROJECT_BINARY_DIR}/bin/.hipVersion ${_versionInfo})
 install(FILES ${PROJECT_BINARY_DIR}/bin/.hipVersion DESTINATION bin)
 
+# Rerun configure when a copied header is added, removed or edited.
+file(GLOB_RECURSE CHIP_COPIED_HEADERS CONFIGURE_DEPENDS
+     ${CMAKE_SOURCE_DIR}/HIP/include/* ${CMAKE_SOURCE_DIR}/include/*)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${CHIP_COPIED_HEADERS})
+# Remove copies whose source header is gone; the listed files are generated.
+file(GLOB_RECURSE _built_headers RELATIVE ${CMAKE_BINARY_DIR}/include
+     ${CMAKE_BINARY_DIR}/include/*)
+list(REMOVE_ITEM _built_headers chipStarConfig.hh hip/hip_version.h
+     rocm_version.h rocm-core/rocm_version.h)
+foreach(_h IN LISTS _built_headers)
+  if(NOT EXISTS ${CMAKE_SOURCE_DIR}/HIP/include/${_h} AND
+     NOT EXISTS ${CMAKE_SOURCE_DIR}/include/${_h})
+    file(REMOVE ${CMAKE_BINARY_DIR}/include/${_h})
+  endif()
+endforeach()
 file(COPY ${CMAKE_SOURCE_DIR}/HIP/include/
      DESTINATION ${CMAKE_BINARY_DIR}/include)
 file(COPY ${CMAKE_SOURCE_DIR}/include/
@@ -1007,7 +1124,7 @@ set(_hipInfo_install "# Auto-generated by cmake on ${_timestamp} UTC\n")
 message(STATUS "HIP_PATH: " ${CMAKE_INSTALL_PREFIX})
 message(STATUS "HIP Runtime: " ${HIP_RUNTIME})
 message(STATUS "HIP Compiler: " ${HIP_COMPILER})
-add_to_config(_hipInfo_install HIP_PATH "${CMAKE_INSTALL_PREFIX}")
+add_to_config(_hipInfo_install HIP_PATH "$<INSTALL_PREFIX>")
 add_to_config(_hipInfo_install HIP_RUNTIME "${HIP_RUNTIME}")
 add_to_config(_hipInfo_install HIP_COMPILER "${HIP_COMPILER}")
 add_to_config(_hipInfo_install HIP_ARCH "${HIP_ARCH}")
@@ -1024,15 +1141,15 @@ add_to_config(_hipInfo_install
 if(USE_NEW_OFFLOAD_DRIVER)
   add_to_config(_hipInfo_install
     HIP_OFFLOAD_RDC_SUPPLEMENT_LINK_OPTIONS
-    "${HIP_RDC_SUPPLEMENT_LINK_FLAGS}${RDC_EMITTER_SUPPLEMENT} -Xoffload-compiler-${OFFLOAD_TRIPLE} --hip-path=${CMAKE_INSTALL_PREFIX}")
+    "${HIP_RDC_SUPPLEMENT_LINK_FLAGS}${RDC_EMITTER_SUPPLEMENT} -Xoffload-compiler-${OFFLOAD_TRIPLE} --hip-path=$<INSTALL_PREFIX>")
 else()
   add_to_config(_hipInfo_install
     HIP_OFFLOAD_RDC_SUPPLEMENT_LINK_OPTIONS
-    "${HIP_RDC_SUPPLEMENT_LINK_FLAGS} --hip-path=${CMAKE_INSTALL_PREFIX}")
+    "${HIP_RDC_SUPPLEMENT_LINK_FLAGS} --hip-path=$<INSTALL_PREFIX>")
 endif()
 
 # Build version
-set(_hipInfo_build "# Auto-generated by cmake on ${_timestamp} UTC\n")
+set(_hipInfo_build "# Auto-generated by cmake\n")
 add_to_config(_hipInfo_build HIP_PATH "${CMAKE_BINARY_DIR}")
 add_to_config(_hipInfo_build HIP_RUNTIME "${HIP_RUNTIME}")
 add_to_config(_hipInfo_build HIP_COMPILER "${HIP_COMPILER}")
@@ -1072,6 +1189,9 @@ INSTALL(EXPORT hip-targets DESTINATION ${CONFIG_PACKAGE_INSTALL_DIR} NAMESPACE h
 # hip-config.cmake generation
 include(CMakePackageConfigHelpers)
 
+foreach(_var HIP_OFFLOAD_COMPILE_OPTIONS_INSTALL HIP_OFFLOAD_LINK_OPTIONS_INSTALL)
+  string(REPLACE "$<INSTALL_PREFIX>" "\${PACKAGE_PREFIX_DIR}" ${_var} "${${_var}}")
+endforeach()
 configure_package_config_file(
   ${CMAKE_SOURCE_DIR}/cmake/hip-config-in.cmake
   ${CMAKE_CURRENT_BINARY_DIR}/hip-config.cmake
@@ -1110,14 +1230,14 @@ set(_versionInfoHeader
 #define HIP_VERSION_MAJOR ${HIP_VERSION_MAJOR}
 #define HIP_VERSION_MINOR ${HIP_VERSION_MINOR}
 #define HIP_VERSION_PATCH ${HIP_VERSION_PATCH}
-#define HIP_VERSION_GITHASH \"${HIP_VERSION_GITHASH}\"
+#define HIP_VERSION_GITHASH \"\"
 #define HIP_VERSION_BUILD_ID ${HIP_VERSION_BUILD_ID}
 #define HIP_VERSION_BUILD_NAME \"${HIP_VERSION_BUILD_NAME}\"
 #define HIP_VERSION    (HIP_VERSION_MAJOR * 10000000 + HIP_VERSION_MINOR * 100000 + HIP_VERSION_PATCH)\n
 #define __HIP_HAS_GET_PCH ${_pchStatus}\n
 #endif\n
 ")
-file(WRITE "${PROJECT_BINARY_DIR}/include/hip/hip_version.h" ${_versionInfoHeader})
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/include/hip/hip_version.h" CONTENT "${_versionInfoHeader}" @ONLY)
 install(FILES "${PROJECT_BINARY_DIR}/include/hip/hip_version.h"
   DESTINATION ${INCLUDE_INSTALL_DIR}/hip)
 
@@ -1142,16 +1262,22 @@ set(_rocmVersionHeader
 #define ROCM_VERSION_PATCH ${HIP_VERSION_PATCH}\n
 #endif\n
 ")
-file(WRITE "${PROJECT_BINARY_DIR}/include/rocm_version.h" ${_rocmVersionHeader})
-file(WRITE "${PROJECT_BINARY_DIR}/include/rocm-core/rocm_version.h" ${_rocmVersionHeader})
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/include/rocm_version.h" CONTENT "${_rocmVersionHeader}" @ONLY)
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/include/rocm-core/rocm_version.h" CONTENT "${_rocmVersionHeader}" @ONLY)
 install(FILES "${PROJECT_BINARY_DIR}/include/rocm_version.h"
   DESTINATION ${INCLUDE_INSTALL_DIR})
 install(FILES "${PROJECT_BINARY_DIR}/include/rocm-core/rocm_version.h"
   DESTINATION ${INCLUDE_INSTALL_DIR}/rocm-core)
 
 # Generate .hipInfo
-file(WRITE "${PROJECT_BINARY_DIR}/share/.hipInfo_install" ${_hipInfo_install})
-file(WRITE "${PROJECT_BINARY_DIR}/share/.hipInfo" ${_hipInfo_build})
+string(REPLACE "$<INSTALL_PREFIX>" "@CHIP_INSTALL_PREFIX@" _hipInfo_install "${_hipInfo_install}")
+file(WRITE "${PROJECT_BINARY_DIR}/share/.hipInfo_install.in" ${_hipInfo_install})
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/share/.hipInfo" CONTENT "@_hipInfo_build@" @ONLY)
+# Substitute the prefix given to `cmake --install`, not the configure-time one.
+# hipcc pastes the .hipInfo flags into a shell command, so escape spaces.
+install(CODE "string(REPLACE \" \" \"\\\\ \" CHIP_INSTALL_PREFIX \"\${CMAKE_INSTALL_PREFIX}\")
+  configure_file(\"${PROJECT_BINARY_DIR}/share/.hipInfo_install.in\"
+    \"${PROJECT_BINARY_DIR}/share/.hipInfo_install\" @ONLY)")
 install(FILES ${PROJECT_BINARY_DIR}/share/.hipInfo_install
   DESTINATION ${SHARE_INSTALL_DIR} RENAME .hipInfo)
 
@@ -1167,6 +1293,33 @@ install(TARGETS CHIP
   LIBRARY DESTINATION ${CHIP_CMAKE_INSTALL_LIBDIR}
   INCLUDES DESTINATION ${CHIP_CMAKE_INSTALL_INCLUDEDIR}
 )
+
+# libcuda and libcudart symlink to libCHIP; libcudadevrt.so and
+# libcudart_static.a are empty placeholders for find_package(CUDAToolkit).
+if(CHIP_BUILD_SHARED_LIBS)
+  set(CHIP_SO "${CMAKE_SHARED_LIBRARY_PREFIX}CHIP${CMAKE_SHARED_LIBRARY_SUFFIX}")
+  foreach(cuda_lib cuda cudart)
+    set(cuda_link "${CMAKE_BINARY_DIR}/lib${cuda_lib}${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    file(REMOVE "${cuda_link}")
+    file(CREATE_LINK "${CHIP_SO}" "${cuda_link}" SYMBOLIC)
+    install(FILES "${cuda_link}" DESTINATION ${CHIP_CMAKE_INSTALL_LIBDIR})
+  endforeach()
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/libcudadevrt.so" "")
+file(WRITE "${CMAKE_BINARY_DIR}/libcudart_static.a" "")
+
+install(FILES
+  "${CMAKE_BINARY_DIR}/libcudadevrt.so"
+  "${CMAKE_BINARY_DIR}/libcudart_static.a"
+  DESTINATION ${CHIP_CMAKE_INSTALL_LIBDIR})
+
+# CMake insists on finding an nvvm/libdevice directory under the toolkit root.
+file(WRITE "${CMAKE_BINARY_DIR}/nvvm/libdevice/.keep" "")
+install(FILES "${CMAKE_BINARY_DIR}/nvvm/libdevice/.keep"
+  DESTINATION nvvm/libdevice)
+
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/cmake/chipstar/cuda-toolchain.cmake
+  DESTINATION share/cmake/chipstar)
 
 install(FILES ${CMAKE_BINARY_DIR}/include/chipStarConfig.hh DESTINATION ${INCLUDE_INSTALL_DIR})
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/HIP/include DESTINATION . USE_SOURCE_PERMISSIONS)
@@ -1207,13 +1360,46 @@ if(CHIP_BUILD_TESTS)
     add_compile_definitions(CHIP_VOLATILE_LOWERING_ATOMIC)
   endif()
   if(CHIP_USE_EXTERNAL_HIP_TESTS)
+    if(CHIP_FETCH_BOOST)
+      # Headers only; offline builds set FETCHCONTENT_SOURCE_DIR_BOOST to an unpacked copy.
+      include(FetchContent)
+      FetchContent_Declare(boost
+        URL https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-b2-nodocs.tar.xz
+        URL_HASH SHA256=ea7b982002cc9dfbe59b0b217b206f470dc75f3de0bb2973d844118934d82411)
+      FetchContent_MakeAvailable(boost)
+      set(Boost_INCLUDE_DIR ${boost_SOURCE_DIR})
+      set(Boost_NO_BOOST_CMAKE ON)
+    endif()
     add_subdirectory(hip-tests/catch catch)
+    # hip-tests drops MathsTest with only a STATUS line when it finds no Boost.
+    if(NOT TARGET MathsTest)
+      message(FATAL_ERROR "hip-tests found no Boost, so MathsTest would not be built; enable CHIP_FETCH_BOOST")
+    endif()
+    # Register MathsTest's cases from the top level, labelled MATH (CHIP-SPV/chipStar#2005).
+    set_property(DIRECTORY hip-tests/catch/unit/math PROPERTY TEST_INCLUDE_FILES "")
+    if(NOT CHIP_SKIP_TESTS_WITH_DOUBLES)
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/mathstest_cases.txt)
+      file(STRINGS ${CMAKE_SOURCE_DIR}/tests/mathstest_cases.txt _mathstest_cases REGEX "^Unit_")
+      foreach(_case IN LISTS _mathstest_cases)
+        add_test(NAME "${_case}_MathsTest" COMMAND MathsTest "${_case}" -M 1 -A 1048576 -w NoTests)
+        set_tests_properties("${_case}_MathsTest" PROPERTIES LABELS MATH)
+      endforeach()
+    endif()
   else()
     add_subdirectory(HIP/tests/catch catch)
   endif()
   set_directory_properties(PROPERTIES
     COMPILE_DEFINITIONS "${CHIP_SAVED_COMPILE_DEFS}"
     COMPILE_OPTIONS "${CHIP_SAVED_COMPILE_OPTS}")
+  # A Vulkan kernel running past the xe preemption timeout is reset when
+  # another process uses the GPU (#1734); this test's delay kernel runs alone.
+  if(CHIP_USE_NATIVE_VULKAN_SPIRV AND CHIP_USE_EXTERNAL_HIP_TESTS)
+    set(CHIP_VK_SERIAL_TESTS ${CMAKE_BINARY_DIR}/catch-vulkan-serial.cmake)
+    file(WRITE ${CHIP_VK_SERIAL_TESTS} "set_tests_properties(\
+Unit_hipEventQuery_DifferentDevice_EventTest PROPERTIES RUN_SERIAL TRUE)\n")
+    set_property(DIRECTORY hip-tests/catch/unit/event APPEND PROPERTY
+      TEST_INCLUDE_FILES ${CHIP_VK_SERIAL_TESTS})
+  endif()
   # The catch tree sets hipcc.bin as its compiler and never links CHIP, so
   # it inherits none of the ordering that CHIP carries. Every catch
   # executable is built on these object libraries, and the Ninja generator
@@ -1224,6 +1410,29 @@ if(CHIP_BUILD_TESTS)
       add_dependencies(${CATCH_OBJECT_LIB} hip_device_toolchain)
     endif()
   endforeach()
+  # These run hipcc from custom commands outside the object libraries above; libLazyLoad.so also links CHIP.
+  foreach(_t build_libLazyLoad build_bit_extract_kernel)
+    if(TARGET ${_t})
+      add_dependencies(${_t} hip_device_toolchain CHIP)
+    endif()
+  endforeach()
+  # hipcc links -lCHIP into every catch executable, so each must link after CHIP; relink when libCHIP.so or the test discovery script changes.
+  function(chip_catch_depend_on_chip dir)
+    get_property(_targets DIRECTORY ${dir} PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_target IN LISTS _targets)
+      get_target_property(_type ${_target} TYPE)
+      if(_type STREQUAL "EXECUTABLE")
+        set_property(TARGET ${_target} APPEND PROPERTY LINK_DEPENDS $<TARGET_FILE:CHIP>)
+        add_dependencies(${_target} CHIP)
+        set_property(TARGET ${_target} APPEND PROPERTY LINK_DEPENDS ${_CATCH_DISCOVER_TESTS_SCRIPT})
+      endif()
+    endforeach()
+    get_property(_subdirs DIRECTORY ${dir} PROPERTY SUBDIRECTORIES)
+    foreach(_subdir IN LISTS _subdirs)
+      chip_catch_depend_on_chip(${_subdir})
+    endforeach()
+  endfunction()
+  chip_catch_depend_on_chip(${CMAKE_CURRENT_BINARY_DIR}/catch)
   add_subdirectory(tests)
 endif()
 

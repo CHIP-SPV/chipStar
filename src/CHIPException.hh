@@ -41,6 +41,7 @@
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <atomic>
+#include <unistd.h>
 
 class CHIPError {
   std::string Msg_;
@@ -86,28 +87,51 @@ public:
     std::abort();                                                              \
   } while (0)
 
-// Global counter for threads that have called HIP APIs
-// This is used to prevent the main thread from exiting before all other threads have finished
-extern std::atomic<int> GlobalActiveThreads;
+// Set at process exit: HIP calls fail from then on.
+extern std::atomic<bool> ChipExiting;
+// HIP calls in progress; exit waits for them to return.
+extern std::atomic<int> ChipCallsInFlight;
 
-// Function to track thread entry  
-inline void trackThreadEntry() {
-  thread_local static struct ThreadTracker {
-    bool counted = false;
-    ~ThreadTracker() {
-      if (counted) {
-        GlobalActiveThreads.fetch_sub(1, std::memory_order_relaxed);
-      }
-    }
-  } tracker;
-  
-  if (!tracker.counted) {
-    GlobalActiveThreads.fetch_add(1, std::memory_order_relaxed);
-    tracker.counted = true;
-  }
+// The thread running exit, or one whose call was already held.
+inline bool &failsFastAtExit() {
+  thread_local bool Fast = false;
+  return Fast;
 }
 
-#define CHIP_TRY try { trackThreadEntry();
+// Another thread's call is held first, for longer than exit waits: the process
+// normally ends meanwhile, so a thread that outlives main() never sees the error.
+[[noreturn]] inline void refuseAtExit(bool Hold) {
+  if (Hold && !failsFastAtExit()) {
+    failsFastAtExit() = true;
+    for (unsigned Left = 120; Left;)
+      Left = sleep(Left);
+  }
+  throw CHIPError("chipStar is shutting down", hipErrorNotInitialized);
+}
+
+struct ApiCall {
+  // How many of them are this thread's: exit can start inside a HIP call.
+  static int &depth() {
+    thread_local int Depth = 0;
+    return Depth;
+  }
+  // Counted before the check, so exit either sees the call or the call sees exit.
+  explicit ApiCall(bool RefuseAtExit = false) {
+    ++ChipCallsInFlight;
+    if (RefuseAtExit && ChipExiting) {
+      --ChipCallsInFlight;
+      // A nested call would be held with its outer call still in flight.
+      refuseAtExit(depth() == 0);
+    }
+    ++depth();
+  }
+  ~ApiCall() {
+    --depth();
+    --ChipCallsInFlight;
+  }
+};
+
+#define CHIP_TRY try { ApiCall InFlight_(true);
 #define CHIP_CATCH                                                             \
   }                                                                            \
   catch (CHIPError _status) {                                                  \

@@ -881,12 +881,6 @@ void CHIPEventMonitorLevel0::checkCmdLists() {
 
 void CHIPEventMonitorLevel0::checkExit() {
   LOCK(EventMonitorMtx); // chipstar::EventMonitor::Stop
-  /**
-   * In the case that a user doesn't destroy all the
-   * created streams, we remove the streams and outstanding events in
-   * Backend::waitForThreadExit() but Backend has no knowledge of
-   * EventCommandListMap
-   */
   if (Stop) {
     // Call CHIPContextLevel0::checkEvents() for all Level0 contexts
     auto BackendLz = static_cast<CHIPBackendLevel0 *>(Backend);
@@ -963,11 +957,10 @@ CHIPKernelLevel0 *CHIPKernelLevel0::clone() {
   CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeKernelCreate);
   auto *Cloned = new CHIPKernelLevel0(ClonedHandle, Device, getName(),
                                       getFuncInfo(), Module);
-  // Preserve the host/device function pointer associations so that the clone
+  // Preserve the host function pointer association so that the clone
   // still resolves to the same HIP kernel (needed by graph-node execution,
   // e.g. prepareDeviceVariables()).
   Cloned->setHostPtr(getHostPtr());
-  Cloned->setDevPtr(getDevPtr());
   return Cloned;
 }
 // End CHIPKernelLevelZero
@@ -1743,6 +1736,12 @@ void CHIPQueueLevel0::memFillAsync3D(hipPitchedPtr PitchedDevPtr, int Value,
     return;
   }
 
+  // dstSlicePitch of zeCommandListAppendMemoryCopyRegion is uint32_t.
+  if (Pitch * PitchedDevPtr.ysize > UINT32_MAX) {
+    chipstar::Queue::memFillAsync3D(PitchedDevPtr, Value, Extent);
+    return;
+  }
+
   // For non-contiguous memory, use 3D region copy strategy using pattern buffer
   // Ensure pattern buffer is allocated
   ensurePatternBufferAllocated();
@@ -2154,17 +2153,7 @@ void CHIPQueueLevel0::finish() {
 
   // All GPU work on this queue has completed. Release cross-queue dependency
   // marker events so their ze_events can be recycled by the event pool.
-  //
-  // Test-only fault injection for issue #1311: when the environment variable
-  // CHIP_L0_TEST_RETAIN_CROSSQUEUE_DEPS is set, skip clearing the markers. This
-  // deterministically reproduces the production condition (seen with Zero-RK on
-  // Aurora) where finish() does not reach this point at shutdown -- e.g. one of
-  // the Level Zero synchronize calls above throws -- leaving the marker events
-  // alive until the queue is destroyed during context teardown.
-  static const bool RetainCrossQueueDepsForTest =
-      std::getenv("CHIP_L0_TEST_RETAIN_CROSSQUEUE_DEPS") != nullptr;
-  if (!RetainCrossQueueDepsForTest)
-    PendingCrossQueueDeps_.clear();
+  PendingCrossQueueDeps_.clear();
   IsEmptyQueue_.store(true);
   CmdListInitialized_.store(true);
   return;
@@ -2187,24 +2176,6 @@ void CHIPQueueLevel0::finishNoLock() {
   }
 
   ZeFenceLast_ = nullptr;
-}
-
-void CHIPQueueLevel0::finishWithoutEventsMtx() {
-  // Handle the fence cleanup (EventsMtx is already held)
-  if (ZeFenceLast_) {
-    finishNoLock();
-    return;
-  }
-
-  // Handle command queue synchronization
-  if (zeCmdQOwnership_) {
-    zeStatus = zeCommandQueueSynchronize(ZeCmdQ_,
-                                         ChipEnvVars.getL0EventTimeout() * 1e9);
-    CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeCommandQueueSynchronize,
-                                      "zeCommandQueueSynchronize timeout out");
-  }
-
-  return;
 }
 
 bool CHIPQueueLevel0::query() {
@@ -2408,26 +2379,8 @@ chipstar::Event *CHIPBackendLevel0::createEvent(chipstar::Context *ChipCtx,
 }
 
 void CHIPBackendLevel0::uninitialize() {
-  /**
-   * chipstar::Event Monitor expects to collect all events. To do this,
-   * all events must reach the refcount of 0. At this point, all queues should
-   * have their LastEvent as nullptr but in case a user didn't sync and destroy
-   * a user-created stream, such stream might not have its LastEvent as nullptr.
-   *
-   * To be safe, we iterate through all the queues and update their last event.
-   */
-  waitForThreadExit();
-  logTrace("Backend::uninitialize(): Setting the LastEvent to null for all "
-           "user-created queues");
-
-  {
-    logTrace("Backend::uninitialize(): Killing EventMonitor");
-    LOCK(EventMonitor_->EventMonitorMtx); // chipstar::EventMonitor::Stop
-    EventMonitor_->Stop = true;
-  }
-  EventMonitor_->join();
+  EventMonitor_->stop();
   ActiveCmdLists.clear();
-  return;
 }
 
 std::string CHIPBackendLevel0::getDefaultJitFlags() { return std::string(""); }
@@ -2494,9 +2447,9 @@ void CHIPBackendLevel0::initializeImpl() {
   CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeDriverGet);
 
   if (ChipEnvVars.getPlatformIdx() >= DriverCount) {
-    CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeDriverGet,
-                                      "CHIP_PLATFORM for Level0 backend must be"
-                                      " < number of drivers");
+    CHIPERR_LOG_AND_THROW("CHIP_PLATFORM for Level0 backend must be"
+                          " < number of drivers",
+                          hipErrorInitializationError);
   }
 
   // TODO Allow for multilpe platforms(drivers)
@@ -2736,6 +2689,27 @@ void *CHIPContextLevel0::allocateImpl(size_t Size, size_t Alignment,
     auto ChipDev = (CHIPDeviceLevel0 *)Backend->getActiveDevice();
     ze_device_handle_t ZeDev = ChipDev->get();
 
+    // WORKAROUND(CHIP-SPV/chipStar#1962, intel/compute-runtime#1029): NEO
+    // evicts a whole USM pool when one resident chunk in it is freed.
+    // Remove when compute-runtime#1029 is fixed.
+    // Separate allocations are page aligned and apart; pooled chunks are not.
+    // Assume pooled if unsure.
+    static const bool DriverPools = [&] {
+      void *A = nullptr, *B = nullptr;
+      zeMemAllocDevice(ZeCtx, &DmaDesc, 64, 0, ZeDev, &A);
+      zeMemAllocDevice(ZeCtx, &DmaDesc, 64, 0, ZeDev, &B);
+      uintptr_t PA = (uintptr_t)A, PB = (uintptr_t)B;
+      bool Pooled = !A || !B || ((PA | PB) & 0xFFF) ||
+                    (PA > PB ? PA - PB : PB - PA) < 4096;
+      if (A)
+        zeMemFree(ZeCtx, A);
+      if (B)
+        zeMemFree(ZeCtx, B);
+      logDebug("Level Zero driver pools small device allocations: {}", Pooled);
+      return Pooled;
+    }();
+    if (DriverPools && Size <= 2 * 1024 * 1024)
+      Alignment = std::max<size_t>(Alignment, 4 * 1024 * 1024); // never pooled
     zeStatus = zeMemAllocDevice(ZeCtx, &DmaDesc, Size, Alignment, ZeDev, &Ptr);
     CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeMemAllocDevice);
 #ifdef CHIP_L0_MAKE_MEM_RESIDENT
@@ -3467,6 +3441,14 @@ void CHIPModuleLevel0::compile(chipstar::Device *ChipDev) {
                                LzDev->getFpAtomicProps());
   } else {
     logInfo("No rtdevlib imports, skipping device library sources");
+  }
+  if (spirvNeedsShuffleShift(SPIRVBin)) {
+    bool Fast = ChipEnvVars.getFastShuffle();
+    ILSizes.push_back(Fast ? chipstar::shflShift_native.size()
+                           : chipstar::shflShift_generic.size());
+    ILInputs.push_back(Fast ? chipstar::shflShift_native.data()
+                            : chipstar::shflShift_generic.data());
+    BuildFlags.push_back("");
   }
 
   ze_module_program_exp_desc_t ProgramDesc = {

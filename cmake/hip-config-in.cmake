@@ -96,10 +96,10 @@ message(STATUS "HIP_ARCH: ${HIP_ARCH}")
 message(STATUS "HIP_OFFLOAD_COMPILE_OPTIONS: ${HIP_OFFLOAD_COMPILE_OPTIONS_INSTALL}")
 message(STATUS "HIP_OFFLOAD_LINK_OPTIONS: ${HIP_OFFLOAD_LINK_OPTIONS_INSTALL}")
 
-set(hip_INCLUDE_DIR "@CHIP_INSTALL_DIR@/include")
-set(hip_INCLUDE_DIRS "@CHIP_INSTALL_DIR@/include")
-set(hip_LIB_INSTALL_DIR "@CHIP_INSTALL_DIR@/lib")
-set(hip_BIN_INSTALL_DIR "@CHIP_INSTALL_DIR@/bin")
+set(hip_INCLUDE_DIR "${PACKAGE_PREFIX_DIR}/include")
+set(hip_INCLUDE_DIRS "${PACKAGE_PREFIX_DIR}/include")
+set(hip_LIB_INSTALL_DIR "${PACKAGE_PREFIX_DIR}/lib")
+set(hip_BIN_INSTALL_DIR "${PACKAGE_PREFIX_DIR}/bin")
 
 if(WIN32)
   message(FATAL_ERROR "Windows not yet supported for chipStar")
@@ -162,6 +162,11 @@ endif()
 
 # Required for Threads::Threads target used by hip::CHIP
 find_dependency(Threads)
+
+# Required for Vulkan::Vulkan target used by hip::CHIP
+if("@HAVE_VULKAN@")
+  find_dependency(Vulkan)
+endif()
 
 set( hip_LIBRARIES hip::host hip::device)
 set( hip_LIBRARY ${hip_LIBRARIES})

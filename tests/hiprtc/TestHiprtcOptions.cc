@@ -92,6 +92,7 @@ int main() {
 
   checkOption("--std=c++11");
   checkOption("-O1");
+  checkOption("-ffp-contract=off");
   checkOption("-O2");
   checkOption("-O3");
   checkOption("-DFOO=123", AssertFooMacro);
@@ -101,6 +102,11 @@ int main() {
 
   checkIgnored("--nonexistent-flag");
   checkIgnored("non_option");
+
+  // Separated form: {"-D", "FOO=123"}.
+  auto Split = HiprtcAssertCreateProgram(AssertFooMacro);
+  HiprtcAssertCompileProgram(Split, {"-D", "FOO=123"});
+  HIPRTC_CHECK(hiprtcDestroyProgram(&Split));
 
   return 0;
 }

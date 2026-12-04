@@ -41,7 +41,13 @@
 // ones.
 #include <cstring>
 
-__device__ constexpr int warpSize = CHIP_DEFAULT_WARP_SIZE;
+extern "C++" __device__ unsigned __chip_warp_size(); // Custom
+// Not constexpr, as in CUDA and HIP 7: the subgroup width the kernel runs at.
+__device__ const struct {
+  __device__ __attribute__((always_inline)) operator int() const noexcept {
+    return __chip_warp_size();
+  }
+} warpSize{};
 
 extern "C++" __device__  uint64_t __chip_ballot(int predicate); // Custom
 extern "C++" inline __device__ uint64_t __ballot(int predicate) {
@@ -148,7 +154,13 @@ extern "C++" inline __device__ void *memset(void *ptr, int value, size_t size) {
 
 extern "C" __device__  void *__chip_memcpy(void *dest, const void *src, size_t n);
 extern "C++" inline __device__ void *memcpy(void *dest, const void *src, size_t n) {
+#ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
+  // Vectorized, the library loop's overlap check compares pointers as integers,
+  // which Vulkan cannot do.
+  return __builtin_memcpy(dest, src, n);
+#else
   return __chip_memcpy(dest, src, n);
+#endif
 }
 
 // Expose the device-side memset/memcpy overloads (declared at global scope
@@ -175,13 +187,13 @@ extern "C++" {
 
 #define DECL_SHFL_OPS(TYPE_)                                                   \
   extern __device__ TYPE_ __shfl(TYPE_ var, int srcLane,                       \
-                                 int warpsize = CHIP_DEFAULT_WARP_SIZE);       \
+                                 int warpsize = warpSize);                     \
   extern __device__ TYPE_ __shfl_xor(TYPE_ var, int laneMask,                  \
-                                     int warpsize = CHIP_DEFAULT_WARP_SIZE);   \
+                                     int warpsize = warpSize);                 \
   extern __device__ TYPE_ __shfl_up(TYPE_ var, unsigned int delta,             \
-                                    int warpsize = CHIP_DEFAULT_WARP_SIZE);    \
+                                    int warpsize = warpSize);                  \
   extern __device__ TYPE_ __shfl_down(TYPE_ var, unsigned int delta,           \
-                                      int warpsize = CHIP_DEFAULT_WARP_SIZE)
+                                      int warpsize = warpSize)
 
 DECL_SHFL_OPS(int);
 DECL_SHFL_OPS(unsigned int);
@@ -193,12 +205,12 @@ DECL_SHFL_OPS(double);
 // Shuffle declarations for cases where sizeof(long long) == sizeof(int64_t).
 #define DECL_LONGLONG_SHFL(OP_, LANE_SEL_TYPE_)                                \
   inline __device__ long long OP_(long long var, LANE_SEL_TYPE_ selector,      \
-                                  int warpsize = CHIP_DEFAULT_WARP_SIZE) {     \
+                                  int warpsize = warpSize) {                   \
     return OP_(static_cast<long>(var), selector, warpsize);                    \
   }                                                                            \
   inline __device__ unsigned long long OP_(                                    \
       unsigned long long var, LANE_SEL_TYPE_ selector,                         \
-      int warpsize = CHIP_DEFAULT_WARP_SIZE) {                                 \
+      int warpsize = warpSize) {                                               \
     return OP_(static_cast<unsigned long>(var), selector, warpsize);           \
   }
 
@@ -210,13 +222,13 @@ DECL_LONGLONG_SHFL(__shfl_down, unsigned int);
 
 #define DECL_SHFL_SYNC_OPS(TYPE_)                                              \
   extern __device__ TYPE_ __shfl_sync(unsigned mask, TYPE_ var, int srcLane,   \
-                                      int warpsize = CHIP_DEFAULT_WARP_SIZE);  \
+                                      int warpsize = warpSize);                \
   extern __device__ TYPE_ __shfl_xor_sync(unsigned mask, TYPE_ var, int laneMask, \
-                                          int warpsize = CHIP_DEFAULT_WARP_SIZE); \
+                                          int warpsize = warpSize);            \
   extern __device__ TYPE_ __shfl_up_sync(unsigned mask, TYPE_ var, unsigned int delta, \
-                                         int warpsize = CHIP_DEFAULT_WARP_SIZE); \
+                                         int warpsize = warpSize);             \
   extern __device__ TYPE_ __shfl_down_sync(unsigned mask, TYPE_ var, unsigned int delta, \
-                                           int warpsize = CHIP_DEFAULT_WARP_SIZE)
+                                           int warpsize = warpSize)
 
 DECL_SHFL_SYNC_OPS(int);
 DECL_SHFL_SYNC_OPS(unsigned int);
@@ -227,12 +239,12 @@ DECL_SHFL_SYNC_OPS(double);
 
 #define DECL_LONGLONG_SHFL_SYNC(OP_, LANE_SEL_TYPE_)                           \
   inline __device__ long long OP_(unsigned mask, long long var, LANE_SEL_TYPE_ selector, \
-                                  int warpsize = CHIP_DEFAULT_WARP_SIZE) {     \
+                                  int warpsize = warpSize) {                   \
     return OP_(mask, static_cast<long>(var), selector, warpsize);              \
   }                                                                            \
   inline __device__ unsigned long long OP_(unsigned mask, unsigned long long var, \
                                            LANE_SEL_TYPE_ selector,            \
-                                           int warpsize = CHIP_DEFAULT_WARP_SIZE) { \
+                                           int warpsize = warpSize) {          \
     return OP_(mask, static_cast<unsigned long>(var), selector, warpsize);     \
   }
 

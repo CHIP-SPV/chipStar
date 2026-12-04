@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import re
 import argparse
 import subprocess
 import hashlib
@@ -13,7 +14,7 @@ parser = argparse.ArgumentParser(
 
 parser.add_argument('work_dir', type=str, help='Path to build directory')
 parser.add_argument('device_type', type=str, choices=['cpu', 'igpu', 'dgpu', 'pocl'], help='Device type')
-parser.add_argument('backend', type=str, choices=['opencl', 'level0'], help='Backend to use')
+parser.add_argument('backend', type=str, choices=['opencl', 'level0', 'vulkan'], help='Backend to use')
 parser.add_argument('--num-threads', type=int, nargs='?', default=os.cpu_count(), help='Number of threads to use (default: number of cores on the system)')
 parser.add_argument('--timeout', type=int, nargs='?', default=200, help='Timeout in seconds (default: 200)')
 parser.add_argument('-m', '--modules', type=str, choices=['on', 'off'], default="off", help='load modulefiles automatically (default: off)')
@@ -21,8 +22,9 @@ parser.add_argument('-v', '--verbose', action='store_true', help='verbose output
 parser.add_argument('-d', '--dry-run', '-N', action='store_true', help='dry run')
 parser.add_argument('--regex-include', type=str, nargs='?', default="", help='Tests to be run must also match this regex (known failures will still be excluded)')
 parser.add_argument('--regex-exclude', type=str, nargs='?', default="", help='Specifically exclude tests that match this regex (known failures will still be excluded)')
-parser.add_argument('--test-mode-failures', type=str, choices=['exclude', 'include'], default='exclude', help='Control how to handle test failures: exclude (default) or include')
+parser.add_argument('--test-mode-failures', type=str, choices=['exclude', 'include'], default='exclude', help='exclude (default): skip known failures (test_lists), --regex-exclude matches and unsupported texture/double tests; include: run only those normally excluded tests and list which passed (ignored with --samples-only)')
 parser.add_argument('--samples-only', action='store_true', help='Only run tests under ./samples (tests with SAMPLE label)')
+parser.add_argument('--math-tests', action='store_true', help='Run only the hip-tests MathsTest cases (ctest label MATH)')
 
 # --total-runtime cannot be used with --num-tries
 group = parser.add_mutually_exclusive_group()
@@ -74,7 +76,10 @@ else:
     # Let chipStar auto-detect available devices
     device_type_stripped = "gpu"
     env_vars = f"CHIP_BE={args.backend}"
-    
+    if args.backend == "opencl":
+        # Aurora's oneapi module sets level_zero:gpu, which hides SYCL's OpenCL adapter.
+        env_vars += " ONEAPI_DEVICE_SELECTOR=opencl:gpu"
+
 # setup module load line
 modules = ""
 if args.modules == "on":
@@ -126,6 +131,8 @@ def run_tests(num_tries):
     regex_exclude = f"{args.regex_exclude}|" if args.regex_exclude else ""
     include_flag = f" -R \"{args.regex_include}\"" if args.regex_include else ""
 
+    label_flag = " -L MATH" if args.math_tests else " -LE MATH"
+
     # Determine the test mode based on the new argument
     test_mode = "-E" if args.test_mode_failures == "exclude" else "-R"
 
@@ -138,25 +145,21 @@ def run_tests(num_tries):
         # Build exclusion pattern for samples
         exclusion_pattern = f"{regex_exclude}`cat {failed_test_list}`{separator}`cat {all_test_list}`{texture_cmd}{double_cmd}"
 
-        cmd = f"{modules} {env_vars} ctest --output-on-failure --timeout {args.timeout} --repeat until-fail:{num_tries} -j {args.num_threads} -L SAMPLE{include_flag} -E \"{exclusion_pattern}\" -O checkpy_{args.backend}_{args.device_type}.txt"
+        cmd = f"{modules} {env_vars} ctest --output-on-failure --timeout {args.timeout} --repeat until-fail:{num_tries} -j {args.num_threads}{label_flag} -L SAMPLE{include_flag} -E \"{exclusion_pattern}\" -O checkpy_{args.backend}_{args.device_type}.txt"
     else:
         # if failed_test_list is not empty, separator is |, otherwise it is empty
         separator = "|" if os.path.exists(failed_test_list) and os.path.getsize(failed_test_list) > 0 else ""
 
-        cmd = f"{modules} {env_vars} ctest --output-on-failure --timeout {args.timeout} --repeat until-fail:{num_tries} -j {args.num_threads}{include_flag} {test_mode} \"{regex_exclude}`cat {failed_test_list}`{separator}`cat {all_test_list}`{texture_cmd}{double_cmd}\" -O checkpy_{args.backend}_{args.device_type}.txt"
+        cmd = f"{modules} {env_vars} ctest --output-on-failure --timeout {args.timeout} --repeat until-fail:{num_tries} -j {args.num_threads}{label_flag}{include_flag} {test_mode} \"{regex_exclude}`cat {failed_test_list}`{separator}`cat {all_test_list}`{texture_cmd}{double_cmd}\" -O checkpy_{args.backend}_{args.device_type}.txt"
     
     res, err = run_cmd(cmd)
 
     # If using -R, print the tests that passed
     if test_mode == "-R":
-        passed_tests = []
-        for line in res.split('\n'):
-            if "Test" in line and "Passed" in line:
-                test_name = line.split(':')[1].strip()
-                passed_tests.append(test_name)
-        
+        passed_tests = re.findall(r"^ *\d+/\d+ +Test +#\d+: (.*?) \.+ +Passed +[\d.]+ sec$", res, re.M)
+
         if passed_tests:
-            print("The following tests FAILED:")
+            print("The following tests PASSED:")
             for test in passed_tests:
                 print(f"        {test}")
         else:

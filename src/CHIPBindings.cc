@@ -1453,6 +1453,9 @@ hipError_t hipGraphDestroyNode(hipGraphNode_t node) {
   if (!node)
     RETURN(hipErrorInvalidValue);
 
+  if (auto *G = NODE(node)->getGraph())
+    G->removeNode(NODE(node));
+
   /**
    * have to resort to these shenanigans to call the proper derived destructor
    */
@@ -2093,6 +2096,10 @@ hipError_t hipGraphExecMemcpyNodeSetParamsToSymbol(
   CHIP_CATCH
 }
 
+static bool isValidMemsetElementSize(unsigned int Size) {
+  return Size == 1 || Size == 2 || Size == 4;
+}
+
 hipError_t hipGraphAddMemsetNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
                                  const hipGraphNode_t *pDependencies,
                                  size_t numDependencies,
@@ -2113,8 +2120,7 @@ hipError_t hipGraphAddMemsetNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
   if (!pMemsetParams || !pMemsetParams->dst)
     RETURN(hipErrorInvalidValue);
 
-  if (pMemsetParams->elementSize != 1 && pMemsetParams->elementSize != 2 &&
-      pMemsetParams->elementSize != 4)
+  if (!isValidMemsetElementSize(pMemsetParams->elementSize))
     RETURN(hipErrorInvalidValue);
 
   if (pMemsetParams->height <= 0)
@@ -2146,6 +2152,8 @@ hipError_t hipGraphMemsetNodeSetParams(hipGraphNode_t node,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  if (!isValidMemsetElementSize(pNodeParams->elementSize))
+    RETURN(hipErrorInvalidValue);
   static_cast<CHIPGraphNodeMemset *>(node)->setParams(pNodeParams);
   RETURN(hipSuccess);
   CHIP_CATCH
@@ -2157,6 +2165,8 @@ hipError_t hipGraphExecMemsetNodeSetParams(hipGraphExec_t hGraphExec,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  if (!isValidMemsetElementSize(pNodeParams->elementSize))
+    RETURN(hipErrorInvalidValue);
   static_cast<CHIPGraphNodeMemset *>(
       findExecNode(hGraphExec, node, hipGraphNodeTypeMemset))
       ->setParams(pNodeParams);
@@ -3838,6 +3848,18 @@ static inline hipError_t hipStreamSynchronizeInternal(hipStream_t Stream) {
     }
   }
 
+  // The null stream waits for all other blocking streams on the device.
+  if (ChipQueue->isDefaultLegacyQueue()) {
+    auto Dev = Backend->getActiveDevice();
+    LOCK(Dev->QueueAddRemoveMtx);
+    for (auto Q : Dev->getQueuesNoLock())
+      if (Q->getQueueFlags().isBlocking() && !Q->isEmptyQueue())
+        Q->finish();
+    auto *PT = chipstar::Device::getLivePerThreadQueue();
+    if (PT && PT->getDevice() == Dev && !PT->isEmptyQueue())
+      PT->finish();
+  }
+
   ChipQueue->finish();
   return hipSuccess;
 }
@@ -3884,6 +3906,12 @@ hipError_t hipStreamWaitEventInternal(hipStream_t Stream, hipEvent_t Event,
   if (ChipEvent->getEventStatus() == EVENT_STATUS_INIT)
     RETURN(hipSuccess);
 
+  // An opened IPC event has no local work to depend on.
+  if (ChipEvent->isIpcOpened()) {
+    ChipEvent->wait();
+    RETURN(hipSuccess);
+  }
+
   // Instead of depending on the user event directly (which might get reset),
   // extract its dependencies and depend on those instead. This way:
   // 1. User event can be reset freely without creating circular dependencies
@@ -3903,19 +3931,15 @@ hipError_t hipStreamWaitEventInternal(hipStream_t Stream, hipEvent_t Event,
 
   {
     LOCK(ChipEvent->DependsOnListMtx);
-    if (ChipEvent->getEventStatus() == EVENT_STATUS_RECORDING &&
-        ChipEvent->DependsOnList.empty()) {
-      logError("hipStreamWaitEventInternal: trying to enqueue a wait on an "
-               "event that is recording but has no dependencies",
-               (void *)ChipEvent);
-      std::abort();
-    }
-
     for (const auto &dep : ChipEvent->DependsOnList) {
       ChipEvent->isDeletedSanityCheck();
       EventsToWaitOn.push_back(dep);
     }
   }
+
+  // A failed hipEventRecord can leave a recording event with no deps.
+  if (EventsToWaitOn.empty())
+    ChipEvent->wait();
 
   auto BarrierEvent = ChipQueue->enqueueBarrier(EventsToWaitOn);
   BarrierEvent->Msg = "hipStreamWaitEvent-enqueueBarrier";
@@ -4096,8 +4120,8 @@ hipError_t hipEventRecord(hipEvent_t Event, hipStream_t Stream) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  // TODO: Why does this check fail for OpenCL but not for Level0
-  NULLCHECK(Event);
+  if (!Event)
+    RETURN(hipErrorInvalidResourceHandle);
   RETURN(hipEventRecordInternal(Event, Stream));
   CHIP_CATCH
 }
@@ -4141,7 +4165,8 @@ hipError_t hipEventElapsedTime(float *Ms, hipEvent_t Start, hipEvent_t Stop) {
   CHIPInitialize();
   if (!Ms)
     CHIPERR_LOG_AND_THROW("Ms pointer is null", hipErrorInvalidValue);
-  NULLCHECK(Start, Stop);
+  if (!Start || !Stop)
+    RETURN(hipErrorInvalidHandle);
   chipstar::Event *ChipEventStart = static_cast<chipstar::Event *>(Start);
   chipstar::Event *ChipEventStop = static_cast<chipstar::Event *>(Stop);
 
@@ -5015,18 +5040,13 @@ hipError_t hipMalloc3D(hipPitchedPtr *PitchedDevPtr, hipExtent Extent) {
   if (!PitchedDevPtr)
     RETURN(hipErrorInvalidValue);
 
-  // ERROR_IF((Extent.width == 0 || Extent.height == 0), hipErrorInvalidValue);
-
-  // Zero height arrays are allowed for 1D arrays
-  if ((Extent.width == 0) || (Extent.height == 0 && Extent.depth > 0))
-    RETURN(hipErrorInvalidValue);
-
-  size_t Pitch;
+  size_t Pitch = 0;
 
   hipError_t HipStatus = hipMallocPitch3DInternal(
       &PitchedDevPtr->ptr, &Pitch, Extent.width, Extent.height, Extent.depth);
 
-  if (Pitch == 0)
+  // Width or height so large that the pitch or the size wrapped.
+  if (Pitch == 0 && Extent.width != 0 && Extent.height != 0)
     RETURN(hipErrorInvalidValue);
 
   if (HipStatus == hipSuccess) {
@@ -5394,9 +5414,15 @@ static inline hipError_t hipMemsetInternal(void *Dst, int Value,
   Backend->getActiveDevice()->getDefaultQueue()->memFill(Dst, SizeBytes,
                                                          &CharVal, 1);
 
-  if (AllocInfo->HostPtr) {
+  if (AllocInfo->HostPtr && !AllocInfo->isMappedHostAllocation()) {
     logDebug("DevPtr {} is associated with HostPtr {}", AllocInfo->DevPtr,
              AllocInfo->HostPtr);
+    char *HostBase = static_cast<char *>(AllocInfo->HostPtr);
+    char *D = static_cast<char *>(Dst);
+    // Dst may be in the host range or the device range of the record.
+    char *HostDst = D >= HostBase && D < HostBase + AllocInfo->Size
+                        ? D
+                        : HostBase + (D - static_cast<char *>(AllocInfo->DevPtr));
     if (AllocInfo->MemoryType == hipMemoryTypeUnified) {
       logDebug("AllocInfo->MemoryType == hipMemoryTypeUnified - skipping "
                "memset on host");
@@ -5405,7 +5431,7 @@ static inline hipError_t hipMemsetInternal(void *Dst, int Value,
                "on host");
       Backend->getActiveDevice()->getDefaultQueue()->MemMap(
           AllocInfo, chipstar::Queue::MEM_MAP_TYPE::HOST_WRITE);
-      memset(AllocInfo->HostPtr, Value, SizeBytes);
+      memset(HostDst, Value, SizeBytes);
       Backend->getActiveDevice()->getDefaultQueue()->MemUnmap(AllocInfo);
     } else if (AllocInfo->MemoryType == hipMemoryTypeManaged && AllocInfo->DevPtr) {
       // For managed memory (from hipHostRegister), we need to memset both
@@ -5415,10 +5441,8 @@ static inline hipError_t hipMemsetInternal(void *Dst, int Value,
       // which case there is no device backing and only the host side exists.
       logDebug("AllocInfo->MemoryType == hipMemoryTypeManaged - executing "
                "memset on host");
-      Backend->getActiveDevice()->getDefaultQueue()->MemMap(
-          AllocInfo, chipstar::Queue::MEM_MAP_TYPE::HOST_WRITE);
-      memset(AllocInfo->HostPtr, Value, SizeBytes);
-      Backend->getActiveDevice()->getDefaultQueue()->MemUnmap(AllocInfo);
+      // No SVM map: HostPtr is host memory the caller registered.
+      memset(HostDst, Value, SizeBytes);
     } else if (AllocInfo->MemoryType == hipMemoryTypeDevice) {
       CHIPERR_LOG_AND_THROW(
           "hipMemoryTypeDevice can't have an associated HostPtr", hipErrorTbd);
@@ -6031,7 +6055,48 @@ hipError_t hipFuncGetAttribute(int *value, hipFunction_attribute attrib,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  NULLCHECK(value);
+  ERROR_IF(!hfunc, hipErrorInvalidResourceHandle);
+
+  hipFuncAttributes Attr;
+  hipError_t Res = static_cast<chipstar::Kernel *>(hfunc)->getAttributes(&Attr);
+  if (Res != hipSuccess)
+    RETURN(Res);
+  switch (attrib) {
+  case HIP_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK:
+    *value = Attr.maxThreadsPerBlock;
+    break;
+  case HIP_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES:
+    *value = Attr.sharedSizeBytes;
+    break;
+  case HIP_FUNC_ATTRIBUTE_CONST_SIZE_BYTES:
+    *value = Attr.constSizeBytes;
+    break;
+  case HIP_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES:
+    *value = Attr.localSizeBytes;
+    break;
+  case HIP_FUNC_ATTRIBUTE_NUM_REGS:
+    *value = Attr.numRegs;
+    break;
+  case HIP_FUNC_ATTRIBUTE_PTX_VERSION:
+    *value = Attr.ptxVersion;
+    break;
+  case HIP_FUNC_ATTRIBUTE_BINARY_VERSION:
+    *value = Attr.binaryVersion;
+    break;
+  case HIP_FUNC_ATTRIBUTE_CACHE_MODE_CA:
+    *value = Attr.cacheModeCA;
+    break;
+  case HIP_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES:
+    *value = Attr.maxDynamicSharedSizeBytes;
+    break;
+  case HIP_FUNC_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT:
+    *value = Attr.preferredShmemCarveout;
+    break;
+  default:
+    RETURN(hipErrorInvalidValue);
+  }
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -6585,6 +6650,9 @@ hipError_t hipExtModuleLaunchKernel(
 
   CHIP_TRY
   NULLCHECK(Kernel);
+  // A zero local size would trap on the modulo below; reject it before that.
+  if (LocalWorkSizeX == 0 || LocalWorkSizeY == 0 || LocalWorkSizeZ == 0)
+    RETURN(hipErrorInvalidValue);
   // Null checks on the KernelParams and Extra arguments are performed by
   // hipModuleLaunchKernelInternal().
   LOCK(ApiMtx);
@@ -6753,7 +6821,12 @@ extern "C" void **__hipRegisterFatBinary(const void *Data) {
   if (!ChipEnvVars.getLazyJit() && Backend) {
     logDebug("Lazy JIT disabled, compiling module now");
     const SPVModule *SMod = getSPVRegister().getSource(ModHandle);
-    Backend->getActiveDevice()->getOrCreateModule(*SMod);
+    // Keep registering; the build error is replayed at launch.
+    try {
+      Backend->getActiveDevice()->getOrCreateModule(*SMod);
+    } catch (CHIPError &Err) {
+      logWarn("Eager module build failed: {}", Err.getErrStr());
+    }
   }
 
   logDebug("Registered SPIR-V module {}, source-binary={}",
@@ -6896,14 +6969,24 @@ hipError_t hipIpcOpenEventHandle(hipEvent_t *Event,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  NULLCHECK(Event);
+  chipstar::Event *ChipEvent =
+      Backend->openIpcEvent(Backend->getActiveContext(), Handle);
+  ChipEvent->setUserEvent(true);
+  *Event = ChipEvent;
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipIpcGetEventHandle(hipIpcEventHandle_t *Handle, hipEvent_t Event) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  NULLCHECK(Handle, Event);
+  auto *ChipEvent = static_cast<chipstar::Event *>(Event);
+  if (!ChipEvent->getFlags().isInterprocess())
+    RETURN(hipErrorInvalidConfiguration);
+  ChipEvent->getIpcHandle(Handle);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -7301,7 +7384,8 @@ hipError_t hipEventRecord_spt(hipEvent_t Event, hipStream_t Stream) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Event);
+  if (!Event)
+    RETURN(hipErrorInvalidResourceHandle);
   auto Queue = Stream ? Stream : hipStreamPerThread;
   RETURN(hipEventRecordInternal(Event, Queue));
   CHIP_CATCH

@@ -132,26 +132,13 @@ EXPORT /* long */ long int __chip_mul64hi(/* long */ long int x,
 }
 
 EXPORT unsigned int __chip_sad(int x, int y, unsigned int z) {
-  unsigned int result = 0;
-  for (int i = 0; i < sizeof(int) * 8; i++) {
-    int x_bit = (x >> i) & 1;
-    int y_bit = (y >> i) & 1;
-    unsigned int diff = abs(x_bit - y_bit);
-    result += (diff << i);
-  }
-  return result + z;
+  return (x > y ? (unsigned int)x - (unsigned int)y
+                : (unsigned int)y - (unsigned int)x) + z;
 }
 
 EXPORT unsigned int __chip_usad(unsigned int x, unsigned int y,
                                 unsigned int z) {
-  unsigned int result = 0;
-  for (int i = 0; i < sizeof(unsigned int) * 8; i++) {
-    unsigned int x_bit = (x >> i) & 1;
-    unsigned int y_bit = (y >> i) & 1;
-    unsigned int diff = abs((int)x_bit - (int)y_bit);
-    result += (diff << i);
-  }
-  return result + z;
+  return (x > y ? x - y : y - x) + z;
 }
 
 // optimization tries to use llvm intrinsics here, but we don't want that
@@ -424,7 +411,7 @@ EXPORT float __chip_norm_f32(int dim, const float *a) {
 }
 
 EXPORT double __chip_norm_f64(int dim, const double *a) {
-  float r = 0;
+  double r = 0;
   while (dim--) {
     r += a[0] * a[0];
     ++a;
@@ -440,7 +427,7 @@ EXPORT float __chip_rnorm_f32(int dim, const float *a) {
     ++a;
   }
 
-  return sqrt(r);
+  return rsqrt(r);
 }
 
 EXPORT double __chip_rnorm_f64(int dim, const double *a) {
@@ -450,7 +437,7 @@ EXPORT double __chip_rnorm_f64(int dim, const double *a) {
     ++a;
   }
 
-  return sqrt(r);
+  return rsqrt(r);
 }
 
 EXPORT void __chip_sincospi_f32(float x, float *sptr, float *cptr) {
@@ -667,46 +654,6 @@ DEF_CHIP_ATOMIC2 (xor, fetch_xor)
 // __chip_atomic_xchg_i, __chip_atomic_xchg_u, __chip_atomic_xchg_l
 DEF_CHIP_ATOMIC2 (exch, exchange)
 
-#define DEF_CHIP_ATOMIC1_ORDER_SCOPE(NAME, OP, ORDER, SCOPE)                  \
-  int OVLD atomic_##OP##_explicit (volatile __generic int *, int,             \
-                                   memory_order order, memory_scope scope);   \
-  uint OVLD atomic_##OP##_explicit (volatile __generic uint *, uint,          \
-                                    memory_order order, memory_scope scope);  \
-  ulong OVLD atomic_##OP##_explicit (volatile __generic ulong *, ulong,       \
-                                     memory_order order, memory_scope scope); \
-  int __chip_atomic_##NAME##_i (DEFAULT_AS int *address)                      \
-  {                                                                           \
-    return atomic_##OP##_explicit ((volatile __generic int *)address, 1,      \
-                                   memory_order_##ORDER,                      \
-                                   memory_scope_##SCOPE);                     \
-  }                                                                           \
-  uint __chip_atomic_##NAME##_u (DEFAULT_AS uint *address)                    \
-  {                                                                           \
-    return atomic_##OP##_explicit ((volatile __generic uint *)address, 1,     \
-                                   memory_order_##ORDER,                      \
-                                   memory_scope_##SCOPE);                     \
-  }                                                                           \
-  ulong __chip_atomic_##NAME##_l (DEFAULT_AS ulong *address)                  \
-  {                                                                           \
-    return atomic_##OP##_explicit ((volatile __generic ulong *)address, 1,    \
-                                   memory_order_##ORDER,                      \
-                                   memory_scope_##SCOPE);                     \
-  }
-
-// __chip_atomic_inc_i, __chip_atomic_inc_u, __chip_atomic_inc_l
-DEF_CHIP_ATOMIC1_ORDER_SCOPE (inc, fetch_add, relaxed, device)
-
-DEF_CHIP_ATOMIC1_ORDER_SCOPE (inc_system, fetch_add, relaxed, all_svm_devices)
-
-DEF_CHIP_ATOMIC1_ORDER_SCOPE (inc_block, fetch_add, relaxed, work_group)
-
-// __chip_atomic_dec_i, __chip_atomic_dec_u, __chip_atomic_dec_l
-DEF_CHIP_ATOMIC1_ORDER_SCOPE (dec, fetch_sub, relaxed, device)
-
-DEF_CHIP_ATOMIC1_ORDER_SCOPE (dec_system, fetch_sub, relaxed, all_svm_devices)
-
-DEF_CHIP_ATOMIC1_ORDER_SCOPE (dec_block, fetch_sub, relaxed, work_group)
-
 #define DEF_CHIP_ATOMIC3_ORDER_SCOPE(NAME, OP, ORDER, SCOPE)                  \
   int __chip_atomic_##NAME##_i (DEFAULT_AS int *address, int cmp, int val)    \
   {                                                                           \
@@ -801,69 +748,51 @@ DEF_CHIP_ATOMIC2F(exch, exchange)
 /**************************************************************************************/
 /**************************************************************************************/
 
-static OVLD uint __chip_atomic_inc2_u(volatile local uint *address, uint val) {
-  uint old = *address;
-  uint r;
-  do {
-    r = old;
-    old = atom_cmpxchg(address, r, ((r >= val) ? 0 : (r + 1)));
-  } while (r != old);
+// atomicInc and atomicDec are not OpenCL atomics: each wraps around at val,
+//
+//   atomicInc: old >= val ? 0 : old + 1
+//   atomicDec: (old == 0 || old > val) ? val : old - 1
+//
+// so both are compare-exchange loops. Like DEF_CHIP_ATOMIC3_ORDER_SCOPE above,
+// the exchange is OpenCL 2.0's atomic_compare_exchange_strong_explicit, which
+// takes a memory scope and acts on a generic pointer. The cl_khr atom_cmpxchg
+// it replaces has one overload per address space, which is why atomicInc was
+// split by to_global/to_local before; a generic pointer covers both spaces and
+// the scope argument gives the device, system and block variants. A successful
+// exchange leaves `expected` holding the value read before the update, which
+// is the old value both functions return.
+//
+// The order is relaxed, as for the atomics CUDA's manual describes as "legacy":
+// they promise atomicity, not ordering, and the scope below only names the
+// set of threads the operation is atomic among. `expected` is seeded with a
+// plain read through a non-atomic pointer, the same read the cl_khr version
+// did and the one CUDA's own device implementations use.
+#define DEF_CHIP_ATOMIC_INCDEC(NAME, EXPR, SCOPE)                             \
+  uint __chip_atomic_##NAME##_u(DEFAULT_AS uint *address, uint val) {         \
+    volatile __generic atomic_uint *addr =                                    \
+        (volatile __generic atomic_uint *)address;                            \
+    uint expected = *(volatile __generic uint *)address;                      \
+    uint desired;                                                             \
+    do {                                                                      \
+      desired = (EXPR);                                                       \
+    } while (!atomic_compare_exchange_strong_explicit(                        \
+        addr, &expected, desired, memory_order_relaxed,                       \
+        memory_order_relaxed, memory_scope_##SCOPE));                         \
+    return expected;                                                          \
+  }
 
-  return r;
-}
+#define DEF_CHIP_ATOMIC_INCDEC_SCOPES(NAME, EXPR)                             \
+  DEF_CHIP_ATOMIC_INCDEC(NAME, EXPR, device)                                  \
+  DEF_CHIP_ATOMIC_INCDEC(NAME##_system, EXPR, all_svm_devices)                \
+  DEF_CHIP_ATOMIC_INCDEC(NAME##_block, EXPR, work_group)
 
-static OVLD uint __chip_atomic_dec2_u(volatile local uint *address, uint val) {
-  uint old = *address;
-  uint r;
-  do {
-    r = old;
-    old = atom_cmpxchg(address, r, (((r == 0) || (r > val)) ? val : (r - 1)));
-  } while (r != old);
+// __chip_atomic_inc_u, __chip_atomic_inc_system_u, __chip_atomic_inc_block_u
+DEF_CHIP_ATOMIC_INCDEC_SCOPES(inc, (expected >= val) ? 0 : (expected + 1))
 
-  return r;
-}
+// __chip_atomic_dec_u, __chip_atomic_dec_system_u, __chip_atomic_dec_block_u
+DEF_CHIP_ATOMIC_INCDEC_SCOPES(
+    dec, ((expected == 0) || (expected > val)) ? val : (expected - 1))
 
-static OVLD uint __chip_atomic_inc2_u(volatile global uint *address, uint val) {
-  uint old = *address;
-  uint r;
-  do {
-    r = old;
-    old = atom_cmpxchg(address, r, ((r >= val) ? 0 : (r + 1)));
-  } while (r != old);
-
-  return r;
-}
-
-static OVLD uint __chip_atomic_dec2_u(volatile global uint *address, uint val) {
-  uint old = *address;
-  uint r;
-  do {
-    r = old;
-    old = atom_cmpxchg(address, r, (((r == 0) || (r > val)) ? val : (r - 1)));
-  } while (r != old);
-
-  return r;
-}
-
-EXPORT uint __chip_atomic_inc2_u(DEFAULT_AS uint *address, uint val) {
-  volatile global uint *gi = to_global((DEFAULT_AS uint *)address);
-  if (gi)
-    return __chip_atomic_inc2_u(gi, val);
-  volatile local uint *li = to_local((DEFAULT_AS uint *)address);
-  if (li)
-    return __chip_atomic_inc2_u(li, val);
-  return 0;
-}
-
-EXPORT uint __chip_atomic_dec2_u(DEFAULT_AS uint *address, uint val) {
-  volatile global uint *gi = to_global((DEFAULT_AS uint *)address);
-  if (gi)
-    return __chip_atomic_dec2_u(gi, val);
-  volatile local uint *li = to_local((DEFAULT_AS uint *)address);
-  if (li)
-    return __chip_atomic_dec2_u(li, val);
-  return 0;
-}
 /**********************************************************************/
 
 // Use the KHR subgroup shuffles (cl_khr_subgroup_shuffle). They lower to
@@ -912,7 +841,6 @@ __SHFL(uint);
 __SHFL(long);
 __SHFL(ulong);
 __SHFL(float);
-__SHFL(double);
 
 // CUDA rule: lanes may read earlier width-segments, but a source lane in a
 // later segment returns the caller's own value. laneMask is not masked to the
@@ -932,7 +860,6 @@ __SHFL_XOR(uint);
 __SHFL_XOR(long);
 __SHFL_XOR(ulong);
 __SHFL_XOR(float);
-__SHFL_XOR(double);
 
 #define __SHFL_UP(T)                                                           \
   EXPORT OVLD T __shfl_up(T var, uint delta, int wSize) {                      \
@@ -950,7 +877,6 @@ __SHFL_UP(uint);
 __SHFL_UP(long);
 __SHFL_UP(ulong);
 __SHFL_UP(float);
-__SHFL_UP(double);
 
 #define __SHFL_DOWN(T)                                                         \
   EXPORT OVLD T __shfl_down(T var, uint delta, int wSize) {                    \
@@ -968,7 +894,28 @@ __SHFL_DOWN(uint);
 __SHFL_DOWN(long);
 __SHFL_DOWN(ulong);
 __SHFL_DOWN(float);
+#ifdef CHIP_FP64_EMU_SHUFFLE_WORKAROUND
+// WORKAROUND(CHIP-SPV/chipStar#2106, intel/compute-runtime#1036): IGC
+// fp64 emulation hangs on a double add of a sub-group shuffle, so shuffle the
+// bits as long. Remove when IGC fixes it.
+EXPORT OVLD double __shfl(double var, int srcLane, int wSize) {
+  return as_double(__shfl(as_long(var), srcLane, wSize));
+}
+EXPORT OVLD double __shfl_xor(double var, int laneMask, int wSize) {
+  return as_double(__shfl_xor(as_long(var), laneMask, wSize));
+}
+EXPORT OVLD double __shfl_up(double var, uint delta, int wSize) {
+  return as_double(__shfl_up(as_long(var), delta, wSize));
+}
+EXPORT OVLD double __shfl_down(double var, uint delta, int wSize) {
+  return as_double(__shfl_down(as_long(var), delta, wSize));
+}
+#else
+__SHFL(double);
+__SHFL_XOR(double);
+__SHFL_UP(double);
 __SHFL_DOWN(double);
+#endif
 
 // _sync shuffle variants.
 //
@@ -1050,6 +997,11 @@ __SHFL_XOR_SYNC(double);
 // The definition is linked at runtime from one of the ballot*.cl files.
 EXPORT OVLD ulong __chip_ballot(int predicate);
 
+#ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
+// Sub-group votes the Vulkan compiler lowers; sub-groups need not be 32 wide.
+EXPORT OVLD int __chip_all(int predicate);
+EXPORT OVLD int __chip_any(int predicate);
+#else
 EXPORT OVLD int __chip_all(int predicate) {
   return __chip_ballot(!predicate) == 0;
 }
@@ -1057,6 +1009,7 @@ EXPORT OVLD int __chip_all(int predicate) {
 EXPORT OVLD int __chip_any(int predicate) {
   return __chip_ballot(predicate) != 0;
 }
+#endif
 
 EXPORT OVLD ulong __chip_ballot_sync(unsigned mask, int predicate) {
   if (mask == 0) {
@@ -1096,11 +1049,16 @@ EXPORT OVLD int __chip_all_sync(unsigned mask, int predicate) {
 
 EXPORT OVLD unsigned __chip_lane_id() { return get_sub_group_local_id(); }
 
+EXPORT OVLD unsigned __chip_warp_size() { return get_max_sub_group_size(); }
+
+#ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
+EXPORT OVLD void __chip_syncwarp();
+#else
 EXPORT OVLD void __chip_syncwarp() {
-  // CUDA docs speaks only about "memory". It's not specifying that it would
-  // only flush local memory.
-  return sub_group_barrier(CLK_GLOBAL_MEM_FENCE);
+  // CUDA's __syncwarp orders both shared and global memory.
+  return sub_group_barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
 }
+#endif
 
 // Targets of the c_to_opencl.def entries whose OpenCL counterpart is not a
 // plain builtin.
@@ -1596,10 +1554,44 @@ EXPORT NOINLINE ulong __chip_float2ull_rz(float x) {
     return (ulong)max(0.0f, trunc(x));
 }
 
-// Convert float to half with round-to-nearest mode
+#ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
+// From the bits: NVIDIA folds the float-half-float round trip that libclc's
+// convert_half_rt* compares against. Away rounds an inexact |x| up.
+static _Float16 vk_cvt_f16(float x, bool Away) {
+  uint a = as_uint(x) & 0x7fffffff;
+  if (a > 0x7f800000)
+    return (_Float16)x;
+  int e = (int)(a >> 23) - 112; // the half biased exponent
+  uint m = (a & 0x7fffff) | (a >= 0x800000 ? 0x800000 : 0), t, lost;
+  if (a == 0x7f800000) {
+    t = 0x7c00;
+    lost = 0;
+  } else if (e >= 31) {
+    t = 0x7bff;
+    lost = 1;
+  } else if (e >= 1) {
+    t = ((uint)e << 10) | ((a >> 13) & 0x3ff);
+    lost = a & 0x1fff;
+  } else {
+    int sh = min(a >= 0x800000 ? 14 - e : 31, 31);
+    t = m >> sh;
+    lost = m & ((1u << sh) - 1);
+  }
+  return as_half((ushort)(((as_uint(x) >> 16) & 0x8000) |
+                          (t + (Away && lost ? 1 : 0))));
+}
+EXPORT _Float16 __ocml_cvtrtn_f16_f32(float x) {
+  return vk_cvt_f16(x, as_uint(x) >> 31);
+}
+EXPORT _Float16 __ocml_cvtrtp_f16_f32(float x) {
+  return vk_cvt_f16(x, !(as_uint(x) >> 31));
+}
+EXPORT _Float16 __ocml_cvtrtz_f16_f32(float x) { return vk_cvt_f16(x, false); }
+#else
+// Convert float to half with round-toward-negative-infinity mode
 EXPORT _Float16 __ocml_cvtrtn_f16_f32(float x) {
     _Float16 result;
-    vstore_half_rte(x, 0, (void*)&result);
+    vstore_half_rtn(x, 0, (void*)&result);
     return result;
 }
 
@@ -1616,6 +1608,8 @@ EXPORT _Float16 __ocml_cvtrtz_f16_f32(float x) {
     vstore_half_rtz(x, 0, (void*)&result);
     return result;
 }
+
+#endif
 
 // Device memory allocation functions
 extern void* __chip_malloc(unsigned int size);

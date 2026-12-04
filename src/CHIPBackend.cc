@@ -23,12 +23,36 @@
 #include "CHIPBackend.hh"
 #include "ModuleCache.hh"
 #include <atomic>
+#include <algorithm>
+#include <utility>
 
 // Definition of thread_local static member (required when not using 'inline')
-thread_local std::unique_ptr<chipstar::Queue> chipstar::Device::PerThreadDefaultQueue;
+thread_local std::unique_ptr<chipstar::Queue, chipstar::Device::ThreadQueueDeleter>
+    chipstar::Device::PerThreadDefaultQueue;
 
-// Global counter for threads that have called HIP APIs
-std::atomic<int> GlobalActiveThreads{0};
+// A thread ending at exit must not race the driver's own exit handlers: exit
+// waits for a destructor already running and later ones leak.
+void chipstar::Device::ThreadQueueDeleter::operator()(chipstar::Queue *Q) const {
+  ApiCall InFlight;
+  if (!ChipExiting)
+    delete Q;
+}
+
+// Trivially destructible, so it stays readable after PerThreadDefaultQueue's TLS
+// destructor ran. Destroyed keeps the getter from recreating the queue at exit
+// or during reinitialize (the Device ctor rearms it).
+thread_local chipstar::Device::PerThreadQueueState
+    chipstar::Device::PerThreadState =
+        chipstar::Device::PerThreadQueueState::NotCreated;
+
+chipstar::Queue *chipstar::Device::getLivePerThreadQueue() {
+  return PerThreadState == PerThreadQueueState::Live
+             ? PerThreadDefaultQueue.get()
+             : nullptr;
+}
+
+std::atomic<bool> ChipExiting{false};
+std::atomic<int> ChipCallsInFlight{0};
 
 /// Queue a kernel for retrieving information about the device variable.
 static void queueKernel(chipstar::Queue *Q, chipstar::Kernel *K,
@@ -658,7 +682,6 @@ chipstar::Kernel::Kernel(std::string HostFName, SPVFuncInfo *FuncInfo)
 chipstar::Kernel::~Kernel() {};
 std::string chipstar::Kernel::getName() { return HostFName_; }
 const void *chipstar::Kernel::getHostPtr() { return HostFPtr_; }
-const void *chipstar::Kernel::getDevPtr() { return DevFPtr_; }
 
 SPVFuncInfo *chipstar::Kernel::getFuncInfo() { return FuncInfo_; }
 
@@ -668,7 +691,6 @@ void chipstar::Kernel::setName(std::string HostFName) {
 void chipstar::Kernel::setHostPtr(const void *HostFPtr) {
   HostFPtr_ = HostFPtr;
 }
-void chipstar::Kernel::setDevPtr(const void *DevFPtr) { DevFPtr_ = DevFPtr; }
 
 // chipstar::ArgSpillBuffer
 //*****************************************************************************
@@ -727,6 +749,7 @@ chipstar::Device::Device(chipstar::Context *Ctx, int DeviceIdx)
     : Ctx_(Ctx), Idx_(DeviceIdx) {
   LegacyDefaultQueue = nullptr;
   PerThreadDefaultQueue = nullptr;
+  PerThreadState = PerThreadQueueState::NotCreated;
   // Avoid indeterminate values.
   std::memset(&HipDeviceProps_, 0, sizeof(HipDeviceProps_));
 }
@@ -741,6 +764,7 @@ chipstar::Device::~Device() {
     for (auto *Queue : UserQueues_)
       delete Queue;
     UserQueues_.clear();
+    UserQueueSet_.clear();
 
     delete LegacyDefaultQueue;
     LegacyDefaultQueue = nullptr;
@@ -786,17 +810,16 @@ chipstar::Queue *chipstar::Device::getPerThreadDefaultQueue() {
 }
 
 chipstar::Queue *chipstar::Device::getPerThreadDefaultQueueNoLock() {
-  thread_local static std::once_flag PerThreadQueueFlag;
-  std::call_once(PerThreadQueueFlag, [this]() {
+  if (PerThreadState == PerThreadQueueState::NotCreated) {
     logDebug("PerThreadDefaultQueue is null.. Creating a new queue.");
-    PerThreadDefaultQueue =
-        std::unique_ptr<chipstar::Queue>(::Backend->createCHIPQueue(this));
+    PerThreadDefaultQueue.reset(::Backend->createCHIPQueue(this));
     PerThreadDefaultQueue->setDefaultPerThreadQueue(true);
     PerThreadStreamUsed_ = true;
     PerThreadDefaultQueue.get()->PerThreadQueueForDevice = this;
-  });
+    PerThreadState = PerThreadQueueState::Live;
+  }
 
-  return PerThreadDefaultQueue.get();
+  return getLivePerThreadQueue();
 }
 
 std::vector<chipstar::Kernel *> chipstar::Device::getKernels() {
@@ -1206,9 +1229,9 @@ void chipstar::Device::eraseModule(chipstar::Module *Module) {
 void chipstar::Device::addQueue(chipstar::Queue *ChipQueue) {
   logDebug("{} Device::addQueue({})", (void *)this, (void *)ChipQueue);
 
-  auto QueueFound =
-      std::find(UserQueues_.begin(), UserQueues_.end(), ChipQueue);
-  if (QueueFound == UserQueues_.end()) {
+  auto QueueFound = UserQueueSet_.find(ChipQueue);
+  if (QueueFound == UserQueueSet_.end()) {
+    UserQueueSet_.insert(ChipQueue);
     UserQueues_.push_back(ChipQueue);
   } else {
     CHIPERR_LOG_AND_THROW("Tried to add a queue to the backend which was "
@@ -1287,15 +1310,15 @@ bool chipstar::Device::removeQueue(chipstar::Queue *ChipQueue) {
   LOCK(DeviceMtx) // reading chipstar::Device::UserQueues_
 
   // Remove from device queue list
-  auto FoundQueue =
-      std::find(UserQueues_.begin(), UserQueues_.end(), ChipQueue);
-  if (FoundQueue == UserQueues_.end()) {
+  auto FoundQueue = UserQueueSet_.find(ChipQueue);
+  if (FoundQueue == UserQueueSet_.end()) {
     std::string Msg =
         "Tried to remove a queue for a device but the queue was not found in "
         "device queue list";
     CHIPERR_LOG_AND_THROW(Msg, hipErrorUnknown);
   }
-  UserQueues_.erase(FoundQueue);
+  UserQueueSet_.erase(FoundQueue);
+  UserQueues_.erase(std::find(UserQueues_.begin(), UserQueues_.end(), ChipQueue));
 
   delete ChipQueue;
   return true;
@@ -1368,15 +1391,6 @@ void chipstar::Device::invalidateDeviceVariables() {
     Kv.second->invalidateDeviceVariablesNoLock();
 }
 
-void chipstar::Device::deallocateDeviceVariables() {
-  // chipstar::Device::SrcModToCompiledMod_
-  // chipstar::Module::deallocateDeviceVariablesNoLock()
-  LOCK(DeviceVarMtx); // chipstar::Device::SrcModToCompiledMod_
-  logTrace("Deallocate storage for device variables.");
-  for (auto &Kv : SrcModToCompiledMod_)
-    Kv.second->deallocateDeviceVariablesNoLock(this);
-}
-
 /// Get compiled module associated with the host pointer 'Ptr'. Return
 /// nullptr if 'Ptr' is not associated with any module.
 chipstar::Module *chipstar::Device::getOrCreateModule(HostPtr Ptr) {
@@ -1393,6 +1407,14 @@ chipstar::Module *chipstar::Device::getOrCreateModule(HostPtr Ptr) {
 
   // Found the source module, now compile it.
   auto *Mod = getOrCreateModule(*SrcMod);
+
+  // Before binding: a bound kernel takes the early return on later launches.
+  for (const auto &Info : SrcMod->Kernels)
+    if (!Mod->hasKernel(Info.Name))
+      CHIPERR_LOG_AND_THROW(
+          "Module lacks kernel of the source module (unresolved device "
+          "function?): " + Info.Name,
+          hipErrorSharedObjectInitFailed);
 
   // Bind host pointers to their backend counterparts.
   for (const auto &Info : SrcMod->Kernels) {
@@ -1487,8 +1509,7 @@ chipstar::Module *chipstar::Device::getOrCreateModule(const SPVModule &SrcMod) {
   // compile() runs with DeviceVarMtx released. It enters the backend compiler,
   // which is free to block, throw, or terminate the process:
   // SPIRV-LLVM-Translator calls exit() from inside clBuildProgram on a module
-  // it rejects, and the atexit path that runs then takes DeviceVarMtx again in
-  // deallocateDeviceVariables() on this same thread.
+  // it rejects, and the atexit path then runs on this same thread.
   auto start = std::chrono::high_resolution_clock::now();
   chipstar::Module *Module = nullptr;
   try {
@@ -1578,10 +1599,18 @@ void *chipstar::Context::allocate(size_t Size, size_t Alignment,
 
   assert(ChipDev->AllocTracker &&
          "chipstar::AllocationTracker was not created!");
-  if (!ChipDev->AllocTracker->reserveMem(Size))
+  bool Charged =
+      MemType != hipMemoryTypeHost || ChipDev->hostAllocUsesGlobalMem();
+  if (Charged && !ChipDev->AllocTracker->reserveMem(Size))
     return nullptr;
-  AllocatedPtr = allocateImpl(Size, Alignment, MemType);
-  if (AllocatedPtr == nullptr)
+  try {
+    AllocatedPtr = allocateImpl(Size, Alignment, MemType);
+  } catch (...) {
+    if (Charged)
+      ChipDev->AllocTracker->releaseMemReservation(Size);
+    throw;
+  }
+  if (AllocatedPtr == nullptr && Charged)
     ChipDev->AllocTracker->releaseMemReservation(Size);
 
   ChipDev->AllocTracker->recordAllocation(
@@ -1634,14 +1663,16 @@ hipError_t chipstar::Context::free(void *Ptr) {
     return hipErrorInvalidValue;
 
   // Save the fields we need before eraseRecord() deletes AllocInfo.
-  bool HasDevPtr = AllocInfo->DevPtr != nullptr;
+  bool Charged = AllocInfo->DevPtr &&
+                 (AllocInfo->MemoryType != hipMemoryTypeHost ||
+                  ChipDev->hostAllocUsesGlobalMem());
   size_t AllocSize = AllocInfo->Size;
   bool IsHostNonMapped = (AllocInfo->MemoryType == hipMemoryTypeHost &&
                           AllocInfo->HostPtr &&
                           AllocInfo->HostPtr != AllocInfo->DevPtr);
   void *HostPtrToFree = AllocInfo->HostPtr;
 
-  if (HasDevPtr)
+  if (Charged)
     ChipDev->AllocTracker->releaseMemReservation(AllocSize);
 
   // Erase the record BEFORE freeing the underlying memory.  Freeing first
@@ -1673,10 +1704,8 @@ chipstar::Backend::Backend() {
 
 chipstar::Backend::~Backend() {
   logDebug("Backend Destructor. Deleting all pointers.");
-  for (auto &Ctx : ChipContexts) {
-    ::Backend->removeContext(Ctx);
+  for (auto *Ctx : std::exchange(ChipContexts, {}))
     delete Ctx;
-  }
 }
 
 void chipstar::Backend::trackEvent(
@@ -1691,65 +1720,6 @@ void chipstar::Backend::trackEvent(
   Event->markTracked();
 }
 
-void chipstar::Backend::waitForThreadExit() {
-  // Check if any threads called HIP APIs
-  usleep(100000);
-  int activeThreads = GlobalActiveThreads.load(std::memory_order_relaxed);
-
-  if (activeThreads <= 1) {
-    // Only main thread or no threads called HIP APIs
-    logDebug("waitForThreadExit: No additional threads detected (count: {})",
-             activeThreads);
-    return;
-  }
-
-  // Wait for threads to exit by polling the counter
-  logDebug("waitForThreadExit: Waiting for {} threads to exit",
-           activeThreads - 1);
-
-  for (int i = 0; i < 50; i++) { // Max 5 seconds
-#ifdef __APPLE__
-    sched_yield();
-#else
-    pthread_yield();
-#endif
-    usleep(100000); // 100ms per iteration
-
-    activeThreads = GlobalActiveThreads.load(std::memory_order_relaxed);
-    if (activeThreads <= 1) {
-      logDebug("waitForThreadExit: All threads exited (count: {})",
-               activeThreads);
-      return;
-    }
-  }
-
-  logWarn(
-      "waitForThreadExit: Timeout waiting for threads to exit (remaining: {})",
-      activeThreads - 1);
-
-  // Cleanup all queues
-  {
-    LOCK(::Backend->BackendMtx); // prevent devices from being destrpyed
-    LOCK(::Backend->EventsMtx);  // CHIPBackend::Events
-    for (auto Dev : ::Backend->getDevices()) {
-      LOCK(Dev->QueueAddRemoveMtx);
-      int NumQueues = Dev->getQueuesNoLock().size();
-      if (NumQueues) {
-        logWarn("Not all user created streams have been destoyed... Queues "
-                "remaining: {}",
-                NumQueues);
-        logWarn("Make sure to call hipStreamDestroy() for all queues that have "
-                "been created via hipStreamCreate()");
-        logWarn("Removing user-created streams without calling a destructor");
-      }
-      for (auto &Queue : Dev->getQueuesNoLock()) {
-        logDebug("Destroying queue {}", (void *)Queue);
-        Queue->finishWithoutEventsMtx();
-        Dev->removeQueue(Queue);
-      }
-    }
-  }
-}
 void chipstar::Backend::initialize() {
   // Bracket backend init with loaded-library snapshots: this is the window
   // in which the runtime driver loads its device compiler (NEO dlopens
@@ -1796,6 +1766,16 @@ chipstar::Context *chipstar::Backend::getActiveContext() {
   return ChipCtxStack.top();
 };
 
+void chipstar::Backend::stopAtExit() {
+  failsFastAtExit() = true;
+  ChipExiting = true;
+  // Calls already past the check; 60 s bounds one that cannot return.
+  for (int I = 0; I < 60000 && ChipCallsInFlight > ApiCall::depth(); I++)
+    usleep(1000);
+  if (EventMonitor_)
+    EventMonitor_->stop();
+}
+
 chipstar::Device *chipstar::Backend::getActiveDevice() {
   if (!::Backend) {
     CHIPERR_LOG_AND_THROW("Backend not initialized",
@@ -1815,14 +1795,6 @@ std::vector<chipstar::Device *> chipstar::Backend::getDevices() {
 }
 
 size_t chipstar::Backend::getNumDevices() { return ChipContexts.size(); }
-
-void chipstar::Backend::removeContext(chipstar::Context *ChipContext) {
-  auto ContextFound =
-      std::find(ChipContexts.begin(), ChipContexts.end(), ChipContext);
-  if (ContextFound != ChipContexts.end()) {
-    ChipContexts.erase(ContextFound);
-  }
-}
 
 void chipstar::Backend::addContext(chipstar::Context *ChipContext) {
   ChipContexts.push_back(ChipContext);
@@ -1968,22 +1940,15 @@ chipstar::Queue *chipstar::Backend::findQueue(chipstar::Queue *ChipQueue) {
   } else if (ChipQueue == nullptr) {
     return Dev->getDefaultQueue();
   }
-  std::vector<chipstar::Queue *> AllQueues;
-  if (Dev->isPerThreadStreamUsedNoLock())
-    AllQueues.push_back(Dev->getPerThreadDefaultQueueNoLock());
-  AllQueues.push_back(Dev->getLegacyDefaultQueue());
-
-  for (auto &Dev : Dev->getQueuesNoLock()) {
-    AllQueues.push_back(Dev);
-  }
-
-  auto QueueFound = std::find(AllQueues.begin(), AllQueues.end(), ChipQueue);
-  if (QueueFound == AllQueues.end())
+  if (ChipQueue == Dev->getLegacyDefaultQueue()) return Dev->getLegacyDefaultQueue();
+  if (Dev->isPerThreadStreamUsedNoLock() && ChipQueue == Dev->getPerThreadDefaultQueueNoLock()) return Dev->getPerThreadDefaultQueueNoLock();
+  
+  if (!Dev->hasUserQueue(ChipQueue))
     CHIPERR_LOG_AND_THROW("Backend::findQueue() was given a non-nullptr "
                           "queue but this queue "
                           "was not found among the backend queues.",
                           hipErrorContextIsDestroyed);
-  return *QueueFound;
+  return ChipQueue;
 }
 
 // Queue
@@ -1998,7 +1963,10 @@ chipstar::Queue::Queue(chipstar::Device *ChipDevice, chipstar::QueueFlags Flags,
 chipstar::Queue::Queue(chipstar::Device *ChipDevice, chipstar::QueueFlags Flags)
     : Queue(ChipDevice, Flags, 0) {};
 
-chipstar::Queue::~Queue() {};
+chipstar::Queue::~Queue() {
+  if (isDefaultPerThreadQueue())
+    Device::PerThreadState = Device::PerThreadQueueState::Destroyed;
+}
 
 static void unmapHostAlloc(chipstar::Queue *Q, chipstar::AllocationInfo *AI) {
   if (AI && AI->isMappedHostAllocation())
@@ -2109,10 +2077,13 @@ void chipstar::Queue::memCopyAsync2D(void *Dst, size_t DPitch, const void *Src,
 
 void chipstar::Queue::memFill(void *Dst, size_t Size, const void *Pattern,
                               size_t PatternSize) {
+  auto *AllocInfo = getDevice()->AllocTracker->getAllocInfo(Dst);
+  unmapHostAlloc(this, AllocInfo);
   {
     std::shared_ptr<chipstar::Event> ChipEvent =
         memFillAsyncImpl(Dst, Size, Pattern, PatternSize);
     ChipEvent->Msg = "memFill";
+    mapHostAlloc(this, AllocInfo);
     this->finish();
   }
   return;
@@ -2289,7 +2260,8 @@ chipstar::Queue::RegisteredVarCopy(chipstar::ExecItem *ExecItem,
 
   auto PreKernel = ExecState == MANAGED_MEM_STATE::PRE_KERNEL;
   std::vector<std::shared_ptr<chipstar::Event>> CopyEvents;
-  auto ArgVisitor = [&](const chipstar::AllocationInfo &AllocInfo) -> void {
+
+  auto SyncAllocation = [&](const chipstar::AllocationInfo &AllocInfo) -> void {
     if (AllocInfo.isMappedHostAllocation()) {
       logDebug("Sync host memory {} ({})", AllocInfo.HostPtr,
                (PreKernel ? "Unmap" : "Map"));
@@ -2302,33 +2274,6 @@ chipstar::Queue::RegisteredVarCopy(chipstar::ExecItem *ExecItem,
                // hipHostGetDevicePointer was never called, meaning no device
                // backing exists yet and there is nothing to sync.
                AllocInfo.MemoryType == hipMemoryTypeManaged) {
-      // If the module has no indirect global buffer accesses, only sync
-      // allocations whose DevPtr is explicitly passed as a kernel argument.
-      const SPVModuleInfo &ModInfo = ExecItem->getKernel()->getModule()->getInfo();
-      if (ModInfo.HasNoIGBAs) {
-        bool IsKernelArg = false;
-        const auto &FuncInfo = *ExecItem->getKernel()->getFuncInfo();
-        void *DevBegin = AllocInfo.DevPtr;
-        void *DevEnd = static_cast<char *>(AllocInfo.DevPtr) + AllocInfo.Size;
-        FuncInfo.visitKernelArgs(ExecItem->getArgs(),
-                                 [&](const SPVFuncInfo::KernelArg &Arg) {
-                                   if (Arg.Kind == SPVTypeKind::Pointer &&
-                                       !Arg.isWorkgroupPtr()) {
-                                     void *PtrVal = *static_cast<void **>(
-                                         const_cast<void *>(Arg.Data));
-                                     // The argument may point anywhere inside
-                                     // the allocation, e.g. the device pointer
-                                     // of an interior host pointer.
-                                     if (PtrVal >= DevBegin && PtrVal < DevEnd)
-                                       IsKernelArg = true;
-                                   }
-                                 });
-        if (!IsKernelArg) {
-          logDebug("Skipping sync of managed memory {} - not a kernel arg",
-                   AllocInfo.DevPtr);
-          return;
-        }
-      }
       void *Src = PreKernel ? AllocInfo.HostPtr : AllocInfo.DevPtr;
       void *Dst = PreKernel ? AllocInfo.DevPtr : AllocInfo.HostPtr;
       logDebug("Sync managed memory {} -> {} ({})", Src, Dst,
@@ -2338,7 +2283,38 @@ chipstar::Queue::RegisteredVarCopy(chipstar::ExecItem *ExecItem,
           PreKernel ? hipMemcpyHostToDevice : hipMemcpyDeviceToHost));
     }
   };
-  AllocTracker->visitAllocations(ArgVisitor);
+
+  // handle the cases where we need to sync host to device (and vice versa)
+  // (for mapped and managed memory.)
+  // HasNoIGBAs=true means no indirect global buffer accesses.
+  // if it is true, then we only need to check if the kernel arguments
+  // match any mapped or managed host memory. if so, we sync them.
+  // if it is false, we sync all mapped or managed host memory.
+  const SPVModuleInfo &ModInfo = ExecItem->getKernel()->getModule()->getInfo();
+  if (ModInfo.HasNoIGBAs) {
+    std::vector<chipstar::AllocationInfo *> KernelPtrAllocs;
+    const auto &FuncInfo = *ExecItem->getKernel()->getFuncInfo();
+    FuncInfo.visitKernelArgs(
+        ExecItem->getArgs(), [&](const SPVFuncInfo::KernelArg &Arg) {
+          if (Arg.Kind == SPVTypeKind::Pointer && !Arg.isWorkgroupPtr())
+            KernelPtrAllocs.push_back(AllocTracker->getAllocInfo(
+                *static_cast<void **>(const_cast<void *>(Arg.Data))));
+        });
+    // sorting and removing duplicates to avoid syncing the same allocation
+    // (e.g. from different pointers pointing to same alloc)
+    std::sort(KernelPtrAllocs.begin(), KernelPtrAllocs.end());
+    KernelPtrAllocs.erase(
+        std::unique(KernelPtrAllocs.begin(), KernelPtrAllocs.end()),
+        KernelPtrAllocs.end());
+    for (auto *AllocInfo : KernelPtrAllocs)
+      if (AllocInfo)
+        SyncAllocation(*AllocInfo);
+
+  } else {
+    // ModInfo.HasNoIGBAs is false so the kernel may reach memory it was never
+    // passed
+    AllocTracker->visitAllocations(SyncAllocation);
+  }
 
   if (CopyEvents.empty())
     return nullptr;

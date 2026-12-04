@@ -97,7 +97,12 @@ set(RUNTIME_TESTS_MANUAL
   TestDeviceAbortStderr.hip       # SIGABRT death + stderr checked by a driver script
   TestEnvVars.hip                 # driven by ../run_testenvvars.sh, not by ctest
   TestFix1393ExitDuringModuleBuild.hip # run under an interposer by a driver script
+  TestFix1962PooledResidencyEviction.hip # guarded on LevelZero_LIBRARY
+  TestFix2282ReinitPerThreadQueue.hip # guarded on LevelZero_LIBRARY
+  TestFix315PlatformOutOfRange.hip # run under env -u CHIP_DEVICE_TYPE, registered below
   TestFix1604ClFlushErrorMap.hip  # run under an interposer by a driver script
+  TestFix2008ClSetEventCallbackErrorMap.hip # links an interposer
+  TestFix2362CoarseMapHostPointer.hip # links an interposer
   TestFix1543SwitchModeEventLeak.hip # run under an interposer by a driver script
   TestFixFunctionLocalStaticDeviceVar.hip # multi-TU, second TU under inputs/
   TestFix1601ExtractorMultiTUDoubles.hip # multi-TU, compiled by its .bash, not a test
@@ -106,6 +111,7 @@ set(RUNTIME_TESTS_MANUAL
   TestFix1600ExtractorArgvBoundaries.hip # compiled by TestFix1600ExtractorArgvBoundaries.bash, not a test
   TestFix1693StringTableOffset.hip # needs program-scope globals, registered below
   TestFix1703ByteOffsetTable.hip # needs program-scope globals, registered below
+  TestFix2269BackendDtorDeleteOnce.cpp # host-only, built without -xhip so no real backend starts
 
   TestFixVolatileLoadLowering.hip # compiled by TestFixVolatileLoadLoweringSPIRV.bash, not a test
   TestFixKokkosUnorderedMapInsert.hip # reference idiom only, see the comment below
@@ -119,6 +125,71 @@ file(GLOB RUNTIME_TEST_SOURCES CONFIGURE_DEPENDS
   ${CMAKE_CURRENT_SOURCE_DIR}/Test*.hip
   ${CMAKE_CURRENT_SOURCE_DIR}/Test*.cpp)
 list(REMOVE_ITEM RUNTIME_TEST_SOURCES ${RUNTIME_TESTS_MANUAL})
+# Vulkan compute has no function pointers, no numeric __shared__ addresses
+# and no pointers made from integers.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestIndirectCall.hip
+    TestDeviceVirtualDispatch.hip TestFix1691SharedAddrLocalInit.hip
+    TestSubwordAtomics.hip TestAlignAttrRuntime.hip
+    TestNegativeHasNoIGBAs2.hip TestFixRuntimeWarpSize.hip)
+endif()
+# The interposers rely on ELF symbol interposition, so native Vulkan on ELF only.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV OR APPLE)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2263VulkanCallbackTeardownHang.hip)
+endif()
+# Native Vulkan only: its lowering of division.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFloatDivisionRounding.hip)
+  # Exhausts the native Vulkan command buffer ring from a stream callback.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2313VulkanCallbackManySubmits.hip)
+  # Native Vulkan only: it exercises that queue's waits on submitted work.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2364VulkanCallbackWaits.hip
+    TestFix2348VulkanCallbackBlockingCalls.hip)
+  # Fills the native Vulkan command buffer ring while a stream callback gates it.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2349VulkanFullRingCallback.hip)
+  # Native Vulkan only: that queue's cross-stream wait on an event.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2379VulkanWaitEventCallback.hip)
+  # Native Vulkan only: that backend marks floating-point arithmetic exact.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFloatNoRearrange.hip)
+  # Native Vulkan only: its lowering of pointer parameters.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanVolatilePointerParam.hip)
+  # Native Vulkan only: its atomic helper lowering.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2412VulkanSharedScalarAtomic.hip
+    TestVulkanLocalMemory.hip)
+endif()
+# Vulkan compute has no texture support.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2567ByvalTextureFields.hip)
+endif()
+# Warp votes link the device library, and Mali's clLinkProgram fails (-59).
+if(CHIP_MALI_GPU_WORKAROUNDS)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestWarpVotePartialWarp.hip)
+endif()
+# Need what rusticl/radeonsi, the target of program-scope globals OFF, lacks:
+# a generic address space (a run-time __shared__-or-global pointer faults,
+# chipStar#1807), fp64, and for TestPointerSelection program-scope globals.
+if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS AND NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestPointerSelection.hip
+    TestSharedFloatAtomicAdd.hip)
+endif()
+# Native Vulkan only: its lowering of shared float atomics.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES
+    TestFix2563VulkanContendedSharedFloatAtomic.hip
+    TestFix2467VulkanAggregatedFloatAtomicAdd.hip)
+endif()
+# Native Vulkan only: its lowering of pointers stored in shared memory.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedPointerSlots.hip)
+endif()
+# Native Vulkan only: its retyping of private struct arrays.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPrivateStructArray.hip)
+  # Its buffer for large private arrays.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPrivateArraySlices.hip)
+  # Its first, timed slice of a launch; minutes on a CPU device.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSlowKernelSlices.hip)
+endif()
 list(SORT RUNTIME_TEST_SOURCES)
 # Registered per mode below, not by the glob.
 list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix1508VolatileGlobalStaleness.hip)
@@ -126,6 +197,60 @@ list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix1508VolatileGlobalStaleness.hip)
 foreach(RUNTIME_TEST_SOURCE IN LISTS RUNTIME_TEST_SOURCES)
   add_hip_runtime_test(${RUNTIME_TEST_SOURCE})
 endforeach()
+# Built without deviceInternal: a fat binary would start a real backend before main.
+add_executable(TestFix2269BackendDtorDeleteOnce TestFix2269BackendDtorDeleteOnce.cpp)
+target_link_libraries(TestFix2269BackendDtorDeleteOnce CHIP)
+target_include_directories(TestFix2269BackendDtorDeleteOnce
+  PRIVATE $<TARGET_PROPERTY:CHIP,INCLUDE_DIRECTORIES>)
+add_test(NAME TestFix2269BackendDtorDeleteOnce COMMAND TestFix2269BackendDtorDeleteOnce)
+set_tests_properties(TestFix2269BackendDtorDeleteOnce PROPERTIES
+  PASS_REGULAR_EXPRESSION "PASS" FAIL_REGULAR_EXPRESSION "FAIL")
+# The fold to sitofp i1 that #1891 miscompiles only happens with optimization.
+target_compile_options(TestFix1891SitofpBool PRIVATE -O2)
+# Exports its vkQueueSubmit interposer so libCHIP binds to it.
+set_target_properties(TestFix2335VulkanRecordMarkerFail PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2335VulkanRecordMarkerFail ${CMAKE_DL_LIBS})
+# Exports its vkBeginCommandBuffer/vkQueueWaitIdle interposers so libCHIP binds to them.
+set_target_properties(TestFix2344VulkanPrintfReplay PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2344VulkanPrintfReplay ${CMAKE_DL_LIBS})
+# Exports its vkBeginCommandBuffer/vkQueueWaitIdle interposers so libCHIP binds to them.
+set_target_properties(TestFix2333VulkanDrainThrow PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2333VulkanDrainThrow ${CMAKE_DL_LIBS})
+# Exports its vkQueueSubmit, vkEndCommandBuffer and query pool interposers so libCHIP binds to them.
+set_target_properties(TestFix2334VulkanFailedRecordSlot PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2334VulkanFailedRecordSlot ${CMAKE_DL_LIBS})
+# Exports its vkCreatePipelineCache interposers so libCHIP binds to them.
+set_target_properties(TestFix2164VulkanFailedModuleLeak PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2164VulkanFailedModuleLeak ${CMAKE_DL_LIBS})
+# Exports its clFinish interposer so libCHIP binds to it.
+set_target_properties(TestFix2243OpenCLExitFinishError PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2243OpenCLExitFinishError ${CMAKE_DL_LIBS})
+# The verdict must be the exit code: PASS would print before teardown.
+set_tests_properties(TestFix2243OpenCLExitFinishError PROPERTIES PASS_REGULAR_EXPRESSION "")
+# Exports its vkQueueSubmit interposer so libCHIP binds to it.
+set_target_properties(TestFix2273VulkanFailedSubmitTimeline PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2273VulkanFailedSubmitTimeline ${CMAKE_DL_LIBS})
+set_target_properties(TestFix2257VulkanOrphanedStaging PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2257VulkanOrphanedStaging ${CMAKE_DL_LIBS})
+if(CHIP_USE_NATIVE_VULKAN_SPIRV AND NOT APPLE)
+  set_target_properties(TestFix2263VulkanCallbackTeardownHang PROPERTIES ENABLE_EXPORTS ON)
+  target_link_libraries(TestFix2263VulkanCallbackTeardownHang ${CMAKE_DL_LIBS})
+endif()
+# Exports its vkGetFenceStatus interposers so libCHIP binds to them.
+set_target_properties(TestFix2214VulkanMonitorHardError PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2214VulkanMonitorHardError ${CMAKE_DL_LIBS})
+# Exports its zeCommandQueueSynchronize interposers so libCHIP binds to them.
+set_target_properties(TestFix2244Level0SyncErrorTable PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2244Level0SyncErrorTable ${CMAKE_DL_LIBS})
+# Makes IGC compile the test's unpinned kernel at SIMD16; ignored elsewhere.
+# Lazy JIT lets the test skip before PoCL compiles its indirect call.
+if(TEST TestFixRuntimeWarpSize)
+  set_tests_properties(TestFixRuntimeWarpSize PROPERTIES
+    ENVIRONMENT "IGC_ForceOCLSIMDWidth=16;CHIP_LAZY_JIT=1")
+endif()
+# Allocates over 8 GiB, so it must not run beside other tests.
+set_tests_properties(TestFix2312Memset3DSlicePitchTruncation PROPERTIES
+  ENVIRONMENT "CHIP_UNRESTRICTED_ALLOC_SIZE=1" RUN_SERIAL TRUE)
 
 # The staleness probe needs several work-groups to make progress against each
 # other and skips on a device that cannot run it, for instance where Mesa
@@ -147,6 +272,12 @@ endif()
 set_tests_properties(TestFix1524GetEdgesCapacity PROPERTIES
   ENVIRONMENT "MALLOC_CHECK_=3")
 
+# The eager JIT build error must be replayed at launch.
+set_tests_properties(TestFix2025EagerJitBuildError PROPERTIES
+  ENVIRONMENT "CHIP_LAZY_JIT=0" FAIL_REGULAR_EXPRESSION "")
+set_tests_properties(TestFix2026MissingKernelEagerJit PROPERTIES
+  ENVIRONMENT "CHIP_LAZY_JIT=0")
+
 # Names that the Test* glob does not match.
 add_hip_runtime_test(RegressionTest302.hip)
 add_hip_runtime_test(host-math-funcs.hip)
@@ -159,9 +290,14 @@ endif()
 if(OpenCL_LIBRARY) # Depends on OpenCL
   add_hip_runtime_test(TestBufferDevAddr.hip)
 endif()
+if(LevelZero_LIBRARY) # Depends on Level Zero
+  add_hip_runtime_test(TestFix1962PooledResidencyEviction.hip)
+  add_hip_runtime_test(TestFix2282ReinitPerThreadQueue.hip)
+endif()
 # String literals are initialized program-scope globals, which rusticl/Mesa
-# rejects ("Initializer for CrossWorkgroup variable not yet supported").
-if(CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
+# rejects ("Initializer for CrossWorkgroup variable not yet supported"), and
+# native Vulkan has no numeric addresses for constant data.
+if(CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS AND NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_hip_runtime_test(TestFix1693StringTableOffset.hip)
   add_hip_runtime_test(TestFix1703ByteOffsetTable.hip)
 endif()
@@ -179,7 +315,10 @@ find_program(
   NAMES clang-offload-bundler-${LLVM_VERSION_MAJOR} clang-offload-bundler
   PATHS ${HIP_CLANG_PATH})
 if(SPIRV_DIS AND (NOT USE_NEW_OFFLOAD_DRIVER OR CLANG_OFFLOAD_BUNDLER))
-  add_shell_test(TestBoolKernelParamSPIRV.bash)
+  # Inspects OpenCL-flavored (OpEntryPoint Kernel) SPIR-V.
+  if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+    add_shell_test(TestBoolKernelParamSPIRV.bash)
+  endif()
 endif()
 
 # The runtime's stderr must stay NUL-free at CHIP_LOGLEVEL=info (the Level
@@ -233,7 +372,15 @@ add_shell_test(TestFix1592ExtractorExitStatus.bash)
 add_shell_test(TestFix1600ExtractorArgvBoundaries.bash)
 
 # --validate and -o must handle a module of any SPIR-V version (#1696).
-add_shell_test(TestFix1696ExtractorSpirvVersion.bash)
+# Validates the extracted module against the OpenCL environment.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestFix1696ExtractorSpirvVersion.bash)
+endif()
+
+# They must also exit 0 when the module uses fp64 (#1770).
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestFix1770ExtractorFp64ExitStatus.bash)
+endif()
 
 # The two volatile reproducers above are deliberately not registered as ctests:
 # both PASS on a chipStar built without HipLowerVolatileAccessesPass, so neither
@@ -252,7 +399,10 @@ add_shell_test(TestFix1696ExtractorSpirvVersion.bash)
 # otherwise), in whichever of the two forms this build selected. Inspects the
 # lowered device bitcode of TestFixVolatileLoadLowering.hip, and the SPIR-V
 # module when spirv-dis exists.
-add_shell_test(TestFixVolatileLoadLoweringSPIRV.bash)
+# Inspects the OpenCL-path *-lower.bc, absent on the native Vulkan build.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestFixVolatileLoadLoweringSPIRV.bash)
+endif()
 
 # The SPIR-V check above proves what chipStar emits; this one proves what the
 # consumer generates from it. IGC discards a cache hint when it widens adjacent
@@ -304,6 +454,25 @@ set_tests_properties(TestFixStdCmathFloatLibcalls PROPERTIES
   ENVIRONMENT "CHIP_LOGLEVEL=warn"
   FAIL_REGULAR_EXPRESSION "FAIL;Missing definition for")
 
+# CHIP_DEVICE_TYPE must be unset: combined with CHIP_PLATFORM it aborts before main.
+set_source_files_properties(TestFix315PlatformOutOfRange.hip PROPERTIES LANGUAGE CXX)
+add_executable(TestFix315PlatformOutOfRange TestFix315PlatformOutOfRange.hip)
+target_link_libraries(TestFix315PlatformOutOfRange CHIP deviceInternal)
+add_test(NAME TestFix315PlatformOutOfRange
+  COMMAND env -u CHIP_DEVICE_TYPE CHIP_PLATFORM=99
+    $<TARGET_FILE:TestFix315PlatformOutOfRange>)
+set_tests_properties(TestFix315PlatformOutOfRange PROPERTIES
+  PASS_REGULAR_EXPRESSION "PASS" FAIL_REGULAR_EXPRESSION "FAIL")
+
+if(OpenCL_LIBRARY)
+  # A bad allocation strategy must fail initialization, not crash in cleanup.
+  add_test(NAME TestFix2258OpenCLInitFailure
+    COMMAND env CHIP_BE=opencl CHIP_OCL_USE_ALLOC_STRATEGY=bogus
+      $<TARGET_FILE:TestFix315PlatformOutOfRange>)
+  set_tests_properties(TestFix2258OpenCLInitFailure PROPERTIES
+    PASS_REGULAR_EXPRESSION "PASS" FAIL_REGULAR_EXPRESSION "FAIL")
+endif()
+
 ######################################
 # Extra ctest invocations of already-registered executables.
 ######################################
@@ -335,6 +504,8 @@ add_custom_command(
   COMMAND ${CMAKE_BINARY_DIR}/bin/hipcc -c
     ${CMAKE_CURRENT_SOURCE_DIR}/inputs/TemplatedKernelAddOne.hip
     -o ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddOne.o
+    -MD -MF ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddOne.o.d -MT ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddOne.o
+  DEPFILE ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddOne.o.d
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/inputs/TemplatedKernelAddOne.hip
     hipcc.bin CHIP devicelib_bc ${HIP_DEVICE_TOOLCHAIN_STAMP}
 )
@@ -343,6 +514,8 @@ add_custom_command(
   COMMAND ${CMAKE_BINARY_DIR}/bin/hipcc -c
     ${CMAKE_CURRENT_SOURCE_DIR}/inputs/TemplatedKernelAddTwo.hip
     -o ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddTwo.o
+    -MD -MF ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddTwo.o.d -MT ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddTwo.o
+  DEPFILE ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddTwo.o.d
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/inputs/TemplatedKernelAddTwo.hip
     hipcc.bin CHIP devicelib_bc ${HIP_DEVICE_TOOLCHAIN_STAMP}
 )
@@ -351,10 +524,13 @@ add_custom_command(
   COMMAND ${CMAKE_BINARY_DIR}/bin/hipcc -c
     ${CMAKE_CURRENT_SOURCE_DIR}/TestTemplateKernelModules.hip
     -o ${CMAKE_CURRENT_BINARY_DIR}/TestTemplateKernelModules.o
+    -MD -MF ${CMAKE_CURRENT_BINARY_DIR}/TestTemplateKernelModules.o.d -MT ${CMAKE_CURRENT_BINARY_DIR}/TestTemplateKernelModules.o
+  DEPFILE ${CMAKE_CURRENT_BINARY_DIR}/TestTemplateKernelModules.o.d
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/TestTemplateKernelModules.hip
     hipcc.bin CHIP devicelib_bc ${HIP_DEVICE_TOOLCHAIN_STAMP}
 )
-add_custom_target(TestTemplateKernelModules ALL
+add_custom_command(
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/TestTemplateKernelModules
   COMMAND ${CMAKE_BINARY_DIR}/bin/hipcc
     ${CMAKE_CURRENT_BINARY_DIR}/TestTemplateKernelModules.o
     ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddOne.o
@@ -366,6 +542,8 @@ add_custom_target(TestTemplateKernelModules ALL
     ${CMAKE_CURRENT_BINARY_DIR}/TemplatedKernelAddTwo.o
   COMMENT "Linking TestTemplateKernelModules (multi-TU)"
 )
+add_custom_target(TestTemplateKernelModulesBuild ALL
+  DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/TestTemplateKernelModules)
 add_test(NAME TestTemplateKernelModules
   COMMAND ${CMAKE_CURRENT_BINARY_DIR}/TestTemplateKernelModules)
 set_tests_properties(TestTemplateKernelModules PROPERTIES
@@ -458,6 +636,36 @@ if(UNIX AND NOT APPLE)
     PASS_REGULAR_EXPRESSION "PASS"
     SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST"
     TIMEOUT 300)
+endif()
+
+# An unmapped clSetEventCallback error aborts instead of raising a HIP error
+# (#2008); the test links an interposer that fails the first call.
+if(UNIX AND NOT APPLE)
+  set_source_files_properties(TestFix2008ClSetEventCallbackErrorMap.hip
+    PROPERTIES LANGUAGE CXX)
+  add_executable(TestFix2008ClSetEventCallbackErrorMap
+    TestFix2008ClSetEventCallbackErrorMap.hip
+    ClSetEventCallbackErrorInterposer.cpp)
+  target_link_libraries(TestFix2008ClSetEventCallbackErrorMap
+    CHIP deviceInternal)
+  target_include_directories(TestFix2008ClSetEventCallbackErrorMap
+    PRIVATE $<TARGET_PROPERTY:CHIP,INCLUDE_DIRECTORIES>)
+
+  add_test(NAME TestFix2008ClSetEventCallbackErrorMap
+    COMMAND TestFix2008ClSetEventCallbackErrorMap)
+  set_tests_properties(TestFix2008ClSetEventCallbackErrorMap PROPERTIES
+    SKIP_RETURN_CODE ${CHIP_SKIP_TEST})
+endif()
+
+# hipMemset on a hipHostRegister'ed pointer must not SVM map it on coarse grain
+# SVM (#2362); the test links an interposer that reports coarse-only SVM.
+if(UNIX AND NOT APPLE)
+  add_hip_runtime_test(TestFix2362CoarseMapHostPointer.hip)
+  target_sources(TestFix2362CoarseMapHostPointer PRIVATE
+    CoarseSvmMapInterposer.cpp)
+  target_link_libraries(TestFix2362CoarseMapHostPointer ${CMAKE_DL_LIBS})
+  set_tests_properties(TestFix2362CoarseMapHostPointer PROPERTIES
+    ENVIRONMENT "CHIP_OCL_USE_ALLOC_STRATEGY=svm")
 endif()
 
 # A failed device-side assertion must report its message on stderr, where ROCm
