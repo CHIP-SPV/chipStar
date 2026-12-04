@@ -2953,6 +2953,9 @@ void CHIPDeviceLevel0::populateDevicePropertiesImpl() {
   // concurrentManagedAccess describes that kind; hostNativeAtomicSupported is
   // about host memory, which backs hipHostMalloc.
   HipDeviceProps_.managedMemory = 1;
+  // 5.0 needs images and unified memory; 6.0 would need system atomics.
+  if (HipDeviceProps_.maxTexture2D[0] > 0)
+    HipDeviceProps_.major = 5;
   HipDeviceProps_.hostNativeAtomicSupported =
       (MemAccessProps_.hostAllocCapabilities & ZE_MEMORY_ACCESS_CAP_FLAG_ATOMIC)
           ? 1
