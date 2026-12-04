@@ -68,7 +68,7 @@ chipStar has so far been tested using the following applications:
 - [GAMESS](https://www.msg.chem.iastate.edu/gamess/) Source code is not public.
 - [HeCBench](https://github.com/zjin-lcf/HeCBench) CUDA Benchmarks. 
 - [OpenMM](https://github.com/openmm/openmm) HIP platform.
-- [GROMACS](https://gitlab.com/gromacs/gromacs) 2026.4, CUDA backend (`GMX_GPU=CUDA`) on OpenCL, with GPU FFTs through [chipFFT](https://github.com/CHIP-SPV/chipFFT).
+- [GROMACS](https://gitlab.com/gromacs/gromacs) 2026.4, CUDA backend (`GMX_GPU=CUDA`) on chipStar's OpenCL backend, with GPU FFTs through chipFFT.
 
 ## Getting Started
 
