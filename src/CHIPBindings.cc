@@ -4094,16 +4094,20 @@ hipError_t hipEventCreateWithFlags(hipEvent_t *Event, unsigned Flags) {
   CHIP_CATCH
 }
 
-hipError_t hipEventRecordInternal(hipEvent_t Event, hipStream_t Stream) {
+hipError_t hipEventRecordInternal(hipEvent_t Event, hipStream_t Stream,
+                                  unsigned Flags) {
   auto ChipEvent = static_cast<chipstar::Event *>(Event);
 
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   LOCK(ChipQueue->QueueMtx);
 
-  // Recording during capture adds no node: the event stands for the nodes
-  // the stream's next node would depend on, so that another stream waiting
-  // on it can continue from them (see hipStreamWaitEventInternal).
+  // An external record during capture adds a node and the event then stands
+  // for it; otherwise the event stands for the stream's current dependencies,
+  // so that another stream waiting on it can continue from them (see
+  // hipStreamWaitEventInternal).
   if (ChipQueue->getCaptureStatus() == hipStreamCaptureStatusActive) {
+    if (Flags == hipEventRecordExternal)
+      ChipQueue->captureIntoGraph<CHIPGraphNodeEventRecord>(ChipEvent);
     ChipQueue->captureEvent(ChipEvent);
     return hipSuccess;
   }
@@ -4123,6 +4127,19 @@ hipError_t hipEventRecord(hipEvent_t Event, hipStream_t Stream) {
   if (!Event)
     RETURN(hipErrorInvalidResourceHandle);
   RETURN(hipEventRecordInternal(Event, Stream));
+  CHIP_CATCH
+}
+
+hipError_t hipEventRecordWithFlags(hipEvent_t Event, hipStream_t Stream,
+                                   unsigned int Flags) {
+  CHIP_TRY
+  LOCK(ApiMtx);
+  CHIPInitialize();
+  if (!Event)
+    RETURN(hipErrorInvalidResourceHandle);
+  if (Flags != hipEventRecordDefault && Flags != hipEventRecordExternal)
+    RETURN(hipErrorInvalidValue);
+  RETURN(hipEventRecordInternal(Event, Stream, Flags));
   CHIP_CATCH
 }
 
