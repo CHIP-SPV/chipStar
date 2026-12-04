@@ -104,14 +104,16 @@ is a non-exhaustive list of known issues and limitations:
 * Some nvcc preprocessor defines are not set currently -
   e.g. `__CUDA_ARCH__` and `__CUDA_ARCH_LIST__`.
 
-* Sources depending on CUDA libraries (thrust, cuBLAS, cuFFT, etc)
+* Sources depending on CUDA libraries (thrust, cuBLAS, etc)
   won't compile for now and might produce possibly obscure error
   messages.
 
 * cuFFT is available through chipFFT, which supports the OpenCL backend
-  only. CMake projects that link `CUDA::cufft` are configured with
+  only and is installed into the chipStar prefix. CMake projects that
+  link `CUDA::cufft` are configured with
   `-DCUDA_cufft_LIBRARY=<prefix>/lib/libhipfft.so`. On Intel GPUs it
-  needs `CHIP_OCL_USE_ALLOC_STRATEGY=svm` at run time.
+  needs `CHIP_OCL_USE_ALLOC_STRATEGY=svm` at run time. `cufftHandle` is a
+  pointer and not an int.
 
 * Warp functions ending with `_sync` are not currently
   supported. Workaround: call the legacy warp functions instead if
