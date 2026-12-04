@@ -403,6 +403,9 @@ using cudaSharedMemConfig = hipSharedMemConfig;
 
 
 using cudaStream_t = hipStream_t;
+using cudaGraph_t = hipGraph_t;
+using cudaGraphExec_t = hipGraphExec_t;
+using cudaGraphNode_t = hipGraphNode_t;
 using cudaStreamCallback_t = hipStreamCallback_t;
 using cudaSurfaceObject_t = hipSurfaceObject_t;
 
@@ -463,6 +466,42 @@ using CUtexObject = hipTextureObject_t;
  * make non-coherent host memory visible to the host. The flag is a no-op on
  * CUDA platforms.*/
 #define cudaEventReleaseToSystem hipEventReleaseToSystem
+
+// Flags that can be used with cudaEventRecordWithFlags and cudaStreamWaitEvent.
+#define cudaEventRecordDefault hipEventRecordDefault
+#define cudaEventRecordExternal hipEventRecordExternal
+#define cudaEventWaitDefault hipEventWaitDefault
+#define cudaEventWaitExternal hipEventWaitExternal
+
+// Macros, not 'using', so that 'enum cudaStreamCaptureMode' stays valid.
+#define cudaStreamCaptureMode hipStreamCaptureMode
+#define cudaStreamCaptureModeGlobal hipStreamCaptureModeGlobal
+#define cudaStreamCaptureModeThreadLocal hipStreamCaptureModeThreadLocal
+#define cudaStreamCaptureModeRelaxed hipStreamCaptureModeRelaxed
+
+#define cudaGraphExecUpdateResult hipGraphExecUpdateResult
+#define cudaGraphExecUpdateSuccess hipGraphExecUpdateSuccess
+#define cudaGraphExecUpdateError hipGraphExecUpdateError
+#define cudaGraphExecUpdateErrorTopologyChanged \
+  hipGraphExecUpdateErrorTopologyChanged
+#define cudaGraphExecUpdateErrorNodeTypeChanged \
+  hipGraphExecUpdateErrorNodeTypeChanged
+#define cudaGraphExecUpdateErrorFunctionChanged \
+  hipGraphExecUpdateErrorFunctionChanged
+#define cudaGraphExecUpdateErrorParametersChanged \
+  hipGraphExecUpdateErrorParametersChanged
+#define cudaGraphExecUpdateErrorNotSupported hipGraphExecUpdateErrorNotSupported
+#define cudaGraphExecUpdateErrorUnsupportedFunctionChange \
+  hipGraphExecUpdateErrorUnsupportedFunctionChange
+
+#define cudaGraphInstantiateFlagUseNodePriority \
+  hipGraphInstantiateFlagUseNodePriority
+
+typedef struct cudaGraphExecUpdateResultInfo_st {
+  enum cudaGraphExecUpdateResult result;
+  cudaGraphNode_t errorNode;
+  cudaGraphNode_t errorFromNode;
+} cudaGraphExecUpdateResultInfo;
 
 // Flags that can be used with hipHostMalloc.
 /** Default pinned memory allocation on the host.*/
@@ -724,6 +763,42 @@ static inline cudaError_t cudaStreamWaitEvent(cudaStream_t Stream,
                                               unsigned int Flags = 0) {
   return hipStreamWaitEvent(Stream, Event, Flags);
 }
+static inline cudaError_t cudaStreamBeginCapture(cudaStream_t Stream,
+                                                 enum cudaStreamCaptureMode Mode) {
+  return hipStreamBeginCapture(Stream, Mode);
+}
+static inline cudaError_t cudaStreamEndCapture(cudaStream_t Stream,
+                                               cudaGraph_t *Graph) {
+  return hipStreamEndCapture(Stream, Graph);
+}
+static inline cudaError_t cudaGraphInstantiate(cudaGraphExec_t *Exec,
+                                               cudaGraph_t Graph,
+                                               unsigned long long Flags = 0) {
+  return hipGraphInstantiateWithFlags(Exec, Graph, Flags);
+}
+static inline cudaError_t cudaGraphLaunch(cudaGraphExec_t Exec,
+                                          cudaStream_t Stream) {
+  return hipGraphLaunch(Exec, Stream);
+}
+static inline cudaError_t cudaGraphDestroy(cudaGraph_t Graph) {
+  return hipGraphDestroy(Graph);
+}
+static inline cudaError_t cudaGraphExecDestroy(cudaGraphExec_t Exec) {
+  return hipGraphExecDestroy(Exec);
+}
+static inline cudaError_t
+cudaGraphExecUpdate(cudaGraphExec_t Exec, cudaGraph_t Graph,
+                    cudaGraphExecUpdateResultInfo *Info) {
+  // HIP has no errorFromNode and may return without writing its outputs.
+  Info->result = cudaGraphExecUpdateError;
+  Info->errorNode = nullptr;
+  Info->errorFromNode = nullptr;
+  cudaError_t Err =
+      hipGraphExecUpdate(Exec, Graph, &Info->errorNode, &Info->result);
+  if (Err == cudaSuccess)
+    Info->result = cudaGraphExecUpdateSuccess;
+  return Err;
+}
 static inline cudaError_t cudaStreamGetFlags(cudaStream_t Stream,
                                              unsigned int *Flags) {
   return hipStreamGetFlags(Stream, Flags);
@@ -770,6 +845,12 @@ static inline cudaError_t cudaEventCreateWithFlags(cudaEvent_t *Event,
 static inline cudaError_t cudaEventRecord(cudaEvent_t Event,
                                           cudaStream_t Stream = 0) {
   return hipEventRecord(Event, Stream);
+}
+
+static inline cudaError_t cudaEventRecordWithFlags(cudaEvent_t Event,
+                                                   cudaStream_t Stream = 0,
+                                                   unsigned int Flags = 0) {
+  return hipEventRecordWithFlags(Event, Stream, Flags);
 }
 
 static inline cudaError_t cudaEventDestroy(cudaEvent_t Event) {
