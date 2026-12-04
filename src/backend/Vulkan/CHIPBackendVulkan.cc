@@ -3891,7 +3891,11 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
   // A kernel's first launch times a small slice, so that a slow kernel never
   // gets a long one. Other work in the queue would be timed with it.
   bool Calibrate = false, Retimed = false;
-  if (Sliced && !Floor && !Refl->LocalMemBytes && !InCallbackThread) {
+  // Not a grid of few slices: blocks that share out work at run time would do
+  // all of it in the first one.
+  if (Sliced && !Floor && !Refl->LocalMemBytes && !InCallbackThread &&
+      uint64_t(Grid.x) * Grid.y * Grid.z * BlockThreads >=
+          16 * ChipVulkanProbeThreads) {
     std::lock_guard<std::mutex> Lock(QueueOpMtx_);
     uint64_t Done = 0;
     vkGetSemaphoreCounterValue(Device, TimelineSemaphore_, &Done);
