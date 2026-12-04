@@ -4101,14 +4101,14 @@ hipError_t hipEventRecordInternal(hipEvent_t Event, hipStream_t Stream,
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   LOCK(ChipQueue->QueueMtx);
 
-  // Recording during capture adds no node unless external: the event stands
-  // for the nodes the stream's next node would depend on, so that another
-  // stream waiting on it can continue from them (see
+  // An external record during capture adds a node and the event then stands
+  // for it; otherwise the event stands for the stream's current dependencies,
+  // so that another stream waiting on it can continue from them (see
   // hipStreamWaitEventInternal).
   if (ChipQueue->getCaptureStatus() == hipStreamCaptureStatusActive) {
-    ChipQueue->captureEvent(ChipEvent); // first: drops the old association
     if (Flags == hipEventRecordExternal)
       ChipQueue->captureIntoGraph<CHIPGraphNodeEventRecord>(ChipEvent);
+    ChipQueue->captureEvent(ChipEvent);
     return hipSuccess;
   }
 
