@@ -4236,8 +4236,19 @@ void CHIPQueueVulkan::finishWithoutEventsMtx() {
     WI.semaphoreCount = 1;
     WI.pSemaphores = &TimelineSemaphore_;
     WI.pValues = &Target;
-    checkVk(vkWaitSemaphores(ChipDevice_->getLogicalDevice(), &WI, UINT64_MAX),
-            "CHIPQueueVulkan::finish: vkWaitSemaphores failed", hipErrorTbd);
+    // WORKAROUND(CHIP-SPV/chipStar#2524): NVIDIA's vkWaitSemaphores does not
+    // return after device loss. Remove when the driver returns DEVICE_LOST.
+    VkResult Res;
+    while ((Res = vkWaitSemaphores(ChipDevice_->getLogicalDevice(), &WI,
+                                   1'000'000'000)) == VK_TIMEOUT) {
+      std::lock_guard<std::mutex> Lock(ChipDevice_->getSubmitMtx());
+      Res = vkQueueSubmit(ChipDevice_->getComputeQueue(), 0, nullptr,
+                          VK_NULL_HANDLE);
+      if (Res != VK_SUCCESS)
+        break;
+    }
+    checkVk(Res, "CHIPQueueVulkan::finish: vkWaitSemaphores failed",
+            hipErrorTbd);
   }
   IsEmptyQueue_.store(true);
 }
