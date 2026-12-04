@@ -157,16 +157,15 @@
 #define cudaErrorIllegalAddress hipErrorIllegalAddress
 #define cudaErrorLaunchOutOfResources hipErrorLaunchOutOfResources
 #define cudaErrorLaunchTimeOut hipErrorLaunchTimeOut
-#define cudaErrorPeerAccessAlreadyEnabled = hipErrorPeerAccessAlreadyEnabled =
+#define cudaErrorPeerAccessAlreadyEnabled hipErrorPeerAccessAlreadyEnabled
 #define cudaErrorPeerAccessNotEnabled hipErrorPeerAccessNotEnabled
 #define cudaErrorSetOnActiveProcess hipErrorSetOnActiveProcess
 #define cudaErrorContextIsDestroyed hipErrorContextIsDestroyed
 #define cudaErrorAssert hipErrorAssert
-#define cudaErrorHostMemoryAlreadyRegistered                                   \
-  = hipErrorHostMemoryAlreadyRegistered
-#define cudaErrorHostMemoryNotRegistered = hipErrorHostMemoryNotRegistered =
+#define cudaErrorHostMemoryAlreadyRegistered hipErrorHostMemoryAlreadyRegistered
+#define cudaErrorHostMemoryNotRegistered hipErrorHostMemoryNotRegistered
 #define cudaErrorLaunchFailure hipErrorLaunchFailure
-#define cudaErrorCooperativeLaunchTooLarge = hipErrorCooperativeLaunchTooLarge =
+#define cudaErrorCooperativeLaunchTooLarge hipErrorCooperativeLaunchTooLarge
 #define cudaErrorNotSupported hipErrorNotSupported
 #define cudaErrorStreamCaptureUnsupported hipErrorStreamCaptureUnsupported
 #define cudaErrorStreamCaptureInvalidated hipErrorStreamCaptureInvalidated
