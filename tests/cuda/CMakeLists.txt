@@ -53,6 +53,10 @@ add_compile_test(NAME cucc-device-headers
 add_compile_test(NAME cucc-std-plus-c-input
   COMPILE_OPTIONS "-std=c++17 some.c -E -o /dev/null")
 
+# cufft.h maps to hipFFT (a stand-in header replaces the library).
+add_compile_test(NAME TestFix2688CufftHeader
+  COMPILE_OPTIONS "-I cufft-standin -c cufft-forward.cu -o /dev/null")
+
 # Other nvcc specific options - check thay aren't passed to hipcc (as is).
 add_compile_test(NAME cucc-nvcc-specific-options
   COMPILE_OPTIONS
