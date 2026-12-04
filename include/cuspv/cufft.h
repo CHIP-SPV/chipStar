@@ -25,6 +25,8 @@
 #ifndef _CUFFT_H_
 #define _CUFFT_H_
 
+#include <cuda_runtime.h>
+
 #if !__has_include(<hipfft/hipfft.h>)
 #error <cufft.h> needs chipFFT, which was not found. See https://github.com/CHIP-SPV/chipFFT
 #endif
@@ -56,6 +58,7 @@
 #define CUFFT_PARSE_ERROR HIPFFT_PARSE_ERROR
 #define CUFFT_NO_WORKSPACE HIPFFT_NO_WORKSPACE
 #define CUFFT_NOT_IMPLEMENTED HIPFFT_NOT_IMPLEMENTED
+#define CUFFT_LICENSE_ERROR ((hipfftResult)15)
 #define CUFFT_NOT_SUPPORTED HIPFFT_NOT_SUPPORTED
 
 #define CUFFT_R2C HIPFFT_R2C
