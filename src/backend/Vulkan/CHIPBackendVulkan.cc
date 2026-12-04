@@ -4409,6 +4409,10 @@ VkCommandBuffer CHIPQueueVulkan::acquireCmdBuffer(bool NoWait) {
 void CHIPQueueVulkan::noteSubmit(VkResult R, VkCommandBuffer Cb, uint64_t Val) {
   if (R != VK_SUCCESS && R != VK_ERROR_DEVICE_LOST)
     return;
+  // A lost submit still counts as pending, so its fence and other resources
+  // stay in use until waited on.
+  if (R == VK_ERROR_DEVICE_LOST)
+    (void)vkQueueWaitIdle(ChipDevice_->getComputeQueue());
   TimelineValue_ = Val;
   for (uint32_t I = 0; I < CmdBufferRing_.size(); ++I)
     if (CmdBufferRing_[I] == Cb) {
@@ -4541,10 +4545,6 @@ std::shared_ptr<chipstar::Event> CHIPQueueVulkan::submitWithEvent(
     noteSubmit(Res, Buf, SignalTimelineVal);
     if (SignalVk)
       SignalVk->setDone(TimelineSemaphore_, SignalTimelineVal);
-    // A lost submit still counts as pending, so its resources stay in use until
-    // waited on.
-    if (Res == VK_ERROR_DEVICE_LOST)
-      (void)vkQueueWaitIdle(ChipDevice_->getComputeQueue());
     checkVk(Res, "CHIPQueueVulkan::submitWithEvent: vkQueueSubmit failed",
             hipErrorTbd);
   }
