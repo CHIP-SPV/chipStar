@@ -382,6 +382,10 @@ using cudaError_t = hipError_t;
 using cudaEvent_t = hipEvent_t;
 using cudaFuncAttributes = hipFuncAttributes;
 using cudaFuncCache = hipFuncCache_t;
+#define cudaFuncCachePreferNone hipFuncCachePreferNone
+#define cudaFuncCachePreferShared hipFuncCachePreferShared
+#define cudaFuncCachePreferL1 hipFuncCachePreferL1
+#define cudaFuncCachePreferEqual hipFuncCachePreferEqual
 using cudaLimit = hipLimit_t;
 using cudaMemoryAdvise = hipMemoryAdvise;
 using cudaMemcpyKind = hipMemcpyKind;
@@ -644,6 +648,10 @@ cudaDeviceSetSharedMemConfig(cudaSharedMemConfig Cfg) {
 static inline cudaError_t cudaFuncSetCacheConfig(const void *Func,
                                                  cudaFuncCache Cfg) {
   return hipFuncSetCacheConfig(Func, Cfg);
+}
+template <class T>
+static inline cudaError_t cudaFuncSetCacheConfig(T *Func, cudaFuncCache Cfg) {
+  return hipFuncSetCacheConfig((const void *)Func, Cfg);
 }
 static inline cudaError_t cudaDeviceGetPCIBusId(char *PciBusId, int Len,
                                                 int DeviceId) {
