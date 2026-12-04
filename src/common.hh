@@ -110,6 +110,8 @@ constexpr char ChipSpilledArgsVarPrefix[] = "__chip_spilled_args_";
 /// NUL-separated original global names in trailing-argument order. See
 /// HipGlobalVariables.cpp for details.
 constexpr char ChipGVarArgPrefix[] = "__chip_gvararg_";
+/// Reserved annotation name of a trailing kernel argument that is always null.
+constexpr char ChipNullKernelArgName[] = "__chip_null_arg";
 
 /// '<ChipTexByvalPrefix><kernel-name>' holds (image arg, byval arg, byte offset) i32 triples.
 constexpr char ChipTexByvalPrefix[] = "__chip_texbyval_";
