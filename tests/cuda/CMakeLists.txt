@@ -58,6 +58,11 @@ set_tests_properties(cucc-cucc-debug-env PROPERTIES
   ENVIRONMENT CHIP_CUCC_VERBOSE=1
   PASS_REGULAR_EXPRESSION "Executing: .*hipcc .*")
 
+# The cudaFuncCache values and the cudaFuncSetCacheConfig overload for
+# functions must be available.
+add_compile_test(NAME TestFix2685FuncCacheConfig
+  COMPILE_OPTIONS "-fsyntax-only func-cache-config.cu")
+
 # Check -Xcompiler passes options to the driven compiler.
 add_compile_test(NAME cucc-xcompiler-opt
   COMPILE_OPTIONS
