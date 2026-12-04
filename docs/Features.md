@@ -20,7 +20,7 @@ CUDA features not present in HIP are unsupported unless explicitly stated otherw
 
 * hipModuleOccupancy API
 
-* texture reference API (hipTexRef, (DEPRECATED in CUDA); only tex1Dfetch on linear memory bound with hipBindTexture works
+* texture reference API (hipTexRef, (DEPRECATED in CUDA); only tex1Dfetch on linear memory bound with hipBindTexture works (hipReadModeElementType only, out-of-range indices are not clamped))
 
 * surface reference API (DEPRECATED in CUDA)
 
