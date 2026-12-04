@@ -108,6 +108,11 @@ is a non-exhaustive list of known issues and limitations:
   won't compile for now and might produce possibly obscure error
   messages.
 
+* cuFFT is available through chipFFT, which supports the OpenCL backend
+  only. CMake projects that link `CUDA::cufft` are configured with
+  `-DCUDA_cufft_LIBRARY=<prefix>/lib/libhipfft.so`. On Intel GPUs it
+  needs `CHIP_OCL_USE_ALLOC_STRATEGY=svm` at run time.
+
 * Warp functions ending with `_sync` are not currently
   supported. Workaround: call the legacy warp functions instead if
   possible - the current requirement of chipStar is that all threads
