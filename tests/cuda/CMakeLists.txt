@@ -85,6 +85,10 @@ set_tests_properties(cucc-accidental-nvidia-header-inclusion PROPERTIES
 add_compile_test(NAME cucc-include-cuda-runtime-twice
   COMPILE_OPTIONS "-E include-twice.cu -o /dev/null")
 
+# Check the CUDA stream capture and graph names are available.
+add_compile_test(NAME TestFix2674GraphNames
+  COMPILE_OPTIONS "-c graph-capture.cu -o /dev/null")
+
 # Match nvcc's -x behavior. It applies globally unlike in other compilers.
 # DISABLED: hipcc does not currently process '-x hip cuda-inside.cpp
 #           cuda-inside.c' line correctly.
