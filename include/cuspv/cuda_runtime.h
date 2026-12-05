@@ -392,6 +392,11 @@ using cudaMipmappedArray_t = hipMipmappedArray_t;
 using cudaPitchedPtr = hipPitchedPtr;
 using cudaPointerAttributes = hipPointerAttribute_t;
 using cudaResourceDesc = hipResourceDesc;
+#define cudaResourceType hipResourceType
+#define cudaResourceTypeArray hipResourceTypeArray
+#define cudaResourceTypeMipmappedArray hipResourceTypeMipmappedArray
+#define cudaResourceTypeLinear hipResourceTypeLinear
+#define cudaResourceTypePitch2D hipResourceTypePitch2D
 using cudaResourceViewDesc = hipResourceViewDesc;
 using cudaTextureDesc = hipTextureDesc;
 using cudaTextureObject_t = hipTextureObject_t;
