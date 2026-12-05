@@ -264,6 +264,12 @@ __TEXTURE_FUNCTIONS_DECL__ T tex2D(hipTextureObject_t TexObj, float X, float Y) 
 
 // nvidia texture reference API
 
+template <class T>
+__TEXTURE_FUNCTIONS_DECL__ T tex1Dfetch(
+    texture<T, hipTextureType1D, hipReadModeElementType> TexRef, int X) {
+  return reinterpret_cast<const T *>(TexRef.textureObject)[X];
+}
+
 #define DEF_TEXREF(DataType, FloatType) \
 __TEXTURE_FUNCTIONS_DECL__ DataType tex1D(texture<DataType, hipTextureType2D, hipReadModeElementType> texRef, float x) { \
   DataType RetVal; \
