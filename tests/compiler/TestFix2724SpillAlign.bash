@@ -9,6 +9,9 @@ OUT="@CMAKE_CURRENT_BINARY_DIR@/@TEST_NAME@.out.ll"
 grep -E "^define spir_kernel void @k\(" "${OUT}" || { echo FAIL; exit 1; }
 grep -E "^define spir_kernel void @k\(.*align (64|128)" "${OUT}" && { echo FAIL; exit 1; }
 grep -E "memcpy.*addrspace\(1\) align (64|128) " "${OUT}" && { echo FAIL; exit 1; }
+# The backend emits one memory operand from the destination, so cap that too.
+grep -E "memcpy.*\(ptr align (64|128) " "${OUT}" && { echo FAIL; exit 1; }
+grep -E "memcpy.*addrspace\(1\) align 32 " "${OUT}" || { echo FAIL; exit 1; }
 # The local copies keep the type's alignment.
 grep -E "alloca %struct.Vec, align 64" "${OUT}" || { echo FAIL; exit 1; }
 echo PASSED

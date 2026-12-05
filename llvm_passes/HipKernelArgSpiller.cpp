@@ -333,8 +333,8 @@ static bool spillKernelArgs(Function *F) {
 #endif
     assert(AllocSizeInBits % 8u == 0);
     size_t AllocSize = AllocSizeInBits / 8u;
-    B.CreateMemCpy(LocalCopy, LocalCopy->getAlign(), NewArg, SrcAlign,
-                   AllocSize);
+    B.CreateMemCpy(LocalCopy, std::min(LocalCopy->getAlign(), SpillSlotAlign),
+                   NewArg, SrcAlign, AllocSize);
     CallArgs.push_back(LocalCopy);
   }
 
