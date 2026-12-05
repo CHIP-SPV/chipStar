@@ -555,6 +555,8 @@ class SPIRVmodule {
   SPVFuncInfoMap KernelInfoMap_;
   // Records of result IDs decorated with ByVal function parameter attribute.
   std::map<InstWord, bool> ByValParams_;
+  /// Alignment decorations of function parameters.
+  std::map<InstWord, size_t> ParamAlignments_;
   std::unordered_map<InstWord, std::unique_ptr<SPIRVinst>> IdToInstMap_;
   /// Names of globals and functions.
   std::map<InstWord, std::string_view> LinkNames_;
@@ -634,6 +636,7 @@ public:
         for (auto &Kv : SpilledArgAnnotations_[KernelName]) {
           FnInfo->ArgTypeInfo_[Kv.first].Kind = SPVTypeKind::PODByRef;
           FnInfo->ArgTypeInfo_[Kv.first].Size = Kv.second;
+          FnInfo->ArgTypeInfo_[Kv.first].Alignment = 0;
         }
       }
 
@@ -732,6 +735,7 @@ private:
     
     SPIRVtype *ParamType = TypeMap_[ParamTypeID];
     size_t ParamSize = 0;
+    size_t ParamAlign = ParamType->alignment();
     SPVTypeKind TypeKind = SPVTypeKind::Unknown;
     if (ByValParams_.count(Inst.getResultID())) {
       // ByVal attribute may only be attached on pointer parameters.
@@ -747,14 +751,18 @@ private:
         assert(PointeeType && "Can't calculate parameter size due to missing "
                               "pointee type info!");
         ParamSize = PointeeType->size();
+        ParamAlign = PointeeType->alignment();
       }
+      auto AlignIt = ParamAlignments_.find(Inst.getResultID());
+      if (AlignIt != ParamAlignments_.end())
+        ParamAlign = AlignIt->second;
       TypeKind = SPVTypeKind::POD;
     } else {
       ParamSize = ParamType->size();
       TypeKind = ParamType->typeKind();
     }
     FuncInfo.ArgTypeInfo_.emplace_back(
-        SPVArgTypeInfo{TypeKind, ParamType->getSC(), ParamSize});
+        SPVArgTypeInfo{TypeKind, ParamType->getSC(), ParamSize, ParamAlign});
   }
 
   bool parseInstructionStream(const InstWord *Stream, size_t NumWords) {
@@ -832,6 +840,9 @@ private:
         auto LinkName = parseLinkageAttributeName(Inst);
         LinkNames_[TargetID] = LinkName;
       }
+
+      if (Inst->isDecoration(spv::DecorationAlignment))
+        ParamAlignments_[Inst->getWord(1)] = Inst->getWord(3);
 
       if (Inst->isDecoration(spv::DecorationFuncParamAttr)) {
         auto Attr = parseFunctionParameterAttribute(*Inst);
