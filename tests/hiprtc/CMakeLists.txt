@@ -29,6 +29,7 @@ add_hip_test(TestShellMetacharacters.cc)
 add_hip_test(TestConstantMemory.cc)
 add_hip_test(TestProjectionBasisKernel.cc)
 add_hip_test(TestFixHiprtcFp64Skip.cc)
+add_hip_test(TestFix2705PackedArgs.cc)
 
 # The two tests above compile an fp64 kernel through hipRTC and skip themselves
 # when the device reports no doubles. Assert their OUTPUT rather than their exit

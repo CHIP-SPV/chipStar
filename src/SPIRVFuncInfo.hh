@@ -67,6 +67,8 @@ struct SPVArgTypeInfo {
   SPVTypeKind Kind;
   SPVStorageClass StorageClass;
   size_t Size;
+  /// Alignment of the argument value in a packed argument buffer; 0 if unknown.
+  size_t Alignment = 0;
   /// For Kind==DeviceGlobal: the name of the device global whose address this
   /// implicit argument carries. Empty otherwise.
   std::string DevGlobalName;
