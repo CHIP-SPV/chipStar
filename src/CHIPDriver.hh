@@ -93,6 +93,11 @@ extern void CHIPInitialize();
  */
 extern void CHIPUninitialize();
 
+/// Waits for all queues; safe to call with no backend.
+void CHIPDrainQueues();
+/// Drains the queues at exit, before statics created after this call are destroyed.
+void CHIPRegisterExitDrain();
+
 /**
  * @brief
  * Singleton backend initialization function called via std::call_once
