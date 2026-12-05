@@ -1606,112 +1606,129 @@ hipError_t hipGraphExecDestroy(hipGraphExec_t graphExec) {
   CHIP_CATCH
 }
 
+/// For each node, the indices of the nodes it transitively depends on.
+static std::vector<std::set<size_t>>
+dependencyClosure(const std::vector<CHIPGraphNode *> &Nodes) {
+  std::map<CHIPGraphNode *, size_t> Index;
+  for (size_t I = 0; I < Nodes.size(); ++I)
+    Index[Nodes[I]] = I;
+  std::vector<std::set<size_t>> Closure(Nodes.size());
+  for (size_t I = 0; I < Nodes.size(); ++I) {
+    auto Todo = Nodes[I]->getDependencies();
+    while (!Todo.empty()) {
+      auto *Node = Todo.back();
+      Todo.pop_back();
+      auto It = Index.find(Node);
+      if (It == Index.end() || !Closure[I].insert(It->second).second)
+        continue;
+      for (auto *Dep : Node->getDependencies())
+        Todo.push_back(Dep);
+    }
+  }
+  return Closure;
+}
+
 hipError_t hipGraphExecUpdate(hipGraphExec_t hGraphExec, hipGraph_t hGraph,
                               hipGraphNode_t *hErrorNode_out,
                               hipGraphExecUpdateResult *updateResult_out) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  // TODO Graphs - hipGraphExecUpdate
-  /**
-   * cudaGraphExecUpdate sets updateResult_out to
-   cudaGraphExecUpdateErrorTopologyChanged under the following conditions:
-    1. The count of nodes directly in hGraphExec and hGraph differ, in which
-   case hErrorNode_out is NULL.
-    2. A node is deleted in hGraph but not not its pair from hGraphExec, in
-   which case hErrorNode_out is NULL.
-    3. A node is deleted in hGraphExec but not its pair from hGraph, in which
-   case hErrorNode_out is the pairless node from hGraph.
-    4. The dependent nodes of a pair differ, in which case hErrorNode_out is the
-   node from hGraph.
-   */
-  auto ExecGraph = EXEC(hGraphExec)->getOriginalGraphPtr();
-  // 1.
-  if (ExecGraph->getNodes().size() != GRAPH(hGraph)->getNodes().size()) {
-    *updateResult_out = hipGraphExecUpdateErrorTopologyChanged;
-    *hErrorNode_out = nullptr;
+
+  if (!hGraphExec || !hGraph || !hErrorNode_out || !updateResult_out)
+    RETURN(hipErrorInvalidValue);
+
+  // Nodes are paired by creation order, the order the executable graph cloned
+  // them in; its own copies are compared because the original graph may be
+  // gone or edited since instantiation.
+  auto &ExecNodes = EXEC(hGraphExec)->getCompiledGraph().getNodes();
+  auto &NewNodes = GRAPH(hGraph)->getNodes();
+  *hErrorNode_out = nullptr;
+  *updateResult_out = hipGraphExecUpdateSuccess;
+  auto Fail = [&](hipGraphExecUpdateResult Result, CHIPGraphNode *Node) {
+    *updateResult_out = Result;
+    *hErrorNode_out = Node;
     RETURN(hipErrorGraphExecUpdateFailure);
-  }
-  // 2.
-  if (ExecGraph->getNodes().size() > GRAPH(hGraph)->getNodes().size()) {
-    *updateResult_out = hipGraphExecUpdateErrorTopologyChanged;
-    *hErrorNode_out = nullptr;
-    RETURN(hipErrorGraphExecUpdateFailure);
-  }
-  // 3.
-  for (auto Node : GRAPH(hGraph)->getNodes()) {
-    auto NodeFound = ExecGraph->nodeLookup(Node);
-    if (!NodeFound) {
-      *updateResult_out = hipGraphExecUpdateErrorTopologyChanged;
-      *hErrorNode_out = Node;
-      RETURN(hipErrorGraphExecUpdateFailure);
+  };
+
+  // Validate everything first so that a failed update changes nothing.
+  if (ExecNodes.size() != NewNodes.size())
+    return Fail(hipGraphExecUpdateErrorTopologyChanged, nullptr);
+
+  for (size_t I = 0; I < NewNodes.size(); ++I) {
+    auto *New = NewNodes[I];
+    auto *Exec = ExecNodes[I];
+    if (New->getType() != Exec->getType())
+      return Fail(hipGraphExecUpdateErrorNodeTypeChanged, New);
+    switch (New->getType()) {
+    case hipGraphNodeTypeMemcpy:
+      if (static_cast<CHIPGraphNodeMemcpy *>(New)->getKind() !=
+          static_cast<CHIPGraphNodeMemcpy *>(Exec)->getKind())
+        return Fail(hipGraphExecUpdateErrorParametersChanged, New);
+      break;
+    case hipGraphNodeTypeGraph: {
+      auto *NewChild = static_cast<CHIPGraphNodeGraph *>(New)->getGraph();
+      auto *ExecChild = static_cast<CHIPGraphNodeGraph *>(Exec)->getGraph();
+      if (NewChild->getNodes().size() != ExecChild->getNodes().size())
+        return Fail(hipGraphExecUpdateErrorParametersChanged, New);
+      break;
+    }
+    case hipGraphNodeTypeKernel:
+    case hipGraphNodeTypeMemset:
+    case hipGraphNodeTypeHost:
+    case hipGraphNodeTypeEventRecord:
+    case hipGraphNodeTypeWaitEvent:
+    case hipGraphNodeTypeEmpty:
+      break;
+    default:
+      return Fail(hipGraphExecUpdateErrorNotSupported, New);
     }
   }
 
-  /**
-   Update Limitations:
-    a) chipstar::Kernel nodes:
-        1. The owning context of the function cannot change.
-        2. A node whose function originally did not use CUDA dynamic parallelism
-   cannot be updated to a function which uses CDP.
-        3. A cooperative node cannot be updated to a non-cooperative node, and
-   vice-versa.
-        4. If the graph was instantiated with
-   cudaGraphInstantiateFlagUseNodePriority, the priority attribute cannot
-   change. Equality is checked on the originally requested priority values,
-   before they are clamped to the device's supported range.
+  // Launching prunes redundant edges from the executable graph, so compare
+  // what each node transitively waits for, not the direct edges.
+  auto NewDeps = dependencyClosure(NewNodes);
+  auto ExecDeps = dependencyClosure(ExecNodes);
+  for (size_t I = 0; I < NewNodes.size(); ++I)
+    if (NewDeps[I] != ExecDeps[I])
+      return Fail(hipGraphExecUpdateErrorTopologyChanged, NewNodes[I]);
 
-    b) Memset and memcpy nodes:
-        1. The CUDA device(s) to which the operand(s) was allocated/mapped
-   cannot change.
-        2. The source/destination memory must be allocated from the same
-   contexts as the original source/destination memory.
-        3. Only 1D memsets can be changed.
-
-    c) Additional memcpy node restrictions:
-        1. Changing either the source or destination memory type(i.e.
-   CU_MEMORYTYPE_DEVICE, CU_MEMORYTYPE_ARRAY, etc.) is not supported.
-   **/
-
-  /**
-   * cudaGraphExecUpdate sets updateResult_out to:
-      1. cudaGraphExecUpdateError if passed an invalid value.
-      2. cudaGraphExecUpdateErrorTopologyChanged if the graph topology changed
-      3. cudaGraphExecUpdateErrorNodeTypeChanged if the type of a node changed,
-   in which case hErrorNode_out is set to the node from hGraph.
-      4. cudaGraphExecUpdateErrorFunctionChanged if the function of a kernel
-   node changed (CUDA driver < 11.2)
-      5. cudaGraphExecUpdateErrorUnsupportedFunctionChange if the func field of
-   a kernel changed in an unsupported way(see note above), in which case
-   hErrorNode_out is set to the node from hGraph
-      cudaGraphExecUpdateErrorParametersChanged if any parameters to a node
-   changed in a way that is not supported, in which case hErrorNode_out is set
-   to the node from hGraph cudaGraphExecUpdateErrorAttributesChanged if any
-   attributes of a node changed in a way that is not supported, in which case
-   hErrorNode_out is set to the node from hGraph
-      cudaGraphExecUpdateErrorNotSupported if something about a node is
-   unsupported, like the node's type or configuration, in which case
-   hErrorNode_out is set to the node from hGraph
-   **/
-  for (auto Node : GRAPH(hGraph)->getNodes()) {
-    auto NodeFound = ExecGraph->nodeLookup(Node);
-    // 3.
-    if (Node->getType() != NodeFound->getType()) {
-      *updateResult_out = hipGraphExecUpdateErrorNodeTypeChanged;
-      *hErrorNode_out = Node;
-      RETURN(hipErrorGraphExecUpdateFailure);
+  for (size_t I = 0; I < NewNodes.size(); ++I) {
+    auto *New = NewNodes[I];
+    auto *Exec = ExecNodes[I];
+    switch (New->getType()) {
+    case hipGraphNodeTypeKernel:
+      static_cast<CHIPGraphNodeKernel *>(Exec)->setParams(
+          static_cast<CHIPGraphNodeKernel *>(New)->getParams());
+      break;
+    case hipGraphNodeTypeMemcpy:
+      static_cast<CHIPGraphNodeMemcpy *>(Exec)->copyParamsFrom(
+          *static_cast<CHIPGraphNodeMemcpy *>(New));
+      break;
+    case hipGraphNodeTypeMemset: {
+      auto Params = static_cast<CHIPGraphNodeMemset *>(New)->getParams();
+      static_cast<CHIPGraphNodeMemset *>(Exec)->setParams(&Params);
+      break;
     }
-
-    // 4.
-    if (Node->getType() == hipGraphNodeType::hipGraphNodeTypeKernel &&
-        NodeFound->getType() == hipGraphNodeType::hipGraphNodeTypeKernel) {
-      auto NodeCast = static_cast<CHIPGraphNodeKernel *>(Node);
-      auto NodeFoundCast = static_cast<CHIPGraphNodeKernel *>(NodeFound);
-      if (NodeCast->getParams().func != NodeFoundCast->getParams().func) {
-        *updateResult_out = hipGraphExecUpdateErrorFunctionChanged;
-        *hErrorNode_out = Node;
-        RETURN(hipErrorGraphExecUpdateFailure);
-      }
+    case hipGraphNodeTypeHost: {
+      auto Params = static_cast<CHIPGraphNodeHost *>(New)->getParams();
+      static_cast<CHIPGraphNodeHost *>(Exec)->setParams(&Params);
+      break;
+    }
+    case hipGraphNodeTypeGraph:
+      static_cast<CHIPGraphNodeGraph *>(Exec)->setGraph(
+          static_cast<CHIPGraphNodeGraph *>(New)->getGraph());
+      break;
+    case hipGraphNodeTypeEventRecord:
+      static_cast<CHIPGraphNodeEventRecord *>(Exec)->setEvent(
+          static_cast<CHIPGraphNodeEventRecord *>(New)->getEvent());
+      break;
+    case hipGraphNodeTypeWaitEvent:
+      static_cast<CHIPGraphNodeWaitEvent *>(Exec)->setEvent(
+          static_cast<CHIPGraphNodeWaitEvent *>(New)->getEvent());
+      break;
+    default:
+      break;
     }
   }
 
@@ -2332,12 +2349,8 @@ hipError_t hipGraphExecChildGraphNodeSetParams(hipGraphExec_t hGraphExec,
   if (!childGraph)
     RETURN(hipErrorInvalidValue);
 
-  // Check for the correct node type
-  auto NodeType = NODE(node)->getType();
-  if (NodeType != hipGraphNodeTypeGraph)
-    RETURN(hipErrorInvalidValue);
-
-  auto CastNode = static_cast<CHIPGraphNodeGraph *>(node);
+  auto *CastNode = static_cast<CHIPGraphNodeGraph *>(
+      findExecNode(hGraphExec, node, hipGraphNodeTypeGraph));
 
   // The node holds its own clone, so compare topology rather than identity:
   // the replacement must have the same number of nodes as the embedded graph.
