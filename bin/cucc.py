@@ -394,6 +394,8 @@ def main():
         else:
             argv.append(arg)
 
+    # argparse would read -g as an abbreviation of -gencode; clang takes --debug as -g.
+    argv = ["--debug" if arg == "-g" else arg for arg in argv]
     known_args, other_args = prepare_argparser().parse_known_args(argv)
 
     if known_args.default_stream == "per-thread":
