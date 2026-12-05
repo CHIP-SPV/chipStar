@@ -623,19 +623,8 @@ void CHIPDeviceOpenCL::populateDevicePropertiesImpl() {
   cl_device_svm_capabilities SVMCapabilities =
       ClDevice->getInfo<CL_DEVICE_SVM_CAPABILITIES>();
 
-  const bool SupportsFineGrainSVM =
-      (SVMCapabilities & CL_DEVICE_SVM_FINE_GRAIN_BUFFER) != 0;
   const bool SupportsSVMAtomics =
       (SVMCapabilities & CL_DEVICE_SVM_ATOMICS) != 0;
-  // System atomics are required for CC >= 6.0. We need fine grain
-  // SVM + SVM atomics for them to function, thus cap with that feature
-  // set.
-  // https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#atomic-functions
-  if (HipDeviceProps_.major > 5 &&
-      (!SupportsFineGrainSVM || !SupportsSVMAtomics)) {
-    HipDeviceProps_.major = 5;
-    HipDeviceProps_.minor = 0;
-  }
 
   // Check if unified memory is supported based on allocation strategy.
   // SVM (fine or coarse grain) and Intel USM support unified memory,
@@ -681,6 +670,9 @@ void CHIPDeviceOpenCL::populateDevicePropertiesImpl() {
   HipDeviceProps_.maxTexture1D = clampToInt(Max1D2DWidth);
   HipDeviceProps_.maxTexture2D[0] = clampToInt(Max1D2DWidth);
   HipDeviceProps_.maxTexture2D[1] = clampToInt(Max2DHeight);
+  // 5.0 needs images and unified memory; 6.0 would need system atomics.
+  if (HipDeviceProps_.maxTexture2D[0] > 0 && HipDeviceProps_.managedMemory)
+    HipDeviceProps_.major = 5;
   HipDeviceProps_.maxTexture3D[0] = clampToInt(Max3DWidth);
   HipDeviceProps_.maxTexture3D[1] = clampToInt(Max3DHeight);
   HipDeviceProps_.maxTexture3D[2] = clampToInt(Max3DDepth);
