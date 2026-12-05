@@ -3884,7 +3884,11 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
   // goes in several.
   dim3 Step = Grid;
   uint64_t ProbeValue = 0; // Timeline value of the slice being timed.
-  std::chrono::steady_clock::time_point ProbeTime;
+  // This launch's slices after the timed ones: the first one's timeline value
+  // and submit time, and the blocks submitted up to each.
+  uint64_t FirstValue = 0;
+  std::vector<uint64_t> SliceEnd;
+  std::chrono::steady_clock::time_point FirstTime;
   const bool Sliced = Refl->SliceOffset >= 0 && Grid.x && Grid.y && Grid.z;
   uint64_t Want = SliceBlocks; // Blocks per slice.
   uint64_t Floor = Kernel->getSliceFloor();
@@ -3945,18 +3949,27 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
             }
           }
         }
-        // Resize by how long a slice took from submit to done.
+        // A sixteenth of the grid per slice, of 0.1 to 0.5 s at the rate this
+        // launch's slices finish: drivers block a submit when tens of them
+        // are unfinished.
         uint64_t Done = 0;
         vkGetSemaphoreCounterValue(Device, TimelineSemaphore_, &Done);
-        if (ProbeValue && Done >= ProbeValue) {
-          auto Took = std::chrono::steady_clock::now() - ProbeTime;
-          if (Took < std::chrono::milliseconds(50))
-            Want = std::min(Want * 2, uint64_t(Grid.x) * Grid.y * Grid.z);
-          else if (Took > std::chrono::milliseconds(200) &&
-                   Want * BlockThreads / 2 >= Floor)
-            Want /= 2;
+        const uint64_t SlicesDone =
+            FirstValue
+                ? std::min<uint64_t>(SliceEnd.size(),
+                                     Done - std::min(Done, FirstValue - 1))
+                : 0;
+        if (SlicesDone) {
+          const std::chrono::duration<double> Ran =
+              std::chrono::steady_clock::now() - FirstTime;
+          const double Rate = SliceEnd[SlicesDone - 1] / Ran.count();
+          const uint64_t GridBlocks = uint64_t(Grid.x) * Grid.y * Grid.z;
+          Want = uint64_t(
+              std::clamp<double>(GridBlocks / 16, Rate / 10, Rate / 2));
+          Want =
+              std::min(GridBlocks, std::max(Want, (Floor + BlockThreads - 1) /
+                                                      BlockThreads));
           Kernel->setSliceThreads(Want * BlockThreads);
-          ProbeValue = 0;
         }
         // A dimension's step changes only where the lower dimensions restart.
         if (Sliced) {
@@ -4039,12 +4052,23 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
         IsEmptyQueue_.store(false);
 
         std::vector<std::shared_ptr<chipstar::Event>> NoWaits;
+        // Before the submit: the slice may be done when it returns.
+        const auto SubmitTime = std::chrono::steady_clock::now();
         LaunchEvent = submitWithEvent(Cmd, NoWaits);
+        const uint64_t Value =
+            static_cast<CHIPEventVulkan *>(LaunchEvent.get())->getDoneValue();
+        if (Calibrate && !ProbeValue)
+          ProbeValue = Value;
         // The buffer of moved private arrays fits this slice size only.
-        if (!ProbeValue && !Refl->LocalMemBytes) {
-          std::lock_guard<std::mutex> Lock(QueueOpMtx_);
-          ProbeValue = TimelineValue_;
-          ProbeTime = std::chrono::steady_clock::now();
+        if (Sliced && !Calibrate && !Refl->LocalMemBytes) {
+          if (!FirstValue) {
+            FirstValue = Value;
+            FirstTime = SubmitTime;
+          }
+          SliceEnd.push_back((SliceEnd.empty() ? 0 : SliceEnd.back()) +
+                             uint64_t(std::min(Step.x, Grid.x - X)) *
+                                 std::min(Step.y, Grid.y - Y) *
+                                 std::min(Step.z, Grid.z - Z));
         }
       }
   // The grid ended before the second timing: slow, or later launches wait too.
