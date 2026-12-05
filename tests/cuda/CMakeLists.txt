@@ -72,6 +72,13 @@ set_tests_properties(cucc-alt-version-string PROPERTIES
   ENVIRONMENT CUCC_VERSION_STRING="My custom version string"
   PASS_REGULAR_EXPRESSION "My custom version string")
 
+# -g must reach the compiler and not be taken as an abbreviation of -gencode.
+add_compile_test(NAME TestFix2677CuccDebug
+  COMPILE_OPTIONS "-g hello.cu -c -o /dev/null")
+set_tests_properties(TestFix2677CuccDebug PROPERTIES
+  ENVIRONMENT CHIP_CUCC_VERBOSE=1
+  PASS_REGULAR_EXPRESSION "Executing: .* -g .*hello.cu")
+
 # Test accidental inclusion of NVidia's cuda_runtime.h which is simulated by
 # defining its include guard macro.
 add_compile_test(NAME cucc-accidental-nvidia-header-inclusion
