@@ -164,6 +164,8 @@ endif()
 # Warp votes link the device library, and Mali's clLinkProgram fails (-59).
 if(CHIP_MALI_GPU_WORKAROUNDS)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestWarpVotePartialWarp.hip)
+  # Mali: a graph memset node writes nothing (https://github.com/CHIP-SPV/chipStar/issues/2727).
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix1870GraphExecUpdate.hip)
 endif()
 # Need what rusticl/radeonsi, the target of program-scope globals OFF, lacks:
 # a generic address space (a run-time __shared__-or-global pointer faults,
