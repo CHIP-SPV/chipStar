@@ -2097,6 +2097,13 @@ CHIPQueueOpenCL::addDependenciesQueueSync(
                                            &MarkerEvent);
     CHIPERR_CHECK_LOG_AND_THROW_TABLE(clEnqueueMarkerWithWaitList);
 
+    // Create chipstar event wrapper for tracking
+    markerEv = BackendOcl->createEventShared(Ctx, chipstar::EventFlags(),
+                                             "QueueSyncMarker");
+    auto ChipMarkerEventOcl =
+        std::static_pointer_cast<CHIPEventOpenCL>(markerEv);
+    ChipMarkerEventOcl->ClEvent = MarkerEvent;
+
     // The marker carries no work of its own, so a marker query() is already
     // polling on this queue still covers everything the queue holds and is
     // left alone. Dropping it here would let a stream that keeps enqueueing
@@ -2113,19 +2120,6 @@ CHIPQueueOpenCL::addDependenciesQueueSync(
       clStatus = clFlush(OtherQueue->ClProfilingQueue_.get());
       CHIPERR_CHECK_LOG_AND_THROW_TABLE(clFlush);
     }
-
-    // Create chipstar event wrapper for tracking
-    markerEv = BackendOcl->createEventShared(Ctx, chipstar::EventFlags(),
-                                             "QueueSyncMarker");
-    auto ChipMarkerEventOcl =
-        std::static_pointer_cast<CHIPEventOpenCL>(markerEv);
-
-    // Replace the event's internal cl_event with our marker
-    if (ChipMarkerEventOcl->ClEvent) {
-      clReleaseEvent(ChipMarkerEventOcl->ClEvent);
-    }
-    clRetainEvent(MarkerEvent);
-    ChipMarkerEventOcl->ClEvent = MarkerEvent;
 
     return MarkerEvent;
   };
