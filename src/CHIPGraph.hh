@@ -359,6 +359,17 @@ public:
 
   hipMemcpy3DParms getParams() { return Params_; }
 
+  hipMemcpyKind getKind() const { return Dst_ && Src_ ? Kind_ : Params_.kind; }
+
+  /// Take over Other's copy parameters, 1D and 3D alike.
+  void copyParamsFrom(const CHIPGraphNodeMemcpy &Other) {
+    Params_ = Other.Params_;
+    Dst_ = Other.Dst_;
+    Src_ = Other.Src_;
+    Count_ = Other.Count_;
+    Kind_ = Other.Kind_;
+  }
+
   // 1D MemCpy
   void setParams(void *Dst, const void *Src, size_t Count, hipMemcpyKind Kind) {
     Dst_ = Dst;
@@ -732,6 +743,8 @@ public:
   void launch(chipstar::Queue *Queue);
 
   CHIPGraph *getOriginalGraphPtr() const { return OriginalGraph_; }
+
+  CHIPGraph &getCompiledGraph() { return CompiledGraph_; }
 
   /**
    * @brief Look up the executable copy of a node of the original graph.
