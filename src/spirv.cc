@@ -409,7 +409,9 @@ public:
         return nullptr;
       }
       size_t TypeSize = Type->size();
-      return new SPIRVtypePOD(getWord(1), TypeSize * getWord(3));
+      size_t Count = getWord(3);
+      // OpenCL: a 3-component vector has the size of 4 components.
+      return new SPIRVtypePOD(getWord(1), TypeSize * (Count == 3 ? 4 : Count));
     }
 
     if (Opcode_ == spv::Op::OpTypeArray) {
