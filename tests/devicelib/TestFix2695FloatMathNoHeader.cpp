@@ -4,7 +4,7 @@
 #define IS_FLOAT(EXPR) static_assert(__is_same(decltype(EXPR), float), #EXPR)
 #define IS_DOUBLE(EXPR) static_assert(__is_same(decltype(EXPR), double), #EXPR)
 
-__device__ void floatArgs(float F, float G, double D, int I) {
+__device__ void floatArgs(float F, float G, int I) {
   IS_FLOAT(acos(F));
   IS_FLOAT(asin(F));
   IS_FLOAT(atan(F));
@@ -27,11 +27,11 @@ __device__ void floatArgs(float F, float G, double D, int I) {
   IS_FLOAT(pow(F, G));
   IS_FLOAT(scalbn(F, I));
   IS_FLOAT(scalbln(F, 2L));
-  (void)D;
 }
 
 // Double, integer and mixed arguments must keep resolving to the double overload.
-__device__ void otherArgs(float F, double D, int I) {
+__device__ void otherArgs(float F, double D, int I, short S, unsigned char C,
+                          _Float16 H) {
   IS_DOUBLE(sqrt(D));
   IS_DOUBLE(sqrt(I));
   IS_DOUBLE(fabs(I));
@@ -45,6 +45,20 @@ __device__ void otherArgs(float F, double D, int I) {
   IS_DOUBLE(pow(I, I));
   IS_DOUBLE(scalbn(D, I));
   IS_DOUBLE(scalbn(I, I));
+  IS_DOUBLE(pow(S, S));
+  IS_DOUBLE(pow(C, I));
+  IS_DOUBLE(pow(F, S));
+  IS_DOUBLE(pow(H, H));
+  IS_DOUBLE(fmin(sqrt(F), D));
+  IS_DOUBLE(atan2(sqrt(F), D));
+  IS_DOUBLE(copysign(fabs(F), D));
+  IS_DOUBLE(fdim(round(F), D));
+  IS_DOUBLE(nextafter(floor(F), D));
+  IS_DOUBLE(remainder(D, floor(F)));
+  IS_DOUBLE(fma(sqrt(F), D, D));
+  IS_DOUBLE(fma(D, D, sqrt(F)));
+  int Q;
+  IS_DOUBLE(remquo(sqrt(F), D, &Q));
 }
 
 int main() { return 0; }
