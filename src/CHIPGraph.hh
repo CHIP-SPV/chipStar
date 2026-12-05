@@ -361,15 +361,6 @@ public:
 
   hipMemcpyKind getKind() const { return Dst_ && Src_ ? Kind_ : Params_.kind; }
 
-  /// Take over Other's copy parameters, 1D and 3D alike.
-  void copyParamsFrom(const CHIPGraphNodeMemcpy &Other) {
-    Params_ = Other.Params_;
-    Dst_ = Other.Dst_;
-    Src_ = Other.Src_;
-    Count_ = Other.Count_;
-    Kind_ = Other.Kind_;
-  }
-
   // 1D MemCpy
   void setParams(void *Dst, const void *Src, size_t Count, hipMemcpyKind Kind) {
     Dst_ = Dst;
@@ -633,6 +624,22 @@ protected:
 public:
   CHIPGraph(const CHIPGraph &OriginalGraph);
   CHIPGraph() {}
+  /// Replace the nodes by copies of Other's, paired by index. The copy may
+  /// throw, and then nothing has changed; handles and enabled switches stay.
+  void replaceNodes(const CHIPGraph &Other) {
+    CHIPGraph Copy(Other);
+    std::map<CHIPGraphNode *, CHIPGraphNode *> OldToNew;
+    for (size_t I = 0; I < Nodes_.size(); ++I) {
+      Copy.Nodes_[I]->Enabled_ = Nodes_[I]->Enabled_;
+      Copy.Nodes_[I]->Graph_ = this;
+      OldToNew[Nodes_[I]] = Copy.Nodes_[I];
+    }
+    for (auto &Entry : CloneMap_)
+      Entry.second = OldToNew[Entry.second];
+    Nodes_.swap(Copy.Nodes_);
+    for (auto *Old : Copy.Nodes_)
+      delete Old;
+  }
   void addNode(CHIPGraphNode *TheNode);
   void removeNode(CHIPGraphNode *TheNode);
   /**
@@ -741,8 +748,6 @@ public:
   ~CHIPGraphExec() {}
 
   void launch(chipstar::Queue *Queue);
-
-  CHIPGraph *getOriginalGraphPtr() const { return OriginalGraph_; }
 
   CHIPGraph &getCompiledGraph() { return CompiledGraph_; }
 
