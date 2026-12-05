@@ -39,15 +39,21 @@ static hipError_t addKernel(hipGraphNode_t *N, hipGraph_t G, int Slot,
   return hipGraphAddKernelNode(N, G, Dep, Dep ? 1 : 0, &K);
 }
 
-static int check(hipGraphExec_t Exec, int A, int B, int C) {
+static int checkAt(int Line, hipGraphExec_t Exec, int A, int B, int C) {
   CHECK(hipMemset(Dev, 0, 3 * sizeof(int)));
   CHECK(hipGraphLaunch(Exec, 0));
   CHECK(hipDeviceSynchronize());
   int Out[3];
   CHECK(hipMemcpy(Out, Dev, sizeof(Out), hipMemcpyDeviceToHost));
-  EXPECT(Out[0] == A && Out[1] == B && Out[2] == C);
+  if (Out[0] != A || Out[1] != B || Out[2] != C) {
+    std::cout << "FAIL line " << Line << ": got " << Out[0] << " " << Out[1]
+              << " " << Out[2] << ", want " << A << " " << B << " " << C
+              << "\n";
+    return 2;
+  }
   return 0;
 }
+#define check(...) checkAt(__LINE__, __VA_ARGS__)
 
 // Memcpy, kernel and memset nodes, with Memcpy -> Kernel as the only edge.
 static int build(hipGraph_t *G, int *Host, int Value, int Fill,
