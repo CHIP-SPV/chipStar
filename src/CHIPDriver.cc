@@ -233,6 +233,55 @@ extern void CHIPInitialize() {
                           hipErrorInitializationError);
 }
 
+void CHIPDrainQueues() {
+  if (!Backend)
+    return;
+  // Exit has no caller to report to, so a failed sync is only logged.
+  auto FinishAtExit = [](chipstar::Queue *Q) {
+    try {
+      Q->finish();
+    } catch (CHIPError &Err) {
+      logError("Queue sync at exit failed: {}", Err.getMsgStr());
+    }
+  };
+  // Synchronize all devices so pending operations complete before exit.
+  for (auto Dev : Backend->getDevices()) {
+    // Sync all user queues
+    {
+      std::lock_guard<std::mutex> Lock(Dev->QueueAddRemoveMtx);
+      for (auto Q : Dev->getQueuesNoLock()) {
+        FinishAtExit(Q);
+      }
+    }
+    // Sync default queues
+    auto LegacyQueue = Dev->getLegacyDefaultQueue();
+    if (LegacyQueue) {
+      FinishAtExit(LegacyQueue);
+    }
+    // Note: the per-thread default queue is deliberately NOT synced here.
+    // PerThreadDefaultQueue is a thread_local unique_ptr whose destructor
+    // may already have run by the time this atexit handler executes (TLS
+    // destruction order versus atexit order is implementation-defined).
+    // Reading destroyed TLS is UB and segfaults with some compilers (e.g.
+    // clang 23). A null check cannot help: it reads the same destroyed
+    // storage.
+    //
+    // Nothing else syncs it either. ~Queue() does not wait,
+    // ~CHIPQueueOpenCL() only releases its poll marker, and
+    // ~CHIPQueueLevel0() skips finish() on purpose because the Level Zero
+    // context may already be gone. So
+    // in-flight work on a per-thread stream is not awaited at exit. Fixing
+    // that needs a non-TLS registry of the per-thread queues; see issue
+    // #1439.
+  }
+}
+
+void CHIPRegisterExitDrain() {
+  static std::once_flag Registered;
+  // WORKAROUND(CHIP-SPV/chipStar#2722, pocl/pocl#1612): PoCL's lazy JIT creates LLVM statics after our startup atexit handler. Remove when PoCL no longer compiles lazily on its driver thread.
+  std::call_once(Registered, [] { std::atexit(CHIPDrainQueues); });
+}
+
 void CHIPUninitializeCallOnce() {
   logDebug("Uninitializing CHIP...");
   if (ChipEnvVars.getSkipUninit()) {
@@ -245,44 +294,7 @@ void CHIPUninitializeCallOnce() {
       logInfo("Unloaded module count: {}", getSPVRegister().getNumSources());
     }
 
-    // Exit has no caller to report to, so a failed sync is only logged.
-    auto FinishAtExit = [](chipstar::Queue *Q) {
-      try {
-        Q->finish();
-      } catch (CHIPError &Err) {
-        logError("Queue sync at exit failed: {}", Err.getMsgStr());
-      }
-    };
-    // Synchronize all devices so pending operations complete before exit.
-    for (auto Dev : Backend->getDevices()) {
-      // Sync all user queues
-      {
-        std::lock_guard<std::mutex> Lock(Dev->QueueAddRemoveMtx);
-        for (auto Q : Dev->getQueuesNoLock()) {
-          FinishAtExit(Q);
-        }
-      }
-      // Sync default queues
-      auto LegacyQueue = Dev->getLegacyDefaultQueue();
-      if (LegacyQueue) {
-        FinishAtExit(LegacyQueue);
-      }
-      // Note: the per-thread default queue is deliberately NOT synced here.
-      // PerThreadDefaultQueue is a thread_local unique_ptr whose destructor
-      // may already have run by the time this atexit handler executes (TLS
-      // destruction order versus atexit order is implementation-defined).
-      // Reading destroyed TLS is UB and segfaults with some compilers (e.g.
-      // clang 23). A null check cannot help: it reads the same destroyed
-      // storage.
-      //
-      // Nothing else syncs it either. ~Queue() does not wait,
-      // ~CHIPQueueOpenCL() only releases its poll marker, and
-      // ~CHIPQueueLevel0() skips finish() on purpose because the Level Zero
-      // context may already be gone. So
-      // in-flight work on a per-thread stream is not awaited at exit. Fixing
-      // that needs a non-TLS registry of the per-thread queues; see issue
-      // #1439.
-    }
+    CHIPDrainQueues();
 
     // Exit has no caller to report to.
     try {
