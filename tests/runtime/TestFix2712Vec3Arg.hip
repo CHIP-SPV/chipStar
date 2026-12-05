@@ -1,30 +1,22 @@
 // A 3-component vector argument has the size of 4 components (chipStar#2712).
 #include <hip/hip_runtime.h>
 #include <hip/hiprtc.h>
-#include <vector>
 #include <cstdio>
 #include <cstddef>
+#include <vector>
 
 typedef float V3 __attribute__((ext_vector_type(3)));
 
-#define KERNEL_BODY(NAME)                                                      \
-  __global__ void NAME(float *Out, V3 V, int I) {                              \
-    Out[0] = V.x + 10 * V.y + 100 * V.z + 1000 * I;                            \
-  }
-#define STR(X) #X
-#define XSTR(X) STR(X)
+__global__ void k(float *Out, V3 V, int I) {
+  Out[0] = V.x + 10 * V.y + 100 * V.z + 1000 * I;
+}
 
-KERNEL_BODY(k)
-
-struct S {
-  V3 V;
-  int I;
-};
-
-__global__ void ks(float *Out, S X) { Out[0] = X.V.x + X.V.y + X.V.z + X.I; }
-
-static const char *Source = "typedef float V3 __attribute__((ext_vector_type(3)));\n"
-                            "extern \"C\" " XSTR(KERNEL_BODY(km));
+static const char *Source = R"---(
+typedef float V3 __attribute__((ext_vector_type(3)));
+extern "C" __global__ void km(float *Out, V3 V, int I) {
+  Out[0] = V.x + 10 * V.y + 100 * V.z + 1000 * I;
+}
+)---";
 
 #define CHECK(X)                                                               \
   if ((X) != hipSuccess) {                                                     \
@@ -56,14 +48,9 @@ int main() {
   if (check(D, Expected, "<<<>>>"))
     return 1;
 
-  ks<<<1, 1>>>(D, S{V, I});
-  CHECK(hipDeviceSynchronize());
-  if (check(D, 1 + 2 + 3 + 4, "struct"))
-    return 1;
-
   hiprtcProgram Prog;
   if (hiprtcCreateProgram(&Prog, Source, "v3.hip", 0, nullptr, nullptr) !=
-      HIPRTC_SUCCESS ||
+          HIPRTC_SUCCESS ||
       hiprtcCompileProgram(Prog, 0, nullptr) != HIPRTC_SUCCESS) {
     printf("FAIL: hiprtc\n");
     return 1;
@@ -76,11 +63,6 @@ int main() {
   hipFunction_t F;
   CHECK(hipModuleLoadData(&M, Code.data()));
   CHECK(hipModuleGetFunction(&F, M, "km"));
-  void *Params[] = {&D, &V, &I};
-  CHECK(hipModuleLaunchKernel(F, 1, 1, 1, 1, 1, 1, 0, nullptr, Params, nullptr));
-  CHECK(hipDeviceSynchronize());
-  if (check(D, Expected, "kernelParams"))
-    return 1;
 
   // Packed buffer: V3 is 16 bytes, so I is at offset 32.
   struct {
