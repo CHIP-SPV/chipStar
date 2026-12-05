@@ -1635,7 +1635,11 @@ hipError_t hipGraphExecUpdate(hipGraphExec_t hGraphExec, hipGraph_t hGraph,
   LOCK(ApiMtx);
   CHIPInitialize();
 
-  if (!hGraphExec || !hGraph || !hErrorNode_out || !updateResult_out)
+  if (!hErrorNode_out || !updateResult_out)
+    RETURN(hipErrorInvalidValue);
+  *hErrorNode_out = nullptr;
+  *updateResult_out = hipGraphExecUpdateError;
+  if (!hGraphExec || !hGraph)
     RETURN(hipErrorInvalidValue);
 
   // Nodes are paired by creation order, the order the executable graph cloned
@@ -1643,8 +1647,6 @@ hipError_t hipGraphExecUpdate(hipGraphExec_t hGraphExec, hipGraph_t hGraph,
   // gone or edited since instantiation.
   auto &ExecNodes = EXEC(hGraphExec)->getCompiledGraph().getNodes();
   auto &NewNodes = GRAPH(hGraph)->getNodes();
-  *hErrorNode_out = nullptr;
-  *updateResult_out = hipGraphExecUpdateSuccess;
   auto Fail = [&](hipGraphExecUpdateResult Result, CHIPGraphNode *Node) {
     *updateResult_out = Result;
     *hErrorNode_out = Node;
@@ -1660,28 +1662,17 @@ hipError_t hipGraphExecUpdate(hipGraphExec_t hGraphExec, hipGraph_t hGraph,
     auto *Exec = ExecNodes[I];
     if (New->getType() != Exec->getType())
       return Fail(hipGraphExecUpdateErrorNodeTypeChanged, New);
-    switch (New->getType()) {
-    case hipGraphNodeTypeMemcpy:
-      if (static_cast<CHIPGraphNodeMemcpy *>(New)->getKind() !=
-          static_cast<CHIPGraphNodeMemcpy *>(Exec)->getKind())
+    if (New->getType() == hipGraphNodeTypeMemcpy) {
+      auto NewKind = static_cast<CHIPGraphNodeMemcpy *>(New)->getKind();
+      auto ExecKind = static_cast<CHIPGraphNodeMemcpy *>(Exec)->getKind();
+      if (NewKind != ExecKind && NewKind != hipMemcpyDefault &&
+          ExecKind != hipMemcpyDefault)
         return Fail(hipGraphExecUpdateErrorParametersChanged, New);
-      break;
-    case hipGraphNodeTypeGraph: {
+    } else if (New->getType() == hipGraphNodeTypeGraph) {
       auto *NewChild = static_cast<CHIPGraphNodeGraph *>(New)->getGraph();
       auto *ExecChild = static_cast<CHIPGraphNodeGraph *>(Exec)->getGraph();
       if (NewChild->getNodes().size() != ExecChild->getNodes().size())
-        return Fail(hipGraphExecUpdateErrorParametersChanged, New);
-      break;
-    }
-    case hipGraphNodeTypeKernel:
-    case hipGraphNodeTypeMemset:
-    case hipGraphNodeTypeHost:
-    case hipGraphNodeTypeEventRecord:
-    case hipGraphNodeTypeWaitEvent:
-    case hipGraphNodeTypeEmpty:
-      break;
-    default:
-      return Fail(hipGraphExecUpdateErrorNotSupported, New);
+        return Fail(hipGraphExecUpdateErrorTopologyChanged, New);
     }
   }
 
@@ -1693,45 +1684,8 @@ hipError_t hipGraphExecUpdate(hipGraphExec_t hGraphExec, hipGraph_t hGraph,
     if (NewDeps[I] != ExecDeps[I])
       return Fail(hipGraphExecUpdateErrorTopologyChanged, NewNodes[I]);
 
-  for (size_t I = 0; I < NewNodes.size(); ++I) {
-    auto *New = NewNodes[I];
-    auto *Exec = ExecNodes[I];
-    switch (New->getType()) {
-    case hipGraphNodeTypeKernel:
-      static_cast<CHIPGraphNodeKernel *>(Exec)->setParams(
-          static_cast<CHIPGraphNodeKernel *>(New)->getParams());
-      break;
-    case hipGraphNodeTypeMemcpy:
-      static_cast<CHIPGraphNodeMemcpy *>(Exec)->copyParamsFrom(
-          *static_cast<CHIPGraphNodeMemcpy *>(New));
-      break;
-    case hipGraphNodeTypeMemset: {
-      auto Params = static_cast<CHIPGraphNodeMemset *>(New)->getParams();
-      static_cast<CHIPGraphNodeMemset *>(Exec)->setParams(&Params);
-      break;
-    }
-    case hipGraphNodeTypeHost: {
-      auto Params = static_cast<CHIPGraphNodeHost *>(New)->getParams();
-      static_cast<CHIPGraphNodeHost *>(Exec)->setParams(&Params);
-      break;
-    }
-    case hipGraphNodeTypeGraph:
-      static_cast<CHIPGraphNodeGraph *>(Exec)->setGraph(
-          static_cast<CHIPGraphNodeGraph *>(New)->getGraph());
-      break;
-    case hipGraphNodeTypeEventRecord:
-      static_cast<CHIPGraphNodeEventRecord *>(Exec)->setEvent(
-          static_cast<CHIPGraphNodeEventRecord *>(New)->getEvent());
-      break;
-    case hipGraphNodeTypeWaitEvent:
-      static_cast<CHIPGraphNodeWaitEvent *>(Exec)->setEvent(
-          static_cast<CHIPGraphNodeWaitEvent *>(New)->getEvent());
-      break;
-    default:
-      break;
-    }
-  }
-
+  EXEC(hGraphExec)->getCompiledGraph().replaceNodes(*GRAPH(hGraph));
+  *updateResult_out = hipGraphExecUpdateSuccess;
   RETURN(hipSuccess);
   CHIP_CATCH
 }
