@@ -89,7 +89,18 @@ inline const std::unordered_map<void *, cl_hip_error_map_t> &clHipErrorMaps() {
       {CL_INVALID_ARG_VALUE, hipErrorInvalidValue},
       {CL_INVALID_MEM_OBJECT, hipErrorInvalidResourceHandle},
       {CL_INVALID_SAMPLER, hipErrorInvalidResourceHandle},
-      {CL_INVALID_ARG_SIZE, hipErrorInvalidValue}}},
+      {CL_INVALID_ARG_SIZE, hipErrorInvalidValue},
+      {CL_OUT_OF_RESOURCES, hipErrorOutOfMemory},
+      {CL_OUT_OF_HOST_MEMORY, hipErrorOutOfMemory}}},
+
+    {(void *)&clSetKernelArgSVMPointer,
+     {{CL_SUCCESS, hipSuccess},
+      {CL_INVALID_KERNEL, hipErrorInvalidHandle},
+      {CL_INVALID_ARG_INDEX, hipErrorInvalidValue},
+      {CL_INVALID_ARG_VALUE, hipErrorInvalidValue},
+      {CL_INVALID_OPERATION, hipErrorInvalidValue},
+      {CL_OUT_OF_RESOURCES, hipErrorOutOfMemory},
+      {CL_OUT_OF_HOST_MEMORY, hipErrorOutOfMemory}}},
 
     {(void *)&clEnqueueNDRangeKernel,
      {{CL_SUCCESS, hipSuccess},
@@ -416,6 +427,7 @@ inline const std::unordered_map<void *, cl_hip_error_map_t> &clHipErrorMaps() {
       {CL_INVALID_BUILD_OPTIONS, hipErrorInvalidValue},
       {CL_INVALID_OPERATION, hipErrorInvalidValue},
       {CL_COMPILER_NOT_AVAILABLE, hipErrorNotSupported},
+      {CL_COMPILE_PROGRAM_FAILURE, hipErrorInvalidImage},
       {CL_OUT_OF_RESOURCES, hipErrorOutOfMemory},
       {CL_OUT_OF_HOST_MEMORY, hipErrorOutOfMemory}}},
 

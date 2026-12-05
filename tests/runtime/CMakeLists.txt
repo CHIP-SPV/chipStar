@@ -103,6 +103,7 @@ set(RUNTIME_TESTS_MANUAL
   TestFix1604ClFlushErrorMap.hip  # run under an interposer by a driver script
   TestFix2008ClSetEventCallbackErrorMap.hip # links an interposer
   TestFix2362CoarseMapHostPointer.hip # links an interposer
+  TestFix2713SetKernelArgError.hip # links an interposer, registered below
   TestFix1543SwitchModeEventLeak.hip # run under an interposer by a driver script
   TestFixFunctionLocalStaticDeviceVar.hip # multi-TU, second TU under inputs/
   TestFix1601ExtractorMultiTUDoubles.hip # multi-TU, compiled by its .bash, not a test
@@ -654,6 +655,25 @@ if(UNIX AND NOT APPLE)
   add_test(NAME TestFix2008ClSetEventCallbackErrorMap
     COMMAND TestFix2008ClSetEventCallbackErrorMap)
   set_tests_properties(TestFix2008ClSetEventCallbackErrorMap PROPERTIES
+    SKIP_RETURN_CODE ${CHIP_SKIP_TEST})
+endif()
+
+# A failing clSetKernelArg must fail the launch itself (#2713); the test links
+# an interposer that fails the call.
+if(UNIX AND NOT APPLE)
+  set_source_files_properties(TestFix2713SetKernelArgError.hip
+    PROPERTIES LANGUAGE CXX)
+  add_executable(TestFix2713SetKernelArgError
+    TestFix2713SetKernelArgError.hip
+    ClSetKernelArgErrorInterposer.cpp)
+  target_link_libraries(TestFix2713SetKernelArgError
+    CHIP deviceInternal ${CMAKE_DL_LIBS})
+  target_include_directories(TestFix2713SetKernelArgError
+    PRIVATE $<TARGET_PROPERTY:CHIP,INCLUDE_DIRECTORIES>)
+
+  add_test(NAME TestFix2713SetKernelArgError
+    COMMAND TestFix2713SetKernelArgError)
+  set_tests_properties(TestFix2713SetKernelArgError PROPERTIES
     SKIP_RETURN_CODE ${CHIP_SKIP_TEST})
 endif()
 
