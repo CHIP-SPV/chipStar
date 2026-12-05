@@ -1179,7 +1179,7 @@ int chipstar::Device::getAttr(hipDeviceAttribute_t Attr) const {
     return Prop.clockRate; // Approximate with clock rate
     break;
   case hipDeviceAttributeImageSupport:
-    return 0; // Not supported in chipStar
+    return Prop.maxTexture1D > 0;
     break;
   case hipDeviceAttributeMaxThreadsDim:
     return Prop.maxThreadsDim[0];
