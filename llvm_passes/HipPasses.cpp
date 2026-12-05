@@ -2203,6 +2203,43 @@ public:
   static bool isRequired() { return true; }
 };
 
+// WORKAROUND(CHIP-SPV/chipStar#2400, no upstream report): Mesa turns
+// OpAtomicLoad and OpAtomicStore into plain accesses, which an Intel Xe2 core
+// serves from its own cache, so a thread keeps reading the value it saw first.
+// Integer atomic loads and stores become atomic or-with-0 and exchange, on
+// every device: one module serves them all.
+// Remove when Mesa keeps atomic loads and stores out of that cache.
+class HipVulkanAtomicLoadStorePass
+    : public HipRequiredPassInfoMixin<HipVulkanAtomicLoadStorePass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    bool Changed = false;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      auto *LI = dyn_cast<LoadInst>(&I);
+      auto *SI = dyn_cast<StoreInst>(&I);
+      if (!(LI && LI->isAtomic()) && !(SI && SI->isAtomic()))
+        continue;
+      Type *Ty = getLoadStoreType(&I);
+      if (!Ty->isIntegerTy())
+        continue;
+      IRBuilder<> B(&I);
+      Value *Old = B.CreateAtomicRMW(
+          LI ? AtomicRMWInst::Or : AtomicRMWInst::Xchg,
+          getLoadStorePointerOperand(&I),
+          LI ? ConstantInt::get(Ty, 0) : SI->getValueOperand(),
+          getLoadStoreAlignment(&I),
+          LI ? LI->getOrdering() : SI->getOrdering(),
+          LI ? LI->getSyncScopeID() : SI->getSyncScopeID());
+      if (LI)
+        LI->replaceAllUsesWith(Old);
+      I.eraseFromParent();
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+  static bool isRequired() { return true; }
+};
+
 // Logical SPIR-V cannot select between variables, so a load through a select
 // of two pointers that are safe to load becomes a select of two loads, and a
 // store through one becomes a store on each side of a branch.
@@ -4448,6 +4485,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   // A Volatile memory operand does not make another invocation's store visible
   // under the GLSL450 memory model, so volatile becomes a relaxed atomic.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipLowerVolatileAccessesPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanAtomicLoadStorePass()));
   MPM.addPass(InternalizePass([](const GlobalValue &GV) {
     const auto *F = dyn_cast<Function>(&GV);
     return F && F->getCallingConv() == CallingConv::SPIR_KERNEL;
