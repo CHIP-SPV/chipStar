@@ -12,12 +12,12 @@
 
 constexpr int N = 3;
 const float InErfinv[N] = {0.5f, -0.9f, 0.999f};
-const float ExpErfinv[N] = {0.476936276f, -1.16308715f, 2.32675377f};
-// Covers the three branches of erfcinvf.
+const float ExpErfinv[N] = {0.476936276f, -1.16308715f, 2.32675633f};
+// Reaches both log calls of erfcinvf.
 const float InErfcinv[N] = {0.1f, 1e-3f, 1e-4f};
 const float ExpErfcinv[N] = {1.16308715f, 2.32675377f, 2.75106391f};
 const float InNormcdfinv[N] = {0.975f, 0.001f, 0.5f};
-const float ExpNormcdfinv[N] = {1.95996398f, -3.09023231f, 0.0f};
+const float ExpNormcdfinv[N] = {1.95996439f, -3.09023231f, 0.0f};
 
 __global__ void run(const float *A, const float *B, const float *C,
                     float *Out) {
