@@ -228,7 +228,21 @@ target_link_libraries(TestFix2243OpenCLExitFinishError ${CMAKE_DL_LIBS})
 # The verdict must be the exit code: PASS would print before teardown.
 set_tests_properties(TestFix2243OpenCLExitFinishError PROPERTIES PASS_REGULAR_EXPRESSION "")
 # The verdict must be the exit code: PASS prints before the crash at exit.
-set_tests_properties(TestFix2722ExitWithoutSync PROPERTIES PASS_REGULAR_EXPRESSION "")
+# Run cold then warm: with a populated chipStar module cache PoCL JITs at
+# kernel run. Each run gets its own PoCL cache so PoCL does not skip that.
+set(CACHE_2722 ${CMAKE_CURRENT_BINARY_DIR}/TestFix2722Cache)
+add_test(NAME TestFix2722ResetCache
+  COMMAND ${CMAKE_COMMAND} -E remove_directory ${CACHE_2722})
+set_tests_properties(TestFix2722ResetCache PROPERTIES FIXTURES_SETUP Fix2722)
+add_test(NAME TestFix2722ExitWithoutSyncWarm
+  COMMAND TestFix2722ExitWithoutSync)
+foreach(T TestFix2722ExitWithoutSync TestFix2722ExitWithoutSyncWarm)
+  set_tests_properties(${T} PROPERTIES
+    PASS_REGULAR_EXPRESSION "" FIXTURES_REQUIRED Fix2722
+    ENVIRONMENT "CHIP_MODULE_CACHE_DIR=${CACHE_2722};POCL_CACHE_DIR=${CACHE_2722}/pocl-${T}")
+endforeach()
+set_tests_properties(TestFix2722ExitWithoutSyncWarm PROPERTIES
+  DEPENDS TestFix2722ExitWithoutSync)
 # Exports its vkQueueSubmit interposer so libCHIP binds to it.
 set_target_properties(TestFix2273VulkanFailedSubmitTimeline PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2273VulkanFailedSubmitTimeline ${CMAKE_DL_LIBS})

@@ -1519,7 +1519,6 @@ chipstar::Module *chipstar::Device::getOrCreateModule(const SPVModule &SrcMod) {
     FailedSrcMods_.emplace(&SrcMod, Err);
     throw;
   }
-  CHIPRegisterExitDrain();
   auto end = std::chrono::high_resolution_clock::now();
   auto duration =
       std::chrono::duration_cast<std::chrono::microseconds>(end - start);

@@ -233,8 +233,8 @@ extern void CHIPInitialize() {
                           hipErrorInitializationError);
 }
 
-void CHIPDrainQueues() {
-  if (!Backend)
+static void CHIPDrainQueues() {
+  if (!Backend || ChipEnvVars.getSkipUninit())
     return;
   // Exit has no caller to report to, so a failed sync is only logged.
   auto FinishAtExit = [](chipstar::Queue *Q) {
@@ -278,7 +278,9 @@ void CHIPDrainQueues() {
 
 void CHIPRegisterExitDrain() {
   static std::once_flag Registered;
-  // WORKAROUND(CHIP-SPV/chipStar#2722, pocl/pocl#1612): PoCL's lazy JIT creates LLVM statics after our startup atexit handler. Remove when PoCL no longer compiles lazily on its driver thread.
+  // WORKAROUND(CHIP-SPV/chipStar#2722, pocl/pocl#1612): PoCL's lazy JIT
+  // creates LLVM statics after our startup atexit handler. Remove when PoCL
+  // no longer compiles lazily on its driver thread.
   std::call_once(Registered, [] { std::atexit(CHIPDrainQueues); });
 }
 
