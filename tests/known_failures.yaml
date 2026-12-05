@@ -565,6 +565,7 @@ ANY:
     Unit_hipGraphAddMemcpyNode_HostToHost_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipHostMalloc_AllocateMoreThanAvailGPUMemory_MemoryTest2: 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     Unit_hipHostMalloc_AllocateUseMoreThanAvailGPUMemory_MemoryTest2: 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
+    Unit_hipLaunchKernel_Positive_Parameters_ExecutionControlTest: 'PoCL: launches without synchronize, then the exit-time queue drain races PoCL compiling on destroyed LLVM statics (https://github.com/CHIP-SPV/chipStar/issues/2722)'
     Unit_hipMalloc_Positive_Alignment_MemoryTest2: 'Memory tests fail on PoCL'
     Unit_hipMalloc_Positive_Basic_MemoryTest2: 'Memory tests fail on PoCL'
     Unit_hipMemFaultStackAllocation_Check_KernelTest: 'Kernel tests fail on PoCL'
