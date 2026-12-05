@@ -132,7 +132,6 @@ def prepare_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--generate-code", action=IgnoredOption, quiet=True)
     parser.add_argument("-G", "--device-debug", nargs=0, action=IgnoredOption,
                         help="Generate debug information for device code.")
-    parser.add_argument("--debug", action='store_true')
     # "The compiler has an option (-use_fast_math) that forces each
     # function in Table 9 to compile to its intrinsic counterpart. "
     # [CUDA PM v12.2 13.2].
@@ -395,7 +394,7 @@ def main():
         else:
             argv.append(arg)
 
-    # argparse would read -g as an abbreviation of -gencode.
+    # argparse would read -g as an abbreviation of -gencode; clang takes --debug as -g.
     argv = ["--debug" if arg == "-g" else arg for arg in argv]
     known_args, other_args = prepare_argparser().parse_known_args(argv)
 
@@ -477,9 +476,6 @@ def main():
     
     if known_args.device_c or known_args.dc or "-dc" in other_args or "--device-c" in other_args:
         hipcc_args.append("-c")
-
-    if known_args.debug:
-        hipcc_args.append("-g")
 
     # Host objects must link into PIE executables (system g++ defaults to PIE).
     hipcc_args.append("-fPIE")
