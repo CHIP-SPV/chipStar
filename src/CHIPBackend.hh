@@ -1211,7 +1211,8 @@ public:
 
 /// Resolve the storage address of the device global backing an implicit
 /// DeviceGlobal kernel argument (globals-as-kernel-args lowering). Throws
-/// hipErrorLaunchFailure if the global's storage is not allocated.
+/// hipErrorLaunchFailure if the global's storage is not allocated. Returns null
+/// for ChipNullKernelArgName.
 void *getDeviceGlobalArgAddr(chipstar::Kernel *Kernel,
                              const SPVFuncInfo::KernelArg &Arg);
 
