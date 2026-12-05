@@ -555,7 +555,7 @@ class SPIRVmodule {
   SPVFuncInfoMap KernelInfoMap_;
   // Records of result IDs decorated with ByVal function parameter attribute.
   std::map<InstWord, bool> ByValParams_;
-  /// Alignment decorations of function parameters.
+  /// Alignment decoration of every decorated result ID.
   std::map<InstWord, size_t> ParamAlignments_;
   std::unordered_map<InstWord, std::unique_ptr<SPIRVinst>> IdToInstMap_;
   /// Names of globals and functions.
@@ -636,7 +636,6 @@ public:
         for (auto &Kv : SpilledArgAnnotations_[KernelName]) {
           FnInfo->ArgTypeInfo_[Kv.first].Kind = SPVTypeKind::PODByRef;
           FnInfo->ArgTypeInfo_[Kv.first].Size = Kv.second;
-          FnInfo->ArgTypeInfo_[Kv.first].Alignment = 0;
         }
       }
 
@@ -735,7 +734,7 @@ private:
     
     SPIRVtype *ParamType = TypeMap_[ParamTypeID];
     size_t ParamSize = 0;
-    size_t ParamAlign = ParamType->alignment();
+    size_t ParamAlign = 0; // 0: unknown, the argument layout rounds its size.
     SPVTypeKind TypeKind = SPVTypeKind::Unknown;
     if (ByValParams_.count(Inst.getResultID())) {
       // ByVal attribute may only be attached on pointer parameters.
@@ -751,7 +750,6 @@ private:
         assert(PointeeType && "Can't calculate parameter size due to missing "
                               "pointee type info!");
         ParamSize = PointeeType->size();
-        ParamAlign = PointeeType->alignment();
       }
       auto AlignIt = ParamAlignments_.find(Inst.getResultID());
       if (AlignIt != ParamAlignments_.end())
