@@ -131,6 +131,20 @@ static void openCallbackGates() {
   }
 }
 
+static bool allGatesOpen() {
+  if (RunningCallback && !RunningCallback->GateOpen)
+    return false;
+  LOCK(Backend->CallbackQueueMtx);
+  bool AllOpen = true;
+  for (size_t I = Backend->CallbackQueue.size(); I > 0; --I) {
+    auto *Cb = Backend->CallbackQueue.front();
+    Backend->CallbackQueue.pop();
+    Backend->CallbackQueue.push(Cb);
+    AllOpen &= !Cb || static_cast<CHIPCallbackDataVulkan *>(Cb)->GateOpen;
+  }
+  return AllOpen;
+}
+
 // On the callback thread the gate opens rather than the wait deadlocking on it.
 template <class F> static VkResult waitGated(F Wait) {
   if (!InCallbackThread)
@@ -2846,7 +2860,19 @@ CHIPQueueVulkan::~CHIPQueueVulkan() {
   VkQueue Q = ChipDevice_->getComputeQueue();
   if (Q != VK_NULL_HANDLE) {
     // vkQueueWaitIdle requires external synchronization of the VkQueue.
-    std::lock_guard<std::mutex> SubmitLock(ChipDevice_->getSubmitMtx());
+    std::unique_lock<std::mutex> SubmitLock(ChipDevice_->getSubmitMtx(),
+                                            std::defer_lock);
+    // Under a callback the queue cannot idle while a gate is closed; with
+    // SubmitMtx held nothing is submitted behind a new one.
+    while (true) {
+      if (InCallbackThread)
+        openCallbackGates();
+      SubmitLock.lock();
+      if (!InCallbackThread || allGatesOpen())
+        break;
+      SubmitLock.unlock();
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
     // Ignore the result; the device may already be lost.
     (void)vkQueueWaitIdle(Q);
   }
