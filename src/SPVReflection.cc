@@ -88,7 +88,8 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
       return false;
     switch (Op) {
     case 14: // OpMemoryModel
-      Logical = WC >= 3 && W[1] == 0;
+      // Logical, or PhysicalStorageBuffer64 in a module with physical pointers.
+      Logical = WC >= 3 && (W[1] == 0 || W[1] == 5348);
       break;
     case 15: // OpEntryPoint
       if (WC >= 4 && W[1] == 5 /*GLCompute*/) {

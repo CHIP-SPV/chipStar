@@ -99,6 +99,7 @@ struct VulkanKernelReflection {
   /// Binding of the storage buffer the POD arguments are read from instead of
   /// push constants, or -1.
   int32_t PodBufferBinding = -1;
+  bool PhysicalPointers = false; ///< The kernel reads through device addresses.
   /// Bytes of private arrays per invocation, and the binding of their buffer.
   uint32_t LocalMemBytes = 0;
   int32_t LocalMemBinding = -1;
