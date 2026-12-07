@@ -109,11 +109,18 @@ static bool gpuReadyDone(chipstar::CallbackData *Cb) {
   return Cb->GpuReady->getEventStatus() == EVENT_STATUS_RECORDED;
 }
 
+// The queues with a timeline value that failed to signal.
+static std::mutex FailedSignalMtx;
+static std::set<CHIPQueueVulkan *> FailedSignalQueues;
+
 static void openGate(CHIPCallbackDataVulkan *Cb) {
   if (!Cb || Cb->GateOpen)
     return;
   auto *Q = static_cast<CHIPQueueVulkan *>(Cb->ChipQueue);
-  Q->signalTimelineValue(Cb->DoneValue);
+  if (!Q->signalTimelineValue(Cb->DoneValue)) {
+    std::lock_guard<std::mutex> Lock(FailedSignalMtx);
+    FailedSignalQueues.insert(Q);
+  }
   Cb->GateOpen = true;
 }
 
@@ -644,6 +651,15 @@ void EventMonitorVulkan::monitor() {
       RunningCallback = nullptr;
       openGate(V);
       delete V;
+    }
+
+    // Every waiter on a queue's timeline is stuck until its signal succeeds.
+    {
+      std::lock_guard<std::mutex> Lock(FailedSignalMtx);
+      for (auto It = FailedSignalQueues.begin();
+           It != FailedSignalQueues.end();)
+        It = (*It)->retryFailedSignal() ? FailedSignalQueues.erase(It)
+                                        : std::next(It);
     }
 
     // Drop finished events nothing depends on, except user events.
@@ -2838,6 +2854,10 @@ CHIPQueueVulkan::CHIPQueueVulkan(chipstar::Device *ChipDevice,
 }
 
 CHIPQueueVulkan::~CHIPQueueVulkan() {
+  {
+    std::lock_guard<std::mutex> Lock(FailedSignalMtx);
+    FailedSignalQueues.erase(this);
+  }
   VkDevice Dev =
       ChipDevice_ ? ChipDevice_->getLogicalDevice() : VK_NULL_HANDLE;
   if (Dev == VK_NULL_HANDLE)
@@ -4265,6 +4285,10 @@ void CHIPQueueVulkan::finishWithoutEventsMtx() {
     VkResult Res;
     while ((Res = vkWaitSemaphores(ChipDevice_->getLogicalDevice(), &WI,
                                    1'000'000'000)) == VK_TIMEOUT) {
+      if (!retryFailedSignal())
+        CHIPERR_LOG_AND_THROW("a stream callback's completion could not be "
+                              "signalled",
+                              hipErrorUnknown);
       std::lock_guard<std::mutex> Lock(ChipDevice_->getSubmitMtx());
       Res = vkQueueSubmit(ChipDevice_->getComputeQueue(), 0, nullptr,
                           VK_NULL_HANDLE);
@@ -4282,14 +4306,34 @@ uint64_t CHIPQueueVulkan::reserveTimelineValue() {
   return ++TimelineValue_;
 }
 
-void CHIPQueueVulkan::signalTimelineValue(uint64_t Value) {
+bool CHIPQueueVulkan::signalTimelineValue(uint64_t Value) {
   std::lock_guard<std::mutex> Lock(QueueOpMtx_);
   VkSemaphoreSignalInfo SI{};
   SI.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
   SI.semaphore = TimelineSemaphore_;
   SI.value = Value;
-  checkVk(vkSignalSemaphore(ChipDevice_->getLogicalDevice(), &SI),
-          "CHIPQueueVulkan: vkSignalSemaphore failed", hipErrorTbd);
+  VkResult Res = vkSignalSemaphore(ChipDevice_->getLogicalDevice(), &SI);
+  if (Res == VK_SUCCESS)
+    return true;
+  // Not thrown: this runs on the event monitor thread.
+  logError("CHIPQueueVulkan: vkSignalSemaphore failed (VkResult={})",
+           static_cast<int>(Res));
+  FailedSignal_ = std::max(FailedSignal_, Value);
+  return false;
+}
+
+bool CHIPQueueVulkan::retryFailedSignal() {
+  std::lock_guard<std::mutex> Lock(QueueOpMtx_);
+  if (!FailedSignal_)
+    return true;
+  VkSemaphoreSignalInfo SI{};
+  SI.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+  SI.semaphore = TimelineSemaphore_;
+  SI.value = FailedSignal_;
+  if (vkSignalSemaphore(ChipDevice_->getLogicalDevice(), &SI) != VK_SUCCESS)
+    return false;
+  FailedSignal_ = 0;
+  return true;
 }
 
 bool CHIPQueueVulkan::query() {
