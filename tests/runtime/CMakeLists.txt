@@ -159,7 +159,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
 endif()
 # Vulkan compute has no texture support.
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2567ByvalTextureFields.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2567ByvalTextureFields.hip
+    TestFix2702ImageWarpLayout.hip)
 endif()
 # Warp votes link the device library, and Mali's clLinkProgram fails (-59).
 if(CHIP_MALI_GPU_WORKAROUNDS)
