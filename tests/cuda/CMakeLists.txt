@@ -125,3 +125,7 @@ if(UNIX AND NOT APPLE)
     COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc -c hello.cu -o ${CMAKE_CURRENT_BINARY_DIR}/pie.o && ${CMAKE_BINARY_DIR}/bin/cucc -pie ${CMAKE_CURRENT_BINARY_DIR}/pie.o -o ${CMAKE_CURRENT_BINARY_DIR}/pie"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
+
+# CUDA's C++ overload cudaEventCreate(cudaEvent_t*, unsigned) must compile.
+add_compile_test(NAME TestFix2633EventCreateFlags
+  COMPILE_OPTIONS "-c event-create-flags.cu -o /dev/null")
