@@ -819,7 +819,10 @@ chipstar::Queue *chipstar::Device::getPerThreadDefaultQueueNoLock() {
     PerThreadState = PerThreadQueueState::Live;
   }
 
-  return getLivePerThreadQueue();
+  // The thread's own queue is gone once its thread_locals are destroyed.
+  return PerThreadState == PerThreadQueueState::Live
+             ? PerThreadDefaultQueue.get()
+             : LegacyDefaultQueue;
 }
 
 std::vector<chipstar::Kernel *> chipstar::Device::getKernels() {
