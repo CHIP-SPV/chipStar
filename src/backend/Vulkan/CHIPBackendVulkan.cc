@@ -997,9 +997,12 @@ static void useDeviceClock(std::vector<uint32_t> &W) {
 // Aliased unsigned view of the same binding, which Vulkan allows for variables
 // sharing a set and binding. An atomic whose result is unused adds once per
 // subgroup for the lanes sharing the first lane's index (one CAS loop, not N).
-static void
-lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
-                            const CHIPDeviceVulkan &Dev) {
+// A 64-bit integer atomic the device cannot run (no Apple GPU has them) becomes
+// a load and a store holding a lock: the first word of a buffer the queue
+// binds at LockBinding, which is set when any atomic took it.
+static void lowerUnsupportedAtomics(std::vector<uint32_t> &W,
+                                    const CHIPDeviceVulkan &Dev,
+                                    int32_t &LockBinding) {
   using Inst = std::vector<uint32_t>;
   if (W.size() < 5)
     return;
@@ -1046,6 +1049,32 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
       return {0, 0};
     return {(*Base)[2], Width};
   };
+  // 2 for a 64-bit integer atomic the device cannot run, 1 for one it can or
+  // whose pointer is not understood, else 0.
+  auto IntAtomic = [&](const Inst &A) {
+    uint32_t O = Op(A);
+    if (O < 227 || O > 242 || A.size() < 5)
+      return 0;
+    const Inst *P = DefOf(A[O == 228 ? 1 : 3]);
+    const Inst *PT = P ? DefOf((*P)[1]) : nullptr;
+    const Inst *T = O != 228              ? DefOf(A[1])
+                    : PT && Op(*PT) == 32 ? DefOf((*PT)[3])
+                                          : nullptr;
+    if (!T && O == 228)
+      return 1; // A store of unknown width.
+    if (!T || Op(*T) != 21 || (*T)[2] != 64)
+      return 0;
+    const auto &Sg = Dev.getSubgroupProperties(); // The lock loop votes.
+    if (!PT || Op(*PT) != 32 || ((*PT)[2] != 12 && (*PT)[2] != 4) ||
+        !(Sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) ||
+        !(Sg.supportedOperations & VK_SUBGROUP_FEATURE_VOTE_BIT))
+      return 1;
+    return ((*PT)[2] == 12 ? Dev.hasBufferInt64Atomics()
+                           : Dev.hasSharedInt64Atomics())
+               ? 1
+               : 2;
+  };
+  constexpr uint32_t Locked = ~0u; // In Targets, for an integer atomic.
   std::vector<std::pair<uint32_t, uint32_t>> Targets;
   auto Index = [&] {
     Def.clear();
@@ -1053,8 +1082,8 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
       uint32_t O = Op(In[K]);
       if ((O >= 19 && O <= 32) && In[K].size() > 1) // OpType*
         Def[In[K][1]] = K;
-      else if ((O == 43 || O == 46 || O == 59 || O == 65 || O == 66 ||
-                O == 83) && In[K].size() > 2)
+      else if ((O == 43 || O == 46 || O == 55 || O == 59 || O == 65 ||
+                O == 66 || O == 67 || O == 70 || O == 83) && In[K].size() > 2)
         Def[In[K][2]] = K;
     }
     bool Any = false;
@@ -1062,12 +1091,15 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
     for (size_t K = 0; K < In.size(); ++K)
       if (Op(In[K]) == 6035 && In[K].size() == 7)
         Any |= (Targets[K] = Target(In[K])).first != 0;
+      else if (IntAtomic(In[K]) == 2)
+        Any |= (Targets[K] = {Locked, 64}).first != 0;
     return Any;
   };
   if (!Index())
     return;
 
   uint32_t Next = W[3];
+  std::unordered_map<uint32_t, uint32_t> Moved; // loop header -> its new body
   // A loop header holding an atomic becomes a pure header, its phis, merge
   // and a branch to a new block with the rest, so the atomic's block can split.
   {
@@ -1086,7 +1118,7 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
           Merge = J;
         if (Op(In[J]) == 245)
           LastPhi = J;
-        if (Op(In[J]) == 6035 && Targets[J].first)
+        if (Targets[J].first)
           Atomic = J;
       }
       if (!Merge || !Atomic) {
@@ -1095,6 +1127,7 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
         continue;
       }
       uint32_t Body = Next++;
+      Moved[In[K][1]] = Body;
       Re.insert(Re.end(), In.begin() + K, In.begin() + LastPhi + 1);
       Re.push_back(In[Merge]);
       Re.push_back(Mk(249, {Body}));
@@ -1217,6 +1250,10 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
   uint32_t Block = 0, Cur = 0;
   size_t FnStart = 0;
   bool Lowered32 = false, Lowered64 = false, Kept32 = false, Kept64 = false;
+  bool KeptI64 = false;
+  uint32_t LockVar = 0, LockPtr = 0, LockU = 0;
+  uint32_t False = 0;
+  std::unordered_map<uint32_t, uint32_t> Undefs; // by type
   for (size_t K = 0; K < In.size(); ++K) {
     const Inst &X = In[K];
     uint32_t O = Op(X);
@@ -1225,7 +1262,7 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
     if (O == 248)
       Block = Cur = X[1];
     bool Split = false;
-    if (O == 6035 && Targets[K].first) {
+    if (Targets[K].first) {
       Split = true; // No loop header after it in this block.
       for (size_t J = K + 1; J < In.size() && !Terminators.count(Op(In[J])); ++J)
         if (Op(In[J]) == 246)
@@ -1236,20 +1273,125 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
            ? (Split ? Lowered64 : Kept64)
            : (Split ? Lowered32 : Kept32)) = true;
     if (!Split) {
+      KeptI64 |= IntAtomic(X) != 0;
       Out.push_back(X);
       if (Terminators.count(O) && Block)
         Final[Block] = Cur;
       if (O == 56) { // Retarget phis that named a split block.
         for (size_t J = FnStart; J < Out.size(); ++J)
           if (Op(Out[J]) == 245 && !Ours.count(Out[J][2]))
-            for (size_t P = 4; P < Out[J].size(); P += 2)
-              if (auto F = Final.find(Out[J][P]); F != Final.end())
+            for (size_t P = 4; P < Out[J].size(); P += 2) {
+              // A split header's successors follow from its body.
+              auto Mv = Moved.find(Out[J][P]);
+              uint32_t From = Mv != Moved.end() ? Mv->second : Out[J][P];
+              if (auto F = Final.find(From); F != Final.end())
                 Out[J][P] = F->second;
+            }
         Final.clear();
       }
       continue;
     }
     auto [Var, Width] = Targets[K];
+    if (Var == Locked) {
+      if (!LockVar) {
+        LockBinding = 0;
+        for (const Inst &D : In)
+          if (Op(D) == 71 && D.size() == 4 && D[2] == 33 /*Binding*/)
+            LockBinding = std::max<int32_t>(LockBinding, D[3] + 1);
+        LockU = FindType([&](const Inst &T) {
+          return Op(T) == 21 && T[2] == 32 && T[3] == 0;
+        });
+        if (!LockU)
+          Types.push_back(Mk(21, {LockU = Next++, 32, 0}));
+        uint32_t St = Next++, PtrS = Next++;
+        Types.push_back(Mk(30, {St, LockU}));
+        Annots.push_back(Mk(71, {St, 2 /*Block*/}));
+        Annots.push_back(Mk(72, {St, 0, 35 /*Offset*/, 0}));
+        Types.push_back(Mk(32, {PtrS, 12, St}));
+        LockPtr = FindType([&](const Inst &T) {
+          return Op(T) == 32 && T[2] == 12 && T[3] == LockU;
+        });
+        if (!LockPtr)
+          Types.push_back(Mk(32, {LockPtr = Next++, 12, LockU}));
+        Types.push_back(Mk(59, {PtrS, LockVar = Next++, 12}));
+        Annots.push_back(Mk(71, {LockVar, 34 /*DescriptorSet*/, 0}));
+        Annots.push_back(Mk(71, {LockVar, 33, uint32_t(LockBinding)}));
+        Types.push_back(Mk(42, {Bool, False = Next++}));
+      }
+      const bool Store = O == 228;
+      uint32_t Ptr = X[Store ? 1 : 3];
+      uint32_t T = Store ? (*DefOf((*DefOf(Ptr))[1]))[3] : X[1];
+      // One is also the Device scope; the others are Acquire and Release
+      // with UniformMemory | WorkgroupMemory, ordering the load and store.
+      uint32_t Zero = Const(LockU, {0}), One = Const(LockU, {1}),
+               Acq = Const(LockU, {0x142}), Rel = Const(LockU, {0x144});
+      uint32_t &Undef = Undefs[T];
+      if (!Undef)
+        Types.push_back(Mk(1, {T, Undef = Next++}));
+      // Every lane of the subgroup stays in the loop until all are done: one
+      // that left holding the lock would wait there for those still trying.
+      uint32_t LP = Next++, H = Next++, Done = Next++, Acc = Next++,
+               B = Next++, Try = Next++, Got = Next++, Free = Next++,
+               Crit = Next++, J2 = Next++, Res2 = Next++, J = Next++,
+               Res = Store ? Next++ : X[2], Done1 = Next++, C = Next++,
+               Left = Next++, Any = Next++, M = Next++, Old = Next++, New = 0;
+      Ours.insert({Done, Acc});
+      Out.push_back(Mk(65, {LockPtr, LP, LockVar, Zero}));
+      Out.push_back(Mk(249, {H}));
+      Out.push_back(Mk(248, {H}));
+      Out.push_back(Mk(245, {Bool, Done, False, Cur, Done1, C}));
+      Out.push_back(Mk(245, {T, Acc, Undef, Cur, Res, C}));
+      Out.push_back(Mk(246, {M, C, 0}));
+      Out.push_back(Mk(249, {B}));
+      Out.push_back(Mk(248, {B}));
+      Out.push_back(Mk(247, {J, 0}));
+      Out.push_back(Mk(250, {Done, J, Try}));
+      Out.push_back(Mk(248, {Try}));
+      Out.push_back(Mk(229, {LockU, Got, LP, One, Acq, One}));
+      Out.push_back(Mk(170, {Bool, Free, Got, Zero}));
+      Out.push_back(Mk(247, {J2, 0}));
+      Out.push_back(Mk(250, {Free, Crit, J2}));
+      Out.push_back(Mk(248, {Crit}));
+      Out.push_back(Mk(61, {T, Old, Ptr}));
+      auto Emit = [&](uint32_t Opc, uint32_t Ty, uint32_t L, uint32_t R) {
+        Out.push_back(Mk(Opc, {Ty, Next, L, R}));
+        return Next++;
+      };
+      if (Store || O == 229)
+        New = X[Store ? 4 : 6];
+      else if (O == 230 || O == 231) {
+        uint32_t Eq = Emit(170, Bool, Old, X[8]);
+        Out.push_back(Mk(169, {T, New = Next++, Eq, X[7], Old}));
+      } else if (O == 232 || O == 233)
+        New = Emit(O == 232 ? 128 : 130, T, Old, Const(T, {1, 0}));
+      else if (O >= 236 && O <= 239) { // SMin, UMin, SMax, UMax
+        static const uint32_t Cmp[] = {177, 176, 173, 172};
+        uint32_t Take = Emit(Cmp[O - 236], Bool, X[6], Old);
+        Out.push_back(Mk(169, {T, New = Next++, Take, X[6], Old}));
+      } else if (O != 227) { // IAdd, ISub, And, Or, Xor
+        static const uint32_t Bin[] = {128, 130, 0, 0, 0, 0, 199, 197, 198};
+        New = Emit(Bin[O - 234], T, Old, X[6]);
+      }
+      if (New)
+        Out.push_back(Mk(62, {Ptr, New}));
+      Out.push_back(Mk(228, {LP, One, Rel, Zero}));
+      Out.push_back(Mk(249, {J2}));
+      Out.push_back(Mk(248, {J2}));
+      // The result is the value this lane read holding the lock.
+      Out.push_back(Mk(245, {T, Res2, Old, Crit, Acc, Try}));
+      Out.push_back(Mk(249, {J}));
+      Out.push_back(Mk(248, {J}));
+      Out.push_back(Mk(245, {T, Res, Res2, J2, Acc, B}));
+      Out.push_back(Mk(245, {Bool, Done1, Free, J2, Done, B}));
+      Out.push_back(Mk(249, {C}));
+      Out.push_back(Mk(248, {C}));
+      Out.push_back(Mk(168, {Bool, Left, Done1}));
+      Out.push_back(Mk(335, {Bool, Any, Const(LockU, {3 /*Subgroup*/}), Left}));
+      Out.push_back(Mk(250, {Any, H, M}));
+      Out.push_back(Mk(248, {M}));
+      Cur = M;
+      continue;
+    }
     View &V = ViewFor(Width);
     uint32_t A = AliasFor(Var, Width);
     const Inst &Chain = *DefOf(X[3]);
@@ -1332,8 +1474,15 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
     if (IsExt(X) && !Kept32 && !Kept64)
       continue;
     HasI64Atomics |= O == 17 && X[1] == 12;
+    if (O == 17 && X[1] == 12 && LockVar && !KeptI64 && !Lowered64)
+      continue;
     Final2.push_back(X);
   }
+  for (Inst &X : Final2)
+    if (LockVar && Op(X) == 15) {
+      X.push_back(LockVar);
+      X[0] = (uint32_t(X.size()) << 16) | 15;
+    }
   for (Inst &X : Final2) // Every entry point using a buffer lists its aliases.
     for (auto [Var, A] : AliasOf)
       if (Op(X) == 15 && std::find(X.begin() + 3, X.end(), Var) != X.end()) {
@@ -1342,8 +1491,10 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
       }
   if (Lowered64 && !HasI64Atomics)
     Final2.insert(Final2.begin(), Mk(17, {12 /*Int64Atomics*/}));
-  for (uint32_t Cap : {61u, 63u, 64u}) // GroupNonUniform{,Arithmetic,Ballot}
-    if (Aggregated && std::none_of(Final2.begin(), Final2.end(), [&](const Inst &X) {
+  // GroupNonUniform{,Vote,Arithmetic,Ballot}
+  for (uint32_t Cap : {61u, 62u, 63u, 64u})
+    if (((Aggregated && Cap != 62) || (LockVar && Cap < 63)) &&
+        std::none_of(Final2.begin(), Final2.end(), [&](const Inst &X) {
           return Op(X) == 17 && X[1] == Cap;
         }))
       Final2.insert(Final2.begin(), Mk(17, {Cap}));
@@ -1514,7 +1665,7 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
                                                   DynElemBytes_, DynSpecId_);
     dropUnsupportedFloatModes(Words, ChipDevice_->getFloatControls());
     dropExportLinkage(Words);
-    lowerUnsupportedBufferFAdds(Words, *ChipDevice_);
+    lowerUnsupportedAtomics(Words, *ChipDevice_, LockBinding_);
     addNoContraction(Words);
     decorateStorageBuffersCoherent(Words);
     if (ChipDevice_->hasDeviceClock())
@@ -1557,6 +1708,7 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     // Position in Args_[]; device global arguments are hidden and take none.
     int32_t HipSrcIdx = 0;
     Refl.PodBufferBinding = FInfo->ArgsBinding;
+    Refl.LockBinding = LockBinding_;
     if (FInfo->ArgsBinding >= 0)
       Refl.MaxDescriptorBinding = FInfo->ArgsBinding;
     FInfo->visitKernelArgs([&](const SPVFuncInfo::KernelArg &A) {
@@ -1676,6 +1828,10 @@ buildDescriptorSetLayout(VkDevice Dev, const VulkanKernelReflection &Refl) {
     LB.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     Bindings.push_back(LB);
   }
+  if (Refl.LockBinding >= 0)
+    Bindings.push_back({static_cast<uint32_t>(Refl.LockBinding),
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+                        VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
   VkDescriptorSetLayoutCreateInfo Ci{};
   Ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
   Ci.bindingCount = static_cast<uint32_t>(Bindings.size());
@@ -2213,6 +2369,32 @@ void *CHIPContextVulkan::getPodArgBuffer() {
   return PodArgBuffer_;
 }
 
+VkBuffer CHIPContextVulkan::getAtomicLockBuffer() {
+  std::call_once(AtomicLockOnce_, [this]() {
+    VkBufferCreateInfo BufInfo{};
+    BufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    BufInfo.size = 16;
+    BufInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    // Device memory the host can zero: a discrete GPU contends several times
+    // slower for a lock in system memory.
+    VmaAllocationCreateInfo AllocInfo{};
+    AllocInfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+    AllocInfo.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    AllocInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocator Allocator = getVulkanDevice()->getAllocator();
+    DevPtrEntry Entry;
+    checkVk(vmaCreateBuffer(Allocator, &BufInfo, &AllocInfo, &Entry.Buffer,
+                            &Entry.Allocation, &Entry.AllocInfo),
+            "vmaCreateBuffer (atomic lock) failed", hipErrorOutOfMemory);
+    std::memset(Entry.AllocInfo.pMappedData, 0, BufInfo.size);
+    vmaFlushAllocation(Allocator, Entry.Allocation, 0, VK_WHOLE_SIZE);
+    AtomicLock_ = Entry.Buffer;
+    LOCK(ContextMtx); // CHIPContextVulkan::DevPtrToEntry_
+    DevPtrToEntry_.emplace(Entry.AllocInfo.pMappedData, Entry);
+  });
+  return AtomicLock_;
+}
+
 void *CHIPContextVulkan::getNullArgPlaceholder() {
   std::call_once(NullArgOnce_, [this]() {
     NullArgPlaceholder_ = allocateImpl(256, 256, hipMemoryTypeDevice);
@@ -2438,6 +2620,7 @@ CHIPDeviceVulkan *CHIPDeviceVulkan::create(CHIPContextVulkan *ChipContext,
   };
   void **Tail = &V11Features.pNext;
   Dev->BufferInt64Atomics_ = V12Features.shaderBufferInt64Atomics == VK_TRUE;
+  Dev->SharedInt64Atomics_ = V12Features.shaderSharedInt64Atomics == VK_TRUE;
   Dev->SubgroupExtendedTypes_ = V12Features.shaderSubgroupExtendedTypes == VK_TRUE;
   if (HasExt(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME)) {
     Dev->BufferFAdd32_ = AtomicFloat.shaderBufferFloat32AtomicAdd == VK_TRUE;
@@ -3870,8 +4053,8 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
 
   std::vector<VkDescriptorBufferInfo> BufInfos;
   std::vector<VkWriteDescriptorSet> Writes;
-  BufInfos.reserve(Bindings.size() + 2); // + POD argument and local buffers
-  Writes.reserve(Bindings.size() + 2);
+  BufInfos.reserve(Bindings.size() + 3); // + POD argument, local, lock buffers
+  Writes.reserve(Bindings.size() + 3);
   for (uint32_t I = 0; I < Bindings.size(); ++I) {
     VkBuffer Buf = Bindings[I];
     if (Buf == VK_NULL_HANDLE)
@@ -3921,6 +4104,19 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     W.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     W.dstSet = DescSet;
     W.dstBinding = static_cast<uint32_t>(Refl->PodBufferBinding);
+    W.descriptorCount = 1;
+    W.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    W.pBufferInfo = &BI;
+  }
+  if (Refl->LockBinding >= 0) {
+    auto *Ctx = static_cast<CHIPContextVulkan *>(ChipDevice_->getContext());
+    VkDescriptorBufferInfo &BI = BufInfos.emplace_back();
+    BI = {Ctx->getAtomicLockBuffer(), 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet &W = Writes.emplace_back();
+    W = {};
+    W.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    W.dstSet = DescSet;
+    W.dstBinding = static_cast<uint32_t>(Refl->LockBinding);
     W.descriptorCount = 1;
     W.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     W.pBufferInfo = &BI;
