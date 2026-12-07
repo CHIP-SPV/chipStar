@@ -80,12 +80,11 @@ extern "C++" inline __device__ unsigned __lane_id() {
   return __chip_lane_id();
 }
 
-// Note, CUDA has a thread mask parameter which is ignored for now due
-// to implementing with cl_khr_subgroups which has only a whole warp
-// sync. We omit the argument to produce a compile time error, if a
-// non-default all-ones mask is passed.
+// Only whole-warp sync is available; a run-time partial mask is not honoured.
 extern "C++" __device__  void __chip_syncwarp();  // Custom
-extern "C++" inline __device__ void __syncwarp() {
+extern "C++" inline __device__ void __syncwarp(unsigned mask = 0xffffffff)
+    __attribute__((diagnose_if(mask != 0xffffffff,
+        "__syncwarp: only a full warp mask is supported in chipStar", "error"))) {
   __chip_syncwarp();
 }
 
