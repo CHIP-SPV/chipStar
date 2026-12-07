@@ -102,6 +102,7 @@ struct VulkanKernelReflection {
   /// Bytes of private arrays per invocation, and the binding of their buffer.
   uint32_t LocalMemBytes = 0;
   int32_t LocalMemBinding = -1;
+  int32_t LockBinding = -1; ///< Of the lock emulated 64-bit atomics take, or -1.
   int32_t SliceOffset = -1; ///< Of the ChipVulkanSliceArg push constant.
   uint32_t pushConstantRangeSize() const {
     return PodBufferBinding >= 0 ? 0 : PushConstantBlockSize;
@@ -221,6 +222,7 @@ class CHIPModuleVulkan : public chipstar::Module {
   std::unordered_map<std::string, uint32_t> DynElemBytes_;
   /// Specialization constant id of the dynamic shared memory size.
   uint32_t DynSpecId_ = 0;
+  int32_t LockBinding_ = -1; // Of the lock emulated 64-bit atomics take.
 
   mutable std::mutex ModuleMtx_;
 
@@ -342,12 +344,16 @@ public:
   /// too large to push; each launch rewrites it in its command buffer.
   void *getPodArgBuffer();
   static constexpr size_t PodArgBufferSize = 65536; // vkCmdUpdateBuffer max
+  /// Zeroed buffer whose first word is the lock emulated 64-bit atomics take.
+  VkBuffer getAtomicLockBuffer();
 
 private:
   std::once_flag NullArgOnce_;
   void *NullArgPlaceholder_ = nullptr;
   std::once_flag PodArgOnce_;
   void *PodArgBuffer_ = nullptr;
+  std::once_flag AtomicLockOnce_;
+  VkBuffer AtomicLock_ = VK_NULL_HANDLE;
 
 public:
   void importHostMemory(void *HostPtr, size_t SizeBytes) override {}
@@ -411,6 +417,7 @@ class CHIPDeviceVulkan : public chipstar::Device {
   bool HasShaderInt64_ = false;
   // Native float atomic add on storage buffers, by width; 64-bit buffer atomics.
   bool BufferFAdd32_ = false, BufferFAdd64_ = false, BufferInt64Atomics_ = false;
+  bool SharedInt64Atomics_ = false; // 64-bit atomics on Workgroup memory.
   bool SubgroupExtendedTypes_ = false;
   bool DeviceClock_ = false; // shaderDeviceClock enabled.
 
@@ -461,6 +468,7 @@ public:
     return Width == 32 ? BufferFAdd32_ : BufferFAdd64_;
   }
   bool hasBufferInt64Atomics() const { return BufferInt64Atomics_; }
+  bool hasSharedInt64Atomics() const { return SharedInt64Atomics_; }
   bool hasSubgroupExtendedTypes() const { return SubgroupExtendedTypes_; }
   bool hasDeviceClock() const { return DeviceClock_; }
   const VkPhysicalDeviceFloatControlsProperties &getFloatControls() const {
