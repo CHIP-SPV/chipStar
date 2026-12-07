@@ -226,9 +226,9 @@ convertExtraArgsToPointerArray(void *ExtraArgBuf, const SPVFuncInfo &FuncInfo) {
     assert((Arg.Kind == SPVTypeKind::POD || Arg.Kind == SPVTypeKind::Pointer) &&
            "Unexpected argument kind.");
 
-    // Default argument size and alignment.
     size_t Size = Arg.Size;
-    size_t Alignment = roundUpToPowerOfTwo(Size);
+    size_t Alignment =
+        Arg.Alignment ? Arg.Alignment : roundUpToPowerOfTwo(Size);
     assert(Size && Alignment && "Couldn't determine arg size or alignment!");
     Offset = roundUp(Offset, Alignment);
     logDebug("Extra arg {} offset: {}", Arg.Index, Offset);
