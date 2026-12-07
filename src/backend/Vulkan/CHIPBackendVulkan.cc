@@ -1230,7 +1230,10 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
     Ours.insert(Phi);
     uint32_t Add = Val, Pred = Cur, Mrg = 0, KTy = 0;
     if (CanAggregate && Uses[Res] == 1 && (KTy = TypeOf(Chain[5])) &&
-        ((*DefOf(KTy))[2] == 32 || Dev.hasSubgroupExtendedTypes())) {
+        ((*DefOf(KTy))[2] == 32 || Dev.hasSubgroupExtendedTypes()) &&
+        // Without shaderFloat64 doubles are outside what the driver must run;
+        // ANV, which lowers them in software, gets this sum wrong.
+        (Width == 32 || Dev.getFeatures().shaderFloat64)) {
       // Lanes sharing the first lane's index sum into the elected lane's add.
       Aggregated = true;
       uint32_t U32 = FindType([&](const Inst &T) {
