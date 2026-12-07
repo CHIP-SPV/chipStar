@@ -63,6 +63,10 @@ add_compile_test(NAME cucc-xcompiler-opt
   COMPILE_OPTIONS
   "-Xcompiler -DFOO=123 -Xcompiler=-DBAR=321 check-macros.cu -E -o /dev/null")
 
+# CUDA's float overloads of rcbrt, erfinv and others must exist (static_asserts).
+add_compile_test(NAME TestFix2694FloatMathOverloads
+  COMPILE_OPTIONS "-c TestFix2694FloatMathOverloads.cu -o /dev/null")
+
 # Check --version response can be user defined. A use case is for
 # masquerading as another compiler (see docs/Usage.md: Configuring
 # CMake-based CUDA Projects).
