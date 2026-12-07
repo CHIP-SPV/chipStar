@@ -360,6 +360,12 @@ public:
   ze_command_queue_handle_t getAssociatedQueue() const { return AssociatedQueue_; }
 };
 
+// Markers left by destroyed queues that commands on a shared list may still wait on.
+struct OrphanedMarkers {
+  std::mutex Mtx;
+  std::vector<std::shared_ptr<chipstar::Event>> Events;
+};
+
 class CHIPQueueLevel0 : public chipstar::Queue {
 protected:
   ze_context_handle_t ZeCtx_;
@@ -435,6 +441,7 @@ public:
   /// is finished. Without this, checkEvents() may recycle their underlying
   /// ze_events while GPU operations on this queue still reference them.
   std::vector<std::shared_ptr<chipstar::Event>> PendingCrossQueueDeps_;
+  std::shared_ptr<OrphanedMarkers> OrphanedDeps_;
 
   // this returns whether or not a queue is empty.
   // if the per-queue atomic tracking isEmpty is true, return
@@ -799,6 +806,7 @@ class CHIPDeviceLevel0 : public chipstar::Device {
   struct SharedImmCL {
     ze_command_list_handle_t Handle = nullptr;
     std::shared_ptr<std::mutex> Mutex;
+    std::shared_ptr<OrphanedMarkers> OrphanedDeps;
   };
   std::map<uint64_t, SharedImmCL> SharedImmCLs_;
   std::mutex SharedImmCLsMapMtx_;
@@ -843,7 +851,8 @@ public:
   ze_command_list_handle_t
   getOrCreateSharedImmCL(ze_context_handle_t ZeCtx,
                          const ze_command_queue_desc_t &QDesc,
-                         std::shared_ptr<std::mutex> &OutMtx);
+                         std::shared_ptr<std::mutex> &OutMtx,
+                         std::shared_ptr<OrphanedMarkers> &OutDeps);
 
   static CHIPDeviceLevel0 *create(ze_device_handle_t ZeDev,
                                   CHIPContextLevel0 *ChipCtx, int Idx);
