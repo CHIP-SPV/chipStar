@@ -239,6 +239,9 @@ endif()
 # Exports its vkGetFenceStatus interposers so libCHIP binds to them.
 set_target_properties(TestFix2214VulkanMonitorHardError PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2214VulkanMonitorHardError ${CMAKE_DL_LIBS})
+# Exports its vkSignalSemaphore interposer so libCHIP binds to it.
+set_target_properties(TestFix2224VulkanSignalFail PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(TestFix2224VulkanSignalFail ${CMAKE_DL_LIBS})
 # Exports its zeCommandQueueSynchronize interposers so libCHIP binds to them.
 set_target_properties(TestFix2244Level0SyncErrorTable PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(TestFix2244Level0SyncErrorTable ${CMAKE_DL_LIBS})
