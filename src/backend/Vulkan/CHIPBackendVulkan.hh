@@ -530,6 +530,8 @@ class CHIPQueueVulkan : public chipstar::Queue {
   /// Signalled with an incremented value by every submit.
   VkSemaphore TimelineSemaphore_ = VK_NULL_HANDLE;
   uint64_t TimelineValue_ = 0;
+  /// A value signalTimelineValue failed to signal, 0 if none.
+  uint64_t FailedSignal_ = 0;
 
   /// Signalled by submits that have no event fence.
   VkFence FinishFence_ = VK_NULL_HANDLE;
@@ -587,7 +589,10 @@ public:
   void waitSubmitted();
   /// Later submits on this queue wait for the value until it is signaled.
   uint64_t reserveTimelineValue();
-  void signalTimelineValue(uint64_t Value);
+  /// False if the signal failed; retryFailedSignal repeats it.
+  bool signalTimelineValue(uint64_t Value);
+  /// Signals the value signalTimelineValue failed at; false if it fails again.
+  bool retryFailedSignal();
   virtual bool query() override;
   virtual std::shared_ptr<chipstar::Event> enqueueBarrierImpl(
       const std::vector<std::shared_ptr<chipstar::Event>> &EventsToWaitFor)
