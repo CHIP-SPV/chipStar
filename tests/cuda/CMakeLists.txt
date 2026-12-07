@@ -125,3 +125,7 @@ if(UNIX AND NOT APPLE)
     COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc -c hello.cu -o ${CMAKE_CURRENT_BINARY_DIR}/pie.o && ${CMAKE_BINARY_DIR}/bin/cucc -pie ${CMAKE_CURRENT_BINARY_DIR}/pie.o -o ${CMAKE_CURRENT_BINARY_DIR}/pie"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
+
+# chipStar's <cuda_profiler_api.h> must be found, not NVIDIA's.
+add_compile_test(NAME TestFix2681ProfilerApi
+  COMPILE_OPTIONS "-fsyntax-only -c profiler-api.cu")
