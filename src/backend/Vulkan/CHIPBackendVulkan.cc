@@ -1473,6 +1473,8 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     }
   }
 
+  // The kernels that read through device addresses.
+  std::set<std::string> PhysicalKernels;
   // One shader module for every entry point.
   {
     std::vector<uint32_t> Words(SizeBytes / sizeof(uint32_t));
@@ -1482,6 +1484,18 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     dropUnsupportedFloatModes(Words, ChipDevice_->getFloatControls());
     dropExportLinkage(Words);
     lowerUnsupportedBufferFAdds(Words, *ChipDevice_);
+    std::map<uint32_t, std::string> EntryNames;
+    uint32_t Fn = 0;
+    for (size_t I = 5; I < Words.size() && (Words[I] >> 16);
+         I += Words[I] >> 16) {
+      uint32_t Op = Words[I] & 0xffff;
+      if (Op == 15 /*OpEntryPoint*/ && (Words[I] >> 16) >= 4)
+        EntryNames[Words[I + 2]] = reinterpret_cast<const char *>(&Words[I + 3]);
+      else if (Op == 54 /*OpFunction*/)
+        Fn = Words[I + 2];
+      else if (Op == 120 /*OpConvertUToPtr*/ && EntryNames.count(Fn))
+        PhysicalKernels.insert(EntryNames[Fn]);
+    }
     addNoContraction(Words);
     decorateStorageBuffersCoherent(Words);
     if (ChipDevice_->hasDeviceClock())
@@ -1524,6 +1538,7 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     // Position in Args_[]; device global arguments are hidden and take none.
     int32_t HipSrcIdx = 0;
     Refl.PodBufferBinding = FInfo->ArgsBinding;
+    Refl.PhysicalPointers = PhysicalKernels.count(Name) != 0;
     if (FInfo->ArgsBinding >= 0)
       Refl.MaxDescriptorBinding = FInfo->ArgsBinding;
     FInfo->visitKernelArgs([&](const SPVFuncInfo::KernelArg &A) {
@@ -1955,6 +1970,14 @@ void CHIPExecItemVulkan::setupAllArgs() {
                         std::to_string(Buf.Ordinal);
       CHIPERR_LOG_AND_THROW(Msg, hipErrorInvalidDevicePointer);
     }
+    // Host and managed memory is used through its host address, which is not
+    // the address the device reads it at.
+    if (Refl->PhysicalPointers && Buf.HasAddr &&
+        Entry->MemType != hipMemoryTypeDevice)
+      CHIPERR_LOG_AND_THROW(
+          "a kernel that loads pointers from memory cannot take the host or "
+          "managed memory pointer at argument " + std::to_string(Buf.Ordinal),
+          hipErrorNotSupported);
     // Bind the whole allocation; the kernel adds the pointer's offset.
     BufferBindings_[Buf.Binding] = Entry->Buffer;
     BufferRanges_[Buf.Binding] = Entry->Size;
