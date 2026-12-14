@@ -16,8 +16,11 @@
 #include <cstring>
 #include <vector>
 
-__global__ void mark(int *Out) {
-  Out[blockIdx.x + blockIdx.y + blockIdx.z] = 1;
+__global__ void mark(int *Out, int D) {
+  unsigned X = blockIdx.x, Y = blockIdx.y, Z = blockIdx.z;
+  unsigned I = D == 0 ? X : D == 1 ? Y : Z;
+  if (I == X + Y + Z)
+    Out[I] = D + 1;
 }
 
 #define CHECK(Call)                                                            \
@@ -91,13 +94,13 @@ int main() {
     }
     size_t Bytes = G[D] * sizeof(int);
     CHECK(hipMemset(Out, 0, Bytes));
-    hipLaunchKernelGGL(mark, dim3(G[0], G[1], G[2]), dim3(1), 0, 0, Out);
+    hipLaunchKernelGGL(mark, dim3(G[0], G[1], G[2]), dim3(1), 0, 0, Out, D);
     CHECK(hipGetLastError());
     CHECK(hipDeviceSynchronize());
     CHECK(hipMemcpy(Host.data(), Out, Bytes, hipMemcpyDeviceToHost));
     for (unsigned I = 0; I < G[D]; ++I)
-      if (Host[I] != 1) {
-        std::printf("FAIL: block %u did not run\n", I);
+      if (Host[I] != D + 1) {
+        std::printf("FAIL: missing or incorrect marker at block %u\n", I);
         return 1;
       }
     if (Props.maxGridSize[D] < static_cast<int>(G[D])) {
