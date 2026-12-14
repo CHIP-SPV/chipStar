@@ -548,7 +548,7 @@ void CHIPDeviceOpenCL::populateDevicePropertiesImpl() {
         CHIP_DEFAULT_WARP_SIZE);
   }
 
-  // OpenCL has no work-group count limit; HIP stores the grid size as int.
+  // Report the signed ceiling of HIP maxGridSize.
   HipDeviceProps_.maxGridSize[0] = HipDeviceProps_.maxGridSize[1] =
       HipDeviceProps_.maxGridSize[2] = std::numeric_limits<int>::max();
   HipDeviceProps_.memoryClockRate = 1000;
