@@ -10,11 +10,15 @@ permissions: {}
 jobs:
   smoke:
     if: >-
+      github.repository == 'CHIP-SPV/chipStar' &&
+      github.base_ref == 'main' &&
+      github.event.pull_request.draft == true &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'pvelesko' &&
+      github.actor == 'pvelesko' &&
+      github.triggering_actor == 'pvelesko' &&
       (github.head_ref == 'ci/dispatcher-smoke' ||
-       github.head_ref == 'ci/dispatcher-smoke-b' ||
-       github.head_ref == 'ci/dispatcher-smoke-c')
+       startsWith(github.head_ref, 'ci/dispatcher-smoke-'))
     strategy:
       fail-fast: false
       matrix:
