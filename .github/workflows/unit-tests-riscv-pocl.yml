@@ -21,8 +21,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scheduler-gate:
+    name: scheduler-gate
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'CHIP-SPV/chipStar' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: ci-linux-riscv64
+    steps:
+      - run: 'true'
+
   build-and-test:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: scheduler-gate
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+          (github.event_name != 'pull_request' ||
+           github.repository != 'CHIP-SPV/chipStar' ||
+           needs.scheduler-gate.result == 'success') }}
     name: chipStar unit tests (RISC-V Linux PoCL, LLVM 23, native + translator)
     runs-on: [self-hosted, riscv64, k3]
     env:

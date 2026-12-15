@@ -15,8 +15,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scheduler-gate:
+    name: scheduler-gate
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'CHIP-SPV/chipStar' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: ci-macos-arm64
+    steps:
+      - run: 'true'
+
   check:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: scheduler-gate
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+          (github.event_name != 'pull_request' ||
+           github.repository != 'CHIP-SPV/chipStar' ||
+           needs.scheduler-gate.result == 'success') }}
     name: Vulkan (macOS KosmicKrisp)
     runs-on: [self-hosted, ARM64, MacOS]
     timeout-minutes: 240

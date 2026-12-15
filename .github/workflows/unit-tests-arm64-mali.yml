@@ -23,8 +23,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scheduler-gate:
+    name: scheduler-gate
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'CHIP-SPV/chipStar' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: ci-linux-arm64-mali
+    steps:
+      - run: 'true'
+
   cross-compile:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: scheduler-gate
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+          (github.event_name != 'pull_request' ||
+           github.repository != 'CHIP-SPV/chipStar' ||
+           needs.scheduler-gate.result == 'success') }}
     name: cross-compile for salami (${{ matrix.variant }})
     runs-on: [self-hosted, Linux, X64]
     strategy:
