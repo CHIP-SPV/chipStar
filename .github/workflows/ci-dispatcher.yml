@@ -22,20 +22,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        capability:
-          - linux-x86-cpu
-          - linux-intel-gpu
-          - linux-amd-gpu
-          - linux-vulkan
-          - macos-arm64
-          - linux-arm64-mali
-          - linux-riscv64
+        include:
+          - capability: linux-x86-cpu
+            labels: [rusticl]
+          - capability: linux-intel-gpu
+            labels: [intel-dgpu]
+          - capability: linux-amd-gpu
+            labels: [rusticl]
+          - capability: linux-vulkan
+            labels: [cupcake-vulkan]
+          - capability: macos-arm64
+            labels: [self-hosted, ARM64, macOS]
+          - capability: linux-arm64-mali
+            labels: [self-hosted, Linux, ARM64]
+          - capability: linux-riscv64
+            labels: [self-hosted, RISCV64, k3]
     name: smoke / ${{ matrix.capability }}
     environment: ci-${{ matrix.capability }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.labels }}
+    timeout-minutes: 2
     steps:
-      - env:
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          echo "hello PR #$PR runner=$RUNNER_NAME timestamp=$(date -u +%FT%TZ)"
-          sleep 30
+      - run: |
+          echo "hello"
+          sleep 15
