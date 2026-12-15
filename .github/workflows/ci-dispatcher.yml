@@ -12,7 +12,9 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'pvelesko' &&
-      github.head_ref == 'ci/dispatcher-smoke'
+      (github.head_ref == 'ci/dispatcher-smoke' ||
+       github.head_ref == 'ci/dispatcher-smoke-b' ||
+       github.head_ref == 'ci/dispatcher-smoke-c')
     strategy:
       fail-fast: false
       matrix:
@@ -32,4 +34,4 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           echo "hello PR #$PR runner=$RUNNER_NAME timestamp=$(date -u +%FT%TZ)"
-          sleep 15
+          sleep 30
