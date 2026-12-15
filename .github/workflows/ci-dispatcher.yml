@@ -1,0 +1,35 @@
+name: CI dispatcher
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  smoke:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'pvelesko' &&
+      github.head_ref == 'ci/dispatcher-smoke'
+    strategy:
+      fail-fast: false
+      matrix:
+        capability:
+          - linux-x86-cpu
+          - linux-intel-gpu
+          - linux-amd-gpu
+          - linux-vulkan
+          - macos-arm64
+          - linux-arm64-mali
+          - linux-riscv64
+    name: smoke / ${{ matrix.capability }}
+    environment: ci-${{ matrix.capability }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          echo "hello PR #$PR runner=$RUNNER_NAME timestamp=$(date -u +%FT%TZ)"
+          sleep 15
