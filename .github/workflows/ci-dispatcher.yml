@@ -8,7 +8,7 @@ on:
 permissions: {}
 
 jobs:
-  smoke:
+  router:
     if: >-
       github.repository == 'CHIP-SPV/chipStar' &&
       github.base_ref == 'main' &&
@@ -19,12 +19,63 @@ jobs:
       github.triggering_actor == 'pvelesko' &&
       (github.head_ref == 'ci/dispatcher-smoke' ||
        startsWith(github.head_ref, 'ci/dispatcher-smoke-'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    outputs:
+      cpu: ${{ steps.route.outputs.cpu }}
+    steps:
+      - id: route
+        shell: python
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          import json, os, time
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlencode
+          from urllib.request import urlopen
+
+          sha = os.environ["HEAD_SHA"]
+          key = f'cpu-{os.environ["GITHUB_RUN_ID"]}-{os.environ["GITHUB_RUN_ATTEMPT"]}'
+          name = "CI dispatcher / " + key
+          query = urlencode(dict(app_id=6227825, check_name=name, filter="all"))
+          url = f"https://api.github.com/repos/CHIP-SPV/chipStar/commits/{sha}/check-runs?{query}"
+          while True:
+              try:
+                  with urlopen(url, timeout=15) as response:
+                      if response.geturl() != url:
+                          raise SystemExit("unexpected Checks URL")
+                      data = json.load(response)
+              except (URLError, TimeoutError, ConnectionError) as error:
+                  if isinstance(error, HTTPError) and error.code not in (403, 429, 500, 502, 503, 504):
+                      raise
+                  time.sleep(60)
+                  continue
+              if data["total_count"] == 0 and data["check_runs"] == []:
+                  time.sleep(60)
+                  continue
+              if data["total_count"] != 1 or len(data["check_runs"]) != 1:
+                  raise SystemExit("ambiguous route")
+              check = data["check_runs"][0]
+              cpu = check["output"]["title"]
+              if not (
+                  check["app"]["id"] == 6227825 and check["head_sha"] == sha
+                  and check["name"] == name and check["external_id"] == key
+                  and check["status"] == "completed" and check["conclusion"] == "success"
+                  and cpu in ("rusticl", "intel-dgpu", "ubuntu-latest")
+              ):
+                  raise SystemExit("invalid route")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  print("cpu=" + cpu, file=out)
+              break
+
+  smoke:
+    needs: router
     strategy:
       fail-fast: false
       matrix:
         include:
           - capability: linux-x86-cpu
-            labels: [rusticl]
+            labels: ["${{ needs.router.outputs.cpu }}"]
           - capability: linux-intel-gpu
             labels: [intel-dgpu]
           - capability: linux-amd-gpu
