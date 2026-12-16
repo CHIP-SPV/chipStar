@@ -120,10 +120,12 @@ for f in hipcc.bin hipconfig.bin; do cmp -s "$NATIVE/bin/$f" "$CROSS/bin/$f" || 
 # no-hip-rt copy of the link flags is taken (hipBin_spirv.h:845) before the
 # append is applied (:878), so a test that hipcc links directly still
 # reaches for the host's /usr/bin/ld. Until that is fixed in HIPCC, wrap
-# hipcc so the retarget flags are on every invocation regardless of path.
+# hipcc so the retarget flags are on every invocation that links.
 # bin/hipcc is a symlink to hipcc.bin, so write hipcc.wrap and mv it over the link.
 cat > "$CROSS/bin/hipcc.wrap" <<WRAP
 #!/bin/sh
+# No link flags on hipcc's compile-only options: clang warns they are unused.
+for a; do case "\$a" in -c|-E|-S|-M|-MM|-fsyntax-only|--genco|-dc) exec "$CROSS/bin/hipcc.bin" "\$@";; esac; done
 exec "$CROSS/bin/hipcc.bin" "\$@" $HIPCC_LINK_FLAGS_APPEND
 WRAP
 chmod +x "$CROSS/bin/hipcc.wrap"
