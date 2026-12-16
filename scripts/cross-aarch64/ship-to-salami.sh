@@ -37,22 +37,18 @@ PREFIX="/home/pvelesko/ci-stage/$SHA"
 # (/work/cross-<sha>), not this host's mount of it, so read them from the
 # cache rather than from $PWD.
 BUILDER_PREFIX="$(sed -n 's|^CMAKE_CACHEFILE_DIR:INTERNAL=||p' "$BUILD/CMakeCache.txt")"
+SRC_PREFIX="$(sed -n 's|^CMAKE_HOME_DIRECTORY:INTERNAL=||p' "$BUILD/CMakeCache.txt")"
+[[ -n "$BUILDER_PREFIX" && -n "$SRC_PREFIX" ]]
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
-rsync -a --exclude='*.o' --exclude='CMakeFiles' --exclude='*.ninja' "$BUILD/" "$STAGE/"
+# Boost is headers only. Catch2 lists and CTest results belong to the target run.
+rsync -a --exclude='*.o' --exclude='CMakeFiles' --exclude='*.ninja' \
+  --exclude='/_deps/' --exclude='/Testing/' --exclude='/checkpy_*.txt' \
+  --exclude='/catch-discover.sh' --exclude='*_tests-*.cmake' "$BUILD/" "$STAGE/"
 
-# 1. relocate
-grep -rl "$BUILDER_PREFIX" "$STAGE" --include=CTestTestfile.cmake \
-  | xargs -r sed -i "s|$BUILDER_PREFIX|$PREFIX|g"
-# the source tree path is baked too (tests reference $SRC files by absolute path)
-SRC_PREFIX="$(sed -n 's|^CMAKE_HOME_DIRECTORY:INTERNAL=||p' "$BUILD/CMakeCache.txt")"
-grep -rl "$SRC_PREFIX" "$STAGE" --include=CTestTestfile.cmake \
-  | xargs -r sed -i "s|$SRC_PREFIX|$PREFIX/src|g"
-
-# 2. keep only tests that run a prebuilt binary through the doubles wrapper
-#    (or a bare binary under tests/ or samples/). Everything else is a
-#    toolchain invocation and is dropped from the target's test set.
+# 1-2. Relocate both prefixes and keep prebuilt tests under tests/ or
+# samples/, run directly or through the doubles wrapper.
 python3 - "$STAGE" "$PREFIX" "$READELF" "$BUILD/build.ninja" "$BUILDER_PREFIX" "$SRC_PREFIX" <<'PY'
 import re, subprocess, sys, pathlib
 stage, prefix, readelf, ninja, builder_prefix, src_prefix = sys.argv[1:7]
@@ -103,10 +99,13 @@ def compiles_at_runtime(line):
 
 kept = dropped = dropped_rtc = 0
 for f in pathlib.Path(stage).rglob('CTestTestfile.cmake'):
+    if f.is_symlink():
+        sys.exit(f'Refusing to rewrite linked test file: {f}')
     out = []
     # one entry per command: a quoted value with a newline spans lines
     lines = []
-    for l in f.read_text().splitlines():
+    contents = f.read_text().replace(builder_prefix, prefix).replace(src_prefix, prefix + '/src')
+    for l in contents.splitlines():
         if lines and not lines[-1].startswith('#') and '"' in re.sub(r'"(?:\\.|[^"\\])*"|\[(=*)\[.*?\]\1\]', '', lines[-1], flags=re.S):
             lines[-1] += '\n' + l
         else:
@@ -165,14 +164,13 @@ if [ "$HOST" = --stage-only ]; then
   ARCHIVE="${4:?output tarball}"
   test ! -L "$STAGE/src"
   rsync -a --delete --exclude='.git' "$SRC/" "$STAGE/src/"
-  # CMake creates absolute links such as bin/nvcc and include/cuspv.
-  # Make them point into the packaged build and source trees.
+  # Rebase container links before checking the entire staged link graph.
   python3 - "$STAGE" "$BUILDER_PREFIX" "$SRC_PREFIX" <<'PY'
-import os, pathlib, sys
+import os, pathlib, shutil, sys
 stage, build, src = map(pathlib.Path, sys.argv[1:])
-for link in stage.rglob('*'):
-    if not link.is_symlink():
-        continue
+stage = stage.resolve()
+links = [p for p in stage.rglob('*') if p.is_symlink()]
+for link in links:
     target = link.readlink()
     if not target.is_absolute():
         continue
@@ -182,6 +180,22 @@ for link in stage.rglob('*'):
         target = stage / target.relative_to(build)
     link.unlink()
     link.symlink_to(os.path.relpath(target, link.parent))
+
+# Salami's tarfile rejects even in-tree links like include/cuspv -> ../src/...
+# Copy only those targets, keeping cheap sibling aliases such as libcuda.so.
+copies = {}
+for link in links:
+    target = link.resolve(strict=True)
+    if not target.is_relative_to(stage) or target in link.parents:
+        sys.exit(f'Unsafe stage link: {link} -> {target}')
+    if '..' in link.readlink().parts:
+        copies[link] = target
+for link, target in copies.items():
+    link.unlink()
+    if target.is_dir():
+        shutil.copytree(target, link)
+    else:
+        shutil.copy2(target, link)
 PY
   tar -cf "$ARCHIVE" --exclude='.git' -C "$STAGE" .
   exit 0

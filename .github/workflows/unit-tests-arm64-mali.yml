@@ -211,7 +211,8 @@ jobs:
 
           def checked(member, dest):
               path = pathlib.Path(member.name)
-              if path.is_absolute() or '..' in path.parts or member.islnk():
+              if (path.is_absolute() or '..' in path.parts or member.islnk() or
+                      (member.issym() and '..' in pathlib.Path(member.linkname).parts)):
                   raise ValueError(f'Unsafe archive member {member.name!r}')
               return tarfile.data_filter(member, dest)
 
@@ -224,6 +225,9 @@ jobs:
             test -s "$stage/CTestTestfile.cmake"
             test -s "$stage/catch-discover.sh"
             test -x "$stage/hipInfo"
+            test -x "$stage/bin/spirv-extractor"
+            test -f "$stage/test_lists/ALL.txt"
+            test -f "$stage/test_lists/OPENCL_GPU.txt"
             test -s "$stage/src/scripts/check.py"
           done
 
@@ -234,10 +238,10 @@ jobs:
         run: &test-mali |
           set -euo pipefail
           cd "$STAGE"
+          rm -rf ~/.cache/chipStar
           LD_LIBRARY_PATH=$PWD sh catch-discover.sh
           info=$(LD_LIBRARY_PATH=$PWD ./hipInfo 2>/dev/null)
           grep -m1 'Name:' <<< "$info"
-          rm -rf ~/.cache/chipStar
           nt=$(cat /opt/actions-runner/num-threads.txt 2>/dev/null || nproc)
           CHIP_MODULE_CACHE_DIR= CHIP_LOGLEVEL=err POCL_KERNEL_CACHE=0 LD_LIBRARY_PATH=$PWD \
             python3 src/scripts/check.py ./ igpu opencl --num-threads="$nt" --timeout=1800
