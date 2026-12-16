@@ -139,7 +139,8 @@ One hipcc issue is worked around here:
 
 * hipcc drops `HIPCC_LINK_FLAGS_APPEND` on its `-no-hip-rt` link path
   (`hipBin_spirv.h`: the no-hip-rt copy is taken before the append is
-  applied). Pass 2 wraps `bin/hipcc` to put the flags on every invocation.
+  applied). Pass 2 wraps `bin/hipcc` to put the flags on every invocation
+  that links.
 
 Reproduce locally (image build is a one-off, ~40 min for the LLVM):
 
