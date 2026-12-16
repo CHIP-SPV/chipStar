@@ -24,8 +24,10 @@ concurrency:
 jobs:
   scheduler-gate:
     name: scheduler-gate
+    needs: cross-compile
     # Manual runs also need approval. Never run fork code on salami.
     if: >-
+      needs.cross-compile.result == 'success' && !cancelled() &&
       github.repository == 'CHIP-SPV/chipStar' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' &&
@@ -38,8 +40,12 @@ jobs:
       - run: 'true'
 
   cross-compile:
-    needs: scheduler-gate
-    if: ${{ !cancelled() && needs.scheduler-gate.result == 'success' }}
+    if: >-
+      github.repository == 'CHIP-SPV/chipStar' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' &&
+        !github.event.pull_request.draft &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     name: cross-compile for salami (${{ matrix.variant }})
     runs-on: ubuntu-latest
     permissions:
