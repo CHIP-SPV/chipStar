@@ -1,0 +1,68 @@
+name: Bootstrap hosted Mali toolchain
+
+on:
+  push:
+    branches: [ci/hosted-mali-toolchain-2739]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'CHIP-SPV/chipStar' &&
+      github.actor == 'pvelesko' && github.triggering_actor == 'pvelesko' &&
+      !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      TAG: 76e6e35814ca
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check recipe and free space on the disposable runner
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          actual=$(scripts/cross-aarch64/image-tag.sh)
+          echo "Mali image tag: $actual"
+          test "$actual" = "$TAG"
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h "$RUNNER_TEMP"
+
+      - name: Build LLVM 23 and AArch64 SPIRV-Tools
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/cross"
+          mkdir -p "$W/image-ctx/opt"
+          docker build -t chipstar-cross-aarch64:base scripts/cross-aarch64
+
+          # Seed configure_llvm.sh with its release tag to avoid cloning all LLVM history.
+          git clone --depth 1 --branch llvmorg-23.1.2 https://github.com/llvm/llvm-project.git "$W/llvm-project"
+          for recipe in image-llvm.sh image-spirv-tools.sh; do
+            docker run --rm --user "$(id -u):$(id -g)" -e HOME=/work \
+              -v "$PWD":/chipstar:ro -v "$W":/work chipstar-cross-aarch64:base \
+              "/chipstar/scripts/cross-aarch64/$recipe" "$(nproc)"
+          done
+
+          # Move the staged installs into the Docker context without duplicating them.
+          mv "$W"/x86-stage/opt/* "$W"/spirv-stage/opt/* "$W/image-ctx/opt/"
+          docker build -f scripts/cross-aarch64/Dockerfile.chipstar \
+            -t "chipstar-cross-aarch64:$TAG" "$W/image-ctx"
+
+      - name: Export image and log SHA-256
+        run: |
+          set -euo pipefail
+          docker save "chipstar-cross-aarch64:$TAG" | zstd -T0 -o image.tar.zst
+          sha256sum image.tar.zst
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mali-toolchain-${{ env.TAG }}
+          path: image.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
