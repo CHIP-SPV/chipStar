@@ -106,7 +106,7 @@ jobs:
       - name: Cross-compile chipStar + tests (${{ matrix.variant }})
         run: |
           set -euo pipefail
-          JOBS=$(nproc); JOBS=$(( JOBS > 1 ? JOBS - 1 : 1 ))
+          JOBS=$(nproc)
           docker run --rm --name "cross-$TREE" --user "$(id -u):$(id -g)" -e HOME=/work \
             -e CROSS_IMAGE="$(docker image inspect -f '{{.Id}}' "$CROSS_IMAGE")" \
             -e INTEGRATED_SPIRV=${{ matrix.integrated_spirv }} \
@@ -115,7 +115,7 @@ jobs:
             "$CROSS_IMAGE" \
             /chipstar/scripts/cross-aarch64/cross-chipstar.sh \
               "$TREE" "$JOBS"
-        timeout-minutes: 30
+        timeout-minutes: 75
 
       - name: Stage tests for salami (${{ matrix.variant }})
         id: stage
