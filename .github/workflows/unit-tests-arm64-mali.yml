@@ -53,6 +53,8 @@ jobs:
       actions: read
     env:
       TREE: mali-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+      # Only the disposable container paths stay constant across builds.
+      BUILD_TREE: hosted-${{ matrix.variant }}
     # Each matrix leg publishes only its own checksum, independently of the archive.
     outputs:
       native: ${{ steps.stage.outputs.native }}
@@ -100,6 +102,7 @@ jobs:
           work=$(mktemp -d "$RUNNER_TEMP/cross.XXXXXXXX")
           echo "CROSS_IMAGE=chipstar-cross-aarch64:$TAG" >> "$GITHUB_ENV"
           echo "CROSS_WORK=$work" >> "$GITHUB_ENV"
+          echo "CACHE_PREFIX=mali-hip-v1-pr-${{ github.event.pull_request.number }}-${{ matrix.variant }}-$IMAGE_SHA256-" >> "$GITHUB_ENV"
 
           # Also registered in CTest. Keep the current tag even on a cache hit.
           tests/cross_image_gc.bash .github/workflows/unit-tests-arm64-mali.yml
@@ -109,18 +112,44 @@ jobs:
             | xargs -r -I{} docker rmi "chipstar-cross-aarch64:{}" || true
         timeout-minutes: 90
 
+      # PR merge refs have private cache scopes. Never seed or read a branch
+      # cache on dispatch. The prefix permits incremental hits across pushes.
+      - uses: actions/cache/restore@v4
+        id: restore
+        if: github.event_name == 'pull_request'
+        with:
+          path: ${{ runner.temp }}/mali-objects
+          key: ${{ env.CACHE_PREFIX }}${{ github.event.pull_request.head.sha }}
+          restore-keys: ${{ env.CACHE_PREFIX }}
+
       - name: Cross-compile chipStar + tests (${{ matrix.variant }})
+        id: compile
         run: |
           set -euo pipefail
           JOBS=$(nproc)
+          if [[ -d "$RUNNER_TEMP/mali-objects" ]]; then
+            mv "$RUNNER_TEMP/mali-objects" "$CROSS_WORK/previous"
+          fi
           docker run --rm --name "cross-$TREE" --user "$(id -u):$(id -g)" -e HOME=/work \
             -e CROSS_IMAGE="$(docker image inspect -f '{{.Id}}' "$CROSS_IMAGE")" \
+            -e MALI_CACHE=${{ github.event_name == 'pull_request' }} \
             -e INTEGRATED_SPIRV=${{ matrix.integrated_spirv }} \
             -e STAGE_PREFIX=/home/pvelesko/ci-stage/$TREE \
             -v "$PWD":/chipstar:ro -v "$CROSS_WORK":/work \
             "$CROSS_IMAGE" \
             /chipstar/scripts/cross-aarch64/cross-chipstar.sh \
-              "$TREE" "$JOBS"
+              "$BUILD_TREE" "$JOBS"
+          if [[ -d "$CROSS_WORK/objects" ]]; then
+            hits=$(wc -l < "$CROSS_WORK/hits")
+            catch_hits=$(grep -c '^catch/' "$CROSS_WORK/hits" || true)
+            entries=$(find "$CROSS_WORK/objects" -type f | wc -l)
+            echo "Mali HIP objects: $hits hits ($catch_hits Catch2), $entries cacheable"
+            du -sh "$CROSS_WORK/objects"
+            if (( entries > hits )); then
+              mv "$CROSS_WORK/objects" "$RUNNER_TEMP/mali-objects"
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
         timeout-minutes: 75
 
       - name: Stage tests for salami (${{ matrix.variant }})
@@ -128,7 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           scripts/cross-aarch64/ship-to-salami.sh \
-            "$CROSS_WORK/cross-$TREE" "$TREE" --stage-only "$RUNNER_TEMP/stage.tar"
+            "$CROSS_WORK/cross-$BUILD_TREE" "$TREE" --stage-only "$RUNNER_TEMP/stage.tar"
           digest=$(sha256sum "$RUNNER_TEMP/stage.tar")
           echo "${{ matrix.variant }}=${digest%% *}" >> "$GITHUB_OUTPUT"
         timeout-minutes: 15
@@ -139,7 +168,7 @@ jobs:
           set -euo pipefail
           docker run --rm --name "cross-$TREE" --user "$(id -u):$(id -g)" -e HOME=/work -v "$CROSS_WORK":/work \
             "$CROSS_IMAGE" ctest --output-on-failure -j"$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))" \
-              --test-dir /work/cross-$TREE/tests/compiler \
+              --test-dir /work/cross-$BUILD_TREE/tests/compiler \
               -E '^(TestHipccAcceptCFiles|TestRDCWithSingleHipccCmd|TestRDCWithMultipleHipccCmds|TestWholeProgramCompilation|TestSeparateCompilation|TestBFloat16RDC|TestPrintfStaticString|TestStaticLibRDC|TestStaticLibRDCOffloadArch|hipSubwordAtomics-subword-atomics|hipVolatileAccesses-volatile-accesses|TestSpirvDuplicatePhiHip)$'
         timeout-minutes: 10
 
@@ -148,6 +177,15 @@ jobs:
           name: ${{ env.TREE }}
           path: ${{ runner.temp }}/stage.tar
           if-no-files-found: error
+
+      # A new head with all hits can keep using the previous immutable snapshot.
+      - uses: actions/cache/save@v4
+        if: >-
+          github.event_name == 'pull_request' && steps.restore.outputs.cache-hit != 'true' &&
+          steps.compile.outputs.changed == 'true'
+        with:
+          path: ${{ runner.temp }}/mali-objects
+          key: ${{ env.CACHE_PREFIX }}${{ github.event.pull_request.head.sha }}
 
   mali:
     name: Mali GPU on salami

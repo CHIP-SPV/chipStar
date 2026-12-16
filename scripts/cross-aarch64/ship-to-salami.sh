@@ -159,9 +159,11 @@ print(f"catch2 binaries kept={catch_kept} dropped(runtime-compiling)={catch_rtc}
 PY
 
 # 3. ship, plus the source tree the surviving tests reference (test inputs)
-SRC="$(dirname "$BUILD")/src-$SHA"
 if [ "$HOST" = --stage-only ]; then
   ARCHIVE="${4:?output tarball}"
+  # Hosted builds have a stable source basename and a run-specific destination.
+  [[ ${SRC_PREFIX##*/} == src-* ]]
+  SRC="$(dirname "$BUILD")/${SRC_PREFIX##*/}"
   test ! -L "$STAGE/src"
   rsync -a --delete --exclude='.git' "$SRC/" "$STAGE/src/"
   # Rebase container links before checking the entire staged link graph.
@@ -201,6 +203,7 @@ PY
   exit 0
 fi
 
+SRC="$(dirname "$BUILD")/src-$SHA"
 ssh "$HOST" "mkdir -p '$PREFIX'"
 rsync -a --delete "$STAGE/" "$HOST:$PREFIX/"
 rsync -a --delete --exclude='.git' "$SRC/" "$HOST:$PREFIX/src/"

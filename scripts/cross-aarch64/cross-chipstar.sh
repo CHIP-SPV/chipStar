@@ -27,9 +27,11 @@
 #   WORK_DIR       scratch                           (default /work)
 #   X86_LLVM       x86-hosted LLVM 23 with AArch64   (default /opt/llvm-x86-aarch64)
 #   STAGE_PREFIX   install prefix ON SALAMI, must be identical to where the
-#                  tree will be rsync'd: it is baked into RPATH and .hipInfo
+#                  tree will be rsync'd: used by RPATH and chipStarConfig.hh.
+#                  The build's share/.hipInfo uses the container paths.
 #                  (default /home/pvelesko/ci-stage/<tree>)
 #   CROSS_IMAGE    image ID or tag, part of the stamp that forces a clean rebuild
+#   MALI_CACHE     true only for fresh hosted PR builds with a pinned image
 # Output: $WORK_DIR/cross-<tree>, ready for ship-to-salami.sh.
 set -e
 SHA="${1:?usage: cross-chipstar.sh <tree> [jobs]}"
@@ -45,7 +47,8 @@ git config --global --add safe.directory '*' || true
 "$X86_LLVM/bin/llvm-config" --targets-built | grep -q AArch64 \
   || { echo "ERROR: $X86_LLVM cannot emit AArch64"; exit 1; }
 
-# The checkout is bind-mounted read-only; build out of tree.
+# The checkout is bind-mounted read-only. Hosted runs pass a stable build
+# name here and a unique STAGE_PREFIX. Never strip paths from compiler keys.
 SRC="$WORK_DIR/src-$SHA"
 # Content-compare, no -t: a file that differs from this tree's last build gets a fresh mtime.
 rsync -rlpc --delete "$CHIPSTAR_DIR/" "$SRC/"
@@ -84,6 +87,9 @@ ninja -C "$NATIVE" -j"$JOBS" hipcc.bin hipconfig.bin LLVMHipPasses prepare-built
 # --- pass 2: aarch64 chipStar + tests -----------------------------------
 "$HERE/libmali-stub/make-stub.sh" "$WORK_DIR/mali-stub"
 CROSS="$WORK_DIR/cross-$SHA"
+if [[ ${MALI_CACHE:-} == true ]]; then
+  export CMAKE_CXX_COMPILER_LAUNCHER="python3;$HERE/hip-object-cache.py;$WORK_DIR"
+fi
 # Reused build dir: the stamp above wipes it when a fresh configure is needed.
 rm -rf "$WORK_DIR/stage"
 cmake -S "$SRC" -B "$CROSS" -G Ninja \
@@ -135,6 +141,16 @@ cmp -s "$CROSS/bin/hipcc.wrap" "$CROSS/bin/hipcc" && rm "$CROSS/bin/hipcc.wrap" 
 # rejects the OpExtension at clCreateProgramWithIL with CL_INVALID_VALUE.
 cmp -s "$NATIVE/lib/libLLVMHipSpvPasses.so" "$CROSS/lib/libLLVMHipSpvPasses.so" \
   || cp -f "$NATIVE/lib/libLLVMHipSpvPasses.so" "$CROSS/lib/libLLVMHipSpvPasses.so"
+if [[ ${MALI_CACHE:-} == true ]]; then
+  # Hash what clang actually loads AFTER the x86 swap. The Ninja stamp is
+  # just a touched file and cannot identify the device toolchain across runs.
+  tools=$(cd "$CROSS" && sha256sum bin/hipcc bin/hipcc.bin bin/hipconfig.bin \
+    share/.hipInfo lib/libLLVMHipSpvPasses.so lib/hip-device-lib/*.bc \
+    "$HERE/hip-object-cache.py" "$HERE/hip-cache-probe.h")
+  export MALI_CACHE_KEY="$STAMP $tools $HIPCC_COMPILE_FLAGS_APPEND $HIPCC_LINK_FLAGS_APPEND"
+  mkdir "$WORK_DIR/objects"
+  touch "$WORK_DIR/hits"
+fi
 ninja -C "$CROSS" -j"$JOBS" all
 ninja -C "$CROSS" -j"$JOBS" build_tests
 
