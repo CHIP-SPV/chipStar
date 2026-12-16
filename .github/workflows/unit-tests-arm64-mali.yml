@@ -6,9 +6,8 @@ name: Unit tests (ARM64 Mali)
 # happens on an x86 runner in a container and only the tests run on salami.
 # Both SPIR-V producers are covered; each is a separate cross build.
 #
-# One tree per runner and variant, on the builder and on salami, reused and
-# rebuilt incrementally. The salami test runs in the same job, so no other job
-# can overwrite the tree in between.
+# Each hosted builder packages a fresh tree. Its absolute install prefix
+# includes the run, attempt and variant and must be identical on salami.
 # See scripts/cross-aarch64/README.md for how the cross build works and
 # which tests it deliberately leaves to the x86 gate.
 
@@ -25,10 +24,13 @@ concurrency:
 jobs:
   scheduler-gate:
     name: scheduler-gate
+    # Manual runs also need approval. Never run fork code on salami.
     if: >-
-      github.event_name == 'pull_request' &&
       github.repository == 'CHIP-SPV/chipStar' &&
-      !github.event.pull_request.draft
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' &&
+        !github.event.pull_request.draft &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions: {}
     environment: ci-linux-arm64-mali
@@ -37,13 +39,18 @@ jobs:
 
   cross-compile:
     needs: scheduler-gate
-    if: >-
-      ${{ !cancelled() && !github.event.pull_request.draft &&
-          (github.event_name != 'pull_request' ||
-           github.repository != 'CHIP-SPV/chipStar' ||
-           needs.scheduler-gate.result == 'success') }}
+    if: ${{ !cancelled() && needs.scheduler-gate.result == 'success' }}
     name: cross-compile for salami (${{ matrix.variant }})
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TREE: mali-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+    # Each matrix leg publishes only its own checksum, independently of the archive.
+    outputs:
+      native: ${{ steps.stage.outputs.native }}
+      translator: ${{ steps.stage.outputs.translator }}
     strategy:
       fail-fast: false
       matrix:
@@ -53,60 +60,43 @@ jobs:
           - variant: translator
             integrated_spirv: "OFF"
     steps:
-      # A cancelled run's container outlives its docker client; stop it before checkout
-      # so it cannot write objects newer than the new source.
-      - run: |
-          echo "TREE=$RUNNER_NAME-${{ matrix.variant }}" >> "$GITHUB_ENV"
-          docker rm -f "cross-$RUNNER_NAME-${{ matrix.variant }}" 2>/dev/null || true
-
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           submodules: 'recursive'
+          persist-credentials: false
 
-      # The image bakes in an LLVM 23 built from llvm-patches/llvm-23, so a
-      # change to any patch changes the compiler that builds the Mali test
-      # binaries. The tag is a digest of the patch series, configure_llvm.sh
-      # and the image recipe, so a changed input yields a tag that does not
-      # exist locally and the image is rebuilt (~40 min); an unchanged one is
-      # a cache hit and costs nothing. Tagging by content rather than by a
-      # fixed name is what stops Mali validating device code built by a
-      # compiler that predates the patch under test.
-      - name: Ensure cross image
+      - name: Download pinned cross image
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: '49746134607'
+          name: mali-toolchain-76e6e35814ca
+          path: ${{ runner.temp }}/toolchain
+
+      - name: Verify and load cross image
+        env:
+          IMAGE_SHA256: 8514e969ae25fe47f4a176ffbb4f1bb1ba3b56e32473a8e03ec0a0e23bc7ce5d
         run: |
           set -euo pipefail
-          W=/space/pvelesko/cross-chipstar-work
-          [ -d /space ] || W=$HOME/cross-chipstar-work
-          mkdir -p "$W"
-          echo "CROSS_WORK=$W" >> "$GITHUB_ENV"
-          # The image GC below must not delete the tag this run needs. Cheap
-          # text processing, so check it before an image build, not after.
-          tests/cross_image_gc.bash .github/workflows/unit-tests-arm64-mali.yml
           TAG=$(scripts/cross-aarch64/image-tag.sh)
-          echo "CROSS_IMAGE=chipstar-cross-aarch64:$TAG" >> "$GITHUB_ENV"
-          if docker image inspect "chipstar-cross-aarch64:$TAG" >/dev/null 2>&1; then
-            echo "image chipstar-cross-aarch64:$TAG present"; exit 0
+          if [[ "$TAG" != 76e6e35814ca ]]; then
+            echo "Cross image inputs changed ($TAG). Refresh the pinned toolchain." >&2
+            exit 1
           fi
-          echo "building chipstar-cross-aarch64:$TAG"
-          docker build -t chipstar-cross-aarch64:base scripts/cross-aarch64
-          U="$(id -u):$(id -g)"
-          rm -rf "$W/x86-stage" "$W/spirv-stage"
-          docker run --rm --user "$U" -e HOME=/work -v "$PWD":/chipstar:ro -v "$W":/work \
-            chipstar-cross-aarch64:base /chipstar/scripts/cross-aarch64/image-llvm.sh
-          docker run --rm --user "$U" -e HOME=/work -v "$PWD":/chipstar:ro -v "$W":/work \
-            chipstar-cross-aarch64:base /chipstar/scripts/cross-aarch64/image-spirv-tools.sh
-          rm -rf "$W/image-ctx" && mkdir -p "$W/image-ctx/opt"
-          cp -a "$W"/x86-stage/opt/* "$W"/spirv-stage/opt/* "$W/image-ctx/opt/"
-          docker build -f scripts/cross-aarch64/Dockerfile.chipstar \
-            -t "chipstar-cross-aarch64:$TAG" "$W/image-ctx"
-          # Trim cross images, each ~1.6 GB: keep the two newest plus the one
-          # this run needs, so at most three non-base tags survive. Never the
-          # one this run needs: CreatedAt is the image's own timestamp, and a
-          # rebuild that hits the layer cache produces the SAME image, so the
-          # tag just written inherits a date that can sort it straight into the
-          # delete list. That untags the image between this step and the next,
-          # which then fails with "Unable to find image ... locally".
+          image="$RUNNER_TEMP/toolchain/image.tar.zst"
+          [[ -f "$image" && ! -L "$image" ]] || exit 1
+          echo "$IMAGE_SHA256  $image" | sha256sum --check -
+          zstd -dc "$image" | docker load
+          docker image inspect "chipstar-cross-aarch64:$TAG" >/dev/null
+          work=$(mktemp -d "$RUNNER_TEMP/cross.XXXXXXXX")
+          echo "CROSS_IMAGE=chipstar-cross-aarch64:$TAG" >> "$GITHUB_ENV"
+          echo "CROSS_WORK=$work" >> "$GITHUB_ENV"
+
+          # Also registered in CTest. Keep the current tag even on a cache hit.
+          tests/cross_image_gc.bash .github/workflows/unit-tests-arm64-mali.yml
           docker images chipstar-cross-aarch64 --format '{{.Tag}} {{.CreatedAt}}' \
             | grep -v '^base ' | grep -v "^$TAG " | sort -k2 -r | tail -n +3 \
             | awk '{print $1}' \
@@ -127,11 +117,14 @@ jobs:
               "$TREE" "$JOBS"
         timeout-minutes: 30
 
-      - name: Ship to salami
+      - name: Stage tests for salami (${{ matrix.variant }})
+        id: stage
         run: |
           set -euo pipefail
           scripts/cross-aarch64/ship-to-salami.sh \
-            "$CROSS_WORK/cross-$TREE" "$TREE"
+            "$CROSS_WORK/cross-$TREE" "$TREE" --stage-only "$RUNNER_TEMP/stage.tar"
+          digest=$(sha256sum "$RUNNER_TEMP/stage.tar")
+          echo "${{ matrix.variant }}=${digest%% *}" >> "$GITHUB_OUTPUT"
         timeout-minutes: 15
 
       # Compile tests salami drops, with the aarch64 Linux host ABI; -E: those the x86 builder cannot run.
@@ -144,21 +137,148 @@ jobs:
               -E '^(TestHipccAcceptCFiles|TestRDCWithSingleHipccCmd|TestRDCWithMultipleHipccCmds|TestWholeProgramCompilation|TestSeparateCompilation|TestBFloat16RDC|TestPrintfStaticString|TestStaticLibRDC|TestStaticLibRDCOffloadArch|hipSubwordAtomics-subword-atomics|hipVolatileAccesses-volatile-accesses|TestSpirvDuplicatePhiHip)$'
         timeout-minutes: 10
 
-      - id: mali
-        name: Test igpu opencl on salami (${{ matrix.variant }})
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.TREE }}
+          path: ${{ runner.temp }}/stage.tar
+          if-no-files-found: error
+
+  mali:
+    name: Mali GPU on salami
+    needs: [scheduler-gate, cross-compile]
+    if: >-
+      ${{ !cancelled() && needs.scheduler-gate.result == 'success' &&
+          needs.cross-compile.result == 'success' }}
+    runs-on: [self-hosted, Linux, ARM64]
+    permissions: {}
+    env:
+      RUN_TREE: mali-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check salami runner and allocate download directory
+        id: inbox
         run: |
           set -euo pipefail
-          ssh -tt salami "cd ~/ci-stage/$TREE && rm -rf ~/.cache/chipStar && nt=\$(cat /opt/actions-runner/num-threads.txt 2>/dev/null || nproc) && CHIP_MODULE_CACHE_DIR= CHIP_LOGLEVEL=err POCL_KERNEL_CACHE=0 LD_LIBRARY_PATH=\$PWD python3 src/scripts/check.py ./ igpu opencl --num-threads=\$nt --timeout=1800"
+          if [[ $(hostname -s) != salami || $(id -un) != pvelesko || $HOME != /home/pvelesko ]]; then
+            echo "Expected the salami runner as pvelesko" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/ci-stage"
+          [[ $(realpath "$HOME/ci-stage") == "$HOME/ci-stage" ]] || exit 1
+          dir=$(mktemp -d "$RUNNER_TEMP/$RUN_TREE.XXXXXXXX")
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.RUN_TREE }}-native
+          path: ${{ steps.inbox.outputs.dir }}/native
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.RUN_TREE }}-translator
+          path: ${{ steps.inbox.outputs.dir }}/translator
+
+      - name: Verify and unpack both test trees at their compiled prefixes
+        id: prepare
+        env:
+          INBOX: ${{ steps.inbox.outputs.dir }}
+          NATIVE_SHA256: ${{ needs.cross-compile.outputs.native }}
+          TRANSLATOR_SHA256: ${{ needs.cross-compile.outputs.translator }}
+        run: |
+          set -euo pipefail
+          for variant in native translator; do
+            archive="$INBOX/$variant/stage.tar"
+            [[ -f "$archive" && ! -L "$archive" ]] || exit 1
+            case "$variant" in
+              native)     expected=$NATIVE_SHA256; integrated=ON ;;
+              translator) expected=$TRANSLATOR_SHA256; integrated=OFF ;;
+            esac
+            digest=$(sha256sum "$archive")
+            if [[ ${digest%% *} != "$expected" ]]; then
+              echo "Invalid $variant stage checksum" >&2
+              exit 1
+            fi
+            stage="$HOME/ci-stage/$RUN_TREE-$variant"
+            mkdir -m 700 "$stage"
+            echo "$variant=$stage" >> "$GITHUB_OUTPUT"
+            python3 -I - "$archive" "$stage" <<'PY'
+          import pathlib, sys, tarfile
+
+          def checked(member, dest):
+              path = pathlib.Path(member.name)
+              if path.is_absolute() or '..' in path.parts or member.islnk():
+                  raise ValueError(f'Unsafe archive member {member.name!r}')
+              return tarfile.data_filter(member, dest)
+
+          with tarfile.open(sys.argv[1], 'r:') as archive:
+              archive.extractall(sys.argv[2], filter=checked)
+          PY
+            echo "Checking the $variant build at $stage"
+            grep -Fxq "CMAKE_INSTALL_PREFIX:PATH=$stage" "$stage/CMakeCache.txt"
+            grep -Fxq "CHIP_LLVM_USE_INTERGRATED_SPIRV:BOOL=$integrated" "$stage/CMakeCache.txt"
+            test -s "$stage/CTestTestfile.cmake"
+            test -s "$stage/catch-discover.sh"
+            test -x "$stage/hipInfo"
+            test -s "$stage/src/scripts/check.py"
+          done
+
+      - name: Test igpu opencl on salami (native)
+        id: native
+        env:
+          STAGE: ${{ steps.prepare.outputs.native }}
+        run: &test-mali |
+          set -euo pipefail
+          cd "$STAGE"
+          LD_LIBRARY_PATH=$PWD sh catch-discover.sh
+          info=$(LD_LIBRARY_PATH=$PWD ./hipInfo 2>/dev/null)
+          grep -m1 'Name:' <<< "$info"
+          rm -rf ~/.cache/chipStar
+          nt=$(cat /opt/actions-runner/num-threads.txt 2>/dev/null || nproc)
+          CHIP_MODULE_CACHE_DIR= CHIP_LOGLEVEL=err POCL_KERNEL_CACHE=0 LD_LIBRARY_PATH=$PWD \
+            python3 src/scripts/check.py ./ igpu opencl --num-threads="$nt" --timeout=1800
         timeout-minutes: 30
 
-      - name: Fetch salami logs
-        if: failure() && steps.mali.outcome == 'failure'
+      - name: Test igpu opencl on salami (translator)
+        id: translator
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          STAGE: ${{ steps.prepare.outputs.translator }}
+        run: *test-mali
+        timeout-minutes: 30
+
+      - name: Collect salami failure logs
+        if: failure() && steps.prepare.outcome == 'success'
+        env:
+          INBOX: ${{ steps.inbox.outputs.dir }}
         run: |
-          rsync -a -m --include='*/' --include='checkpy_*.txt' --include='LastTest.log' --exclude='*' "salami:ci-stage/$TREE/" salami-logs/ || true
+          set -euo pipefail
+          for variant in native translator; do
+            rsync -rm --include='*/' --include='checkpy_*.txt' --include='LastTest.log' --exclude='*' \
+              "$HOME/ci-stage/$RUN_TREE-$variant/" "$INBOX/logs-$variant/" \
+              || echo "Could not collect all $variant logs" >&2
+          done
 
       - uses: actions/upload-artifact@v4
-        if: failure() && steps.mali.outcome == 'failure'
+        if: failure() && steps.native.outcome == 'failure'
         with:
-          name: test-logs-salami-${{ matrix.variant }}
-          path: salami-logs
+          name: test-logs-salami-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.inbox.outputs.dir }}/logs-native
           if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.translator.outcome == 'failure'
+        with:
+          name: test-logs-salami-translator-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.inbox.outputs.dir }}/logs-translator
+          if-no-files-found: ignore
+
+      - name: Clean up only directories created by this job
+        if: always()
+        env:
+          NATIVE: ${{ steps.prepare.outputs.native }}
+          TRANSLATOR: ${{ steps.prepare.outputs.translator }}
+          INBOX: ${{ steps.inbox.outputs.dir }}
+        run: |
+          set -euo pipefail
+          for dir in "$NATIVE" "$TRANSLATOR" "$INBOX"; do
+            if [[ -n "$dir" ]]; then rm -rf -- "$dir"; fi
+          done

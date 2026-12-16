@@ -2,6 +2,7 @@
 # Ship a cross-built chipStar tree to salami and make it runnable there.
 #
 # Usage: ship-to-salami.sh <build-dir> <sha> [host]
+#        ship-to-salami.sh <build-dir> <sha> --stage-only <archive.tar>
 #
 # Three things have to change between the build machine and the target:
 #   1. Every CTestTestfile.cmake bakes the builder's absolute paths
@@ -159,9 +160,36 @@ print(f"catch2 binaries kept={catch_kept} dropped(runtime-compiling)={catch_rtc}
 PY
 
 # 3. ship, plus the source tree the surviving tests reference (test inputs)
+SRC="$(dirname "$BUILD")/src-$SHA"
+if [ "$HOST" = --stage-only ]; then
+  ARCHIVE="${4:?output tarball}"
+  test ! -L "$STAGE/src"
+  rsync -a --delete --exclude='.git' "$SRC/" "$STAGE/src/"
+  # CMake creates absolute links such as bin/nvcc and include/cuspv.
+  # Make them point into the packaged build and source trees.
+  python3 - "$STAGE" "$BUILDER_PREFIX" "$SRC_PREFIX" <<'PY'
+import os, pathlib, sys
+stage, build, src = map(pathlib.Path, sys.argv[1:])
+for link in stage.rglob('*'):
+    if not link.is_symlink():
+        continue
+    target = link.readlink()
+    if not target.is_absolute():
+        continue
+    if target.is_relative_to(src):
+        target = stage / 'src' / target.relative_to(src)
+    else:
+        target = stage / target.relative_to(build)
+    link.unlink()
+    link.symlink_to(os.path.relpath(target, link.parent))
+PY
+  tar -cf "$ARCHIVE" --exclude='.git' -C "$STAGE" .
+  exit 0
+fi
+
 ssh "$HOST" "mkdir -p '$PREFIX'"
 rsync -a --delete "$STAGE/" "$HOST:$PREFIX/"
-rsync -a --delete --exclude='.git' "$(dirname "$BUILD")/src-$SHA/" "$HOST:$PREFIX/src/"
+rsync -a --delete --exclude='.git' "$SRC/" "$HOST:$PREFIX/src/"
 ssh "$HOST" "cd '$PREFIX' && LD_LIBRARY_PATH=\$PWD sh catch-discover.sh"
 ssh "$HOST" "cd '$PREFIX' && LD_LIBRARY_PATH=\$PWD ./hipInfo 2>/dev/null | grep -m1 'Name:'"
 echo "SHIP-OK $HOST:$PREFIX"
