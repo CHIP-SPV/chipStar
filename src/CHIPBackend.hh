@@ -2276,6 +2276,8 @@ public:
   bool isDefaultLegacyQueue() { return isDefaultLegacyQueue_; }
   bool isDefaultPerThreadQueue() { return isPerThreadDefaultQueue_; }
   virtual bool isEmptyQueue() {return false;} ;
+  // True if work on Other is already ordered with this queue (one in-order list).
+  virtual bool sharesInOrderList(chipstar::Queue *Other) { return false; }
   void setDefaultLegacyQueue(bool Status) { isDefaultLegacyQueue_ = Status; }
   void setDefaultPerThreadQueue(bool Status) {
     isPerThreadDefaultQueue_ = Status;
@@ -2311,7 +2313,7 @@ protected:
       // Create markers for all blocking queues
       for (auto &q : ChipDevice_->getQueuesNoLock()) {
 	// only do this if it's blocking and there's anything in the other queue.
-        if (q->getQueueFlags().isBlocking() && !q->isEmptyQueue()) {
+        if (q->getQueueFlags().isBlocking() && !sharesInOrderList(q) && !q->isEmptyQueue()) {
           // Create a marker event in the other queue
           std::shared_ptr<chipstar::Event> ChipMarkerEvent;
           EventHandle handle = CreateMarkerInQueue(q, ChipMarkerEvent);
@@ -2331,7 +2333,7 @@ protected:
               ? chipstar::Device::getLivePerThreadQueue()
               : ChipDevice_->getLegacyDefaultQueue();
       if (OtherDefault && OtherDefault->getDevice() == ChipDevice_ &&
-          !OtherDefault->isEmptyQueue()) {
+          !sharesInOrderList(OtherDefault) && !OtherDefault->isEmptyQueue()) {
         std::shared_ptr<chipstar::Event> ChipMarkerEvent;
         EventHandle handle = CreateMarkerInQueue(OtherDefault, ChipMarkerEvent);
         EventHandles.push_back(handle);
@@ -2342,7 +2344,8 @@ protected:
       // This is a blocking queue, sync with default streams
       // Create marker for legacy default stream
       auto LegacyDefaultQueue = ChipDevice_->getLegacyDefaultQueue();
-      if (LegacyDefaultQueue && !LegacyDefaultQueue->isEmptyQueue()) {
+      if (LegacyDefaultQueue && !sharesInOrderList(LegacyDefaultQueue) &&
+          !LegacyDefaultQueue->isEmptyQueue()) {
 
         std::shared_ptr<chipstar::Event> ChipMarkerEvent;
         EventHandle handle = CreateMarkerInQueue(LegacyDefaultQueue, ChipMarkerEvent);
@@ -2355,7 +2358,8 @@ protected:
       // Create marker for per-thread default stream if used
       if (ChipDevice_->isPerThreadStreamUsedNoLock()) {
         auto PerThreadDefaultQueue = ChipDevice_->getPerThreadDefaultQueueNoLock();
-        if (PerThreadDefaultQueue && !PerThreadDefaultQueue->isEmptyQueue() ) {
+        if (PerThreadDefaultQueue && !sharesInOrderList(PerThreadDefaultQueue) &&
+            !PerThreadDefaultQueue->isEmptyQueue()) {
           std::shared_ptr<chipstar::Event> ChipMarkerEvent;
           EventHandle handle = CreateMarkerInQueue(PerThreadDefaultQueue, ChipMarkerEvent);
 
