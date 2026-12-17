@@ -1,0 +1,109 @@
+name: Bootstrap hosted PoCL toolchain
+
+on:
+  push:
+    branches: [ci/hosted-pocl-toolchain]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check host and recipe
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_ARCH" == X64 ]]
+          test "$(scripts/cross-aarch64/image-tag.sh)" = 76e6e35814ca
+          df -h /opt
+
+      # Keep the large upstream comparison off the benchmark push. Even an
+      # enabled SPIRV target does not supply chipStar's LLVM 23 HIP driver patch.
+      - name: Check official LLVM 23.1.2 targets on manual runs
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          asset=LLVM-23.1.2-Linux-X64.tar.zst
+          curl -fsSL --retry 4 "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.2/$asset" -o "$asset"
+          echo "6382de1c1a210ce5a5cc49d18bc8444d137742e7cbf9b19f4ae602bb1ab52534  $asset" | sha256sum --check -
+          tar --zstd -xOf "$asset" --wildcards '*/cmake/llvm/LLVMConfig.cmake' > LLVMConfig.cmake
+          targets=$(grep '^set(LLVM_TARGETS_TO_BUILD ' LLVMConfig.cmake)
+          echo "Official $asset $targets" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm "$asset"
+
+      # The short-lived Mali artifact saves a full Clang build on the first run.
+      # When it expires, build the patched compiler from pinned public sources.
+      - name: Fetch the hosted x86 LLVM SDK
+        id: mali
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          repository: CHIP-SPV/chipStar
+          run-id: '49746134607'
+          name: mali-toolchain-76e6e35814ca
+          path: ${{ runner.temp }}/mali
+
+      - name: Prepare LLVM and build CPU PoCL
+        env:
+          MALI_RESULT: ${{ steps.mali.outcome }}
+        run: bash scripts/ci/hosted-pocl/provision.sh
+
+      - name: Pack the dependency tree
+        id: pack
+        run: |
+          set -euo pipefail
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            -C /opt/chipstar-pocl -cf - . | zstd -T0 -o pocl-toolchain.tar.zst
+          digest=$(sha256sum pocl-toolchain.tar.zst)
+          echo "$digest"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+          sudo mv /opt/chipstar-pocl "$RUNNER_TEMP/built-pocl"
+
+      - name: Reinstall and smoke test both SPIR-V producers on the CPU
+        env:
+          TOOLCHAIN_SHA256: ${{ steps.pack.outputs.sha256 }}
+          POCL_KERNEL_CACHE: '0'
+          CHIP_MODULE_CACHE_DIR: ''
+        run: |
+          set -euo pipefail
+          echo "$TOOLCHAIN_SHA256  pocl-toolchain.tar.zst" | sha256sum --check -
+          prefix=/opt/chipstar-pocl
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$prefix"
+          tar --zstd -xf pocl-toolchain.tar.zst -C "$prefix"
+          bash "$prefix/install.sh"
+          source "$prefix/env.sh"
+          bash scripts/ci/hosted-pocl/smoke.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: pocl-toolchain-llvm23-pocl72-v1
+          path: pocl-toolchain.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+      - name: Record CPU workflow pins
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          SHA256: ${{ steps.pack.outputs.sha256 }}
+        run: |
+          {
+            echo 'Verified pocl-toolchain.tar.zst'
+            echo '```'
+            echo "X86_POCL_TOOLCHAIN_RUN_ID=$GITHUB_RUN_ID"
+            echo "X86_POCL_TOOLCHAIN_ARTIFACT_ID=$ARTIFACT_ID"
+            echo "X86_POCL_TOOLCHAIN_SHA256=$SHA256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
