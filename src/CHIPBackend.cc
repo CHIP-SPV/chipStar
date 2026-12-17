@@ -155,6 +155,8 @@ static void queueVariableInitShadowKernel(chipstar::Queue *Q,
 
 void *chipstar::getDeviceGlobalArgAddr(chipstar::Kernel *Kernel,
                                        const SPVFuncInfo::KernelArg &Arg) {
+  if (Arg.DevGlobalName == ChipNullKernelArgName)
+    return nullptr;
   auto *Var = Kernel->getModule()->getGlobalVar(Arg.DevGlobalName.c_str());
   if (!Var || !Var->getDevAddr())
     CHIPERR_LOG_AND_THROW(
