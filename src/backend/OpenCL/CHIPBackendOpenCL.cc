@@ -1895,6 +1895,20 @@ CHIPQueueOpenCL::launchImpl(chipstar::ExecItem *ExecItem) {
   }
 
   LaunchEvent->Msg = "KernelLaunch";
+  static std::once_flag ExitDrainOnce;
+  std::call_once(ExitDrainOnce, [&] {
+    cl::Device Dev = get()->getInfo<CL_QUEUE_DEVICE>();
+    auto Name = cl::Platform(Dev.getInfo<CL_DEVICE_PLATFORM>())
+                    .getInfo<CL_PLATFORM_NAME>();
+    if (Name.find("Portable Computing Language") == std::string::npos)
+      return;
+    // PoCL creates its LLVM statics when the first kernel runs, so register
+    // the drain only after that.
+    auto Ev = std::static_pointer_cast<CHIPEventOpenCL>(LaunchEvent);
+    clStatus = clWaitForEvents(1, Ev->getNativePtr());
+    CHIPERR_CHECK_LOG_AND_THROW_TABLE(clWaitForEvents);
+    CHIPRegisterExitDrain();
+  });
   return LaunchEvent;
 }
 
