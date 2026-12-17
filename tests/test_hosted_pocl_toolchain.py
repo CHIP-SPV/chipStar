@@ -15,10 +15,38 @@ TOOLS = ROOT / "scripts/ci/hosted-pocl"
 
 
 class HostedPocl(unittest.TestCase):
+    def test_pocl_configuration(self):
+        # Exercise GNUInstallDirs' special handling of /opt without installing anything.
+        recipe = (TOOLS / "provision.sh").read_text()
+        configure = recipe[recipe.index("cmake -S pocl "):recipe.index("ninja -C pocl-build")]
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "pocl")
+            src.mkdir()
+            (src / "CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 3.20)
+project(probe NONE)
+include(GNUInstallDirs)
+if(NOT LLVM_SPIRV STREQUAL "$ENV{reader}/bin/llvm-spirv" OR
+   NOT SPIRV_LINK STREQUAL "$ENV{reader}/bin/spirv-link")
+  message(FATAL_ERROR "Missing SPIR-V tools")
+endif()
+message(STATUS "POCL_INSTALL_ICD_VENDORDIR: ${CMAKE_INSTALL_FULL_SYSCONFDIR}/OpenCL/vendors")
+message(STATUS "HOST_CPU_ENABLE_SPIRV: $ENV{IL}")
+""")
+            for il in ("ON", "OFF"):
+                result = subprocess.run(["bash", "-euc", "set -o pipefail\n" + configure],
+                                        cwd=tmp, capture_output=True, text=True,
+                                        env=dict(os.environ, prefix="/opt/chipstar-pocl",
+                                                 reader="/opt/chipstar-pocl/llvm21", IL=il))
+                self.assertIn("POCL_INSTALL_ICD_VENDORDIR: /opt/chipstar-pocl/pocl/etc/OpenCL/vendors",
+                              result.stdout)
+                self.assertEqual(result.returncode == 0, il == "ON", result.stderr)
+
     def test_noble_openmp_packages(self):
         # Noble's llvm-toolchain-21 index versions only the development package name.
         recipe = (TOOLS / "provision.sh").read_text()
-        command, = (line for line in recipe.splitlines() if line.startswith("apt-get download "))
+        command, = (line for line in recipe.splitlines()
+                    if line.startswith("apt-get download ") and "libomp" in line)
         self.assertCountEqual(shlex.split(command)[2:], ["libomp-21-dev=$version", "libomp5=$version"])
 
     def test_workflow(self):

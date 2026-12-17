@@ -96,10 +96,17 @@ reader=$prefix/llvm21
 fetch KhronosGroup/SPIRV-LLVM-Translator translator21 e5c9ade75506df87a8a283dda1e136ad81355e75
 cmake -S translator21 -B translator-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$reader" -DLLVM_DIR="$(llvm-config-21 --cmakedir)" \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DLLVM_SPIRV_INCLUDE_TESTS=OFF -DLLVM_LINK_LLVM_DYLIB=ON -DBUILD_SHARED_LIBS=OFF
 ninja -C translator-build -j"$jobs" install
 export PATH="$reader/bin:/usr/lib/llvm-21/bin:$PATH"
 "$reader/bin/llvm-spirv" --version
+# Ship the linker without exposing Ubuntu's SPIRV-Tools CMake package to chipStar.
+apt-get download spirv-tools
+sha256sum spirv-tools_*.deb >> "$prefix/sources.txt"
+dpkg-deb -x spirv-tools_*.deb spirv-tools
+cp spirv-tools/usr/bin/spirv-link "$reader/bin/"
+"$reader/bin/spirv-link" --version
 
 fetch pocl/pocl pocl 888c9774b94590fff1afef003154ca2c0ea66605
 # #2361 fixes use-after-free of USM shadows. Include the parent for the diff.
@@ -108,15 +115,22 @@ git -C pocl fetch --no-tags --depth=2 https://github.com/pocl/pocl.git "$fix"
 git -C pocl cherry-pick --no-commit "$fix"
 echo "pocl/pocl#2361 $fix" >> "$prefix/sources.txt"
 
+# Keep GNUInstallDirs from redirecting /opt configuration into /etc/opt.
 cmake -S pocl -B pocl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix/pocl" -DCMAKE_INSTALL_LIBDIR=lib \
-    -DWITH_LLVM_CONFIG=/usr/bin/llvm-config-21 -DWITH_LLVM_SPIRV="$reader/bin/llvm-spirv" \
+    -DCMAKE_INSTALL_SYSCONFDIR="$prefix/pocl/etc" \
+    -DPOCL_INSTALL_ICD_VENDORDIR="$prefix/pocl/etc/OpenCL/vendors" \
+    -DWITH_LLVM_CONFIG=/usr/bin/llvm-config-21 -DCMAKE_PREFIX_PATH="$reader" \
+    -DLLVM_SPIRV:FILEPATH="$reader/bin/llvm-spirv" -DSPIRV_LINK:FILEPATH="$reader/bin/spirv-link" \
+    -DLLVM_SPIRV_LIB:FILEPATH="$reader/lib/libLLVMSPIRVLib.a" -DLLVM_SPIRV_INCLUDEDIR:PATH="$reader/include" \
     -DENABLE_HOST_CPU_DEVICES=ON -DKERNELLIB_HOST_CPU_VARIANTS=distro \
-    -DENABLE_ICD=ON -DENABLE_SPIR=ON -DENABLE_SPIRV=ON -DSTATIC_LLVM=OFF \
-    -DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_CUDA=OFF -DENABLE_LEVEL0=OFF
+    -DENABLE_ICD=ON -DENABLE_SPIRV=ON -DSTATIC_LLVM=OFF \
+    -DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_CUDA=OFF -DENABLE_LEVEL0=OFF \
+    | tee pocl-configure.log
+grep -Fx -- "-- POCL_INSTALL_ICD_VENDORDIR: $prefix/pocl/etc/OpenCL/vendors" pocl-configure.log
+grep -Ex -- '-- HOST_CPU_ENABLE_SPIRV: (ON|1|TRUE)' pocl-configure.log
 ninja -C pocl-build -j"$jobs" install
-mkdir -p "$prefix/pocl/etc/OpenCL/vendors"
-realpath -e "$prefix/pocl/lib/libpocl.so" > "$prefix/pocl/etc/OpenCL/vendors/pocl.icd"
+test -s "$prefix/pocl/etc/OpenCL/vendors/pocl.icd"
 cat "$prefix/sources.txt"
 
 # Remove only packages added by this recipe. The next step reinstalls from
