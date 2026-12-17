@@ -450,6 +450,9 @@ public:
   // if we get the lock, check if it's really busy with zeCommandListHostSynchronize.
   // if it's true (not busy), update IsEmptyQueue_ and return true. else, return false.
   bool isEmptyQueue() override {
+    // The app may have appended work chipStar never saw; ask Level Zero.
+    if (NativeHandlesEscaped_)
+      return zeCommandListHostSynchronize(ZeCmdListImm_, 0) == ZE_RESULT_SUCCESS;
 #ifdef CHIP_LZ_API_QUERY_QUEUE_EMPTY
     // Fast path: an idle queue (IsEmptyQueue_ == true) is definitively empty,
     // so return without a Level Zero round-trip. This keeps a null-stream launch

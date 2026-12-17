@@ -2132,7 +2132,7 @@ void CHIPQueueLevel0::finish() {
   // on each command list to transition it to "idle" state — a prerequisite for
   // parallel kernel execution across multiple command lists. Skip the blocking
   // wait only after the first sync has already been performed.
-  if (IsEmptyQueue_.load() && CmdListInitialized_.load()) return;
+  if (IsEmptyQueue_.load() && CmdListInitialized_.load() && !NativeHandlesEscaped_) return;
 
   if (zeCmdQOwnership_) {
     zeStatus = zeCommandQueueSynchronize(ZeCmdQ_, ChipEnvVars.getL0EventTimeout() * 1e9);
