@@ -13,7 +13,7 @@
 | Mem Manag API                 |     47    |     42    | hipMemcpyPeer, hipMemcpyPeerAsync, hipMemPrefetchAsync, hipMemAdvise, hipMemRangeGetAttribute |
 | Unified Addressing API        |     1     |     1     | |
 | Peer Mem Access API           |     3     |     0     | hipDeviceCanAccessPeer, hipDeviceEnablePeerAccess, hipDeviceDisablePeerAccess |
-| Texture Reference API (DEPR.) |     9     |     0     | ..all missing |
+| Texture Reference API (DEPR.) |     9     |     2     | hipBindTexture and hipUnbindTexture (tex1Dfetch on linear memory only); the rest are missing |
 | Texture Object API            |     5     |     3     | hipGetTextureObjectResourceViewDesc, hipGetTextureObjectTextureDesc ; Texture Objects of 1D/2D type are supported; 3D, LOD, Grad, Cubemap, Gather and Mipmapped textures are not supported |
 | Surface Object API            |     2     |     0     | hipCreateSurfaceObject, hipDestroySurfaceObject |
 | Version API                   |     2     |     2     | |
@@ -22,4 +22,4 @@
 | Primary Context API           |     5     |     2     | hipDevicePrimaryCtxRelease, hipDevicePrimaryCtxRetain,  hipDevicePrimaryCtxSetFlags |
 | Module API                    |     3     |     3     | hipModuleLaunchKernel has some caveats |
 |                               |           |           | |
-| Total                         |     200   |     105   | 52% |
+| Total                         |     200   |     107   | 53% |
