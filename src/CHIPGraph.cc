@@ -62,7 +62,8 @@ void CHIPGraphNode::DFS(std::vector<CHIPGraphNode *> CurrPath,
   return;
 }
 
-CHIPGraph::CHIPGraph(const CHIPGraph &OriginalGraph) {
+CHIPGraph::CHIPGraph(const CHIPGraph &OriginalGraph) : Source_(&OriginalGraph) {
+  std::map<CHIPGraphNode *, CHIPGraphNode *> Clones;
   /**
    * Create another Graph using the copy constructor.
    * This other graph will contain vectors/sets for dependencies/edges.
@@ -79,15 +80,16 @@ CHIPGraph::CHIPGraph(const CHIPGraph &OriginalGraph) {
     CHIPGraphNode *CloneNode = OriginalNode->clone();
     CloneNode->Graph_ = this;
     Nodes_.push_back(CloneNode);
-    CloneMap_[OriginalNode] = CloneNode;
+    Clones[OriginalNode] = CloneNode;
+    CloneMap_[OriginalNode->getId()] = CloneNode;
     logDebug("Adding to CloneMap: Original {} {} -> Clone {} {}",
              OriginalNode->Msg, (void *)OriginalNode, CloneNode->Msg,
              (void *)CloneNode);
   }
 
   for (CHIPGraphNode *Node : Nodes_) {
-    Node->updateDependencies(CloneMap_);
-    Node->updateDependants(CloneMap_);
+    Node->updateDependencies(Clones);
+    Node->updateDependants(Clones);
   }
 }
 
@@ -351,6 +353,8 @@ void CHIPGraph::removeNode(CHIPGraphNode *Node) {
   } else {
     Nodes_.erase(Found);
   }
+  CloneMap_.erase(Node->getId());
+  // Scan the remaining nodes: removeDependency() leaves the reverse edge.
   for (auto *Other : Nodes_) {
     Other->Dependencies_.erase(std::remove(Other->Dependencies_.begin(),
                                            Other->Dependencies_.end(), Node),
@@ -578,11 +582,11 @@ CHIPGraphNodeGraph::CHIPGraphNodeGraph(const CHIPGraph *Graph)
 CHIPGraphNodeGraph::CHIPGraphNodeGraph(const CHIPGraphNodeGraph &Other)
     : CHIPGraphNode(Other), SubGraph_(new CHIPGraph(*Other.SubGraph_)) {}
 
-CHIPGraphNodeGraph::~CHIPGraphNodeGraph() { delete SubGraph_; }
+CHIPGraphNodeGraph::~CHIPGraphNodeGraph() { SubGraph_->release(); }
 
 void CHIPGraphNodeGraph::setGraph(const CHIPGraph *Graph) {
   auto *Clone = new CHIPGraph(*Graph);
-  delete SubGraph_;
+  SubGraph_->release();
   SubGraph_ = Clone;
 }
 
