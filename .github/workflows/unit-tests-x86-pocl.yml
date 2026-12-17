@@ -1,9 +1,5 @@
 name: Unit tests (x86 Linux PoCL)
-run-name: ${{ inputs.math_tests && 'Math tests' || '' }}
-
-# cupcake (i9-13900K), OpenCL via a source-built PoCL 7.2 on the CPU, inside the rusticl runner container.
-# Both SPIR-V producers come from the same LLVM 23 toolchain. Sequential lanes
-# rather than a matrix: there is one runner.
+run-name: ${{ inputs.math_tests && 'Math tests' || github.event_name == 'workflow_dispatch' && 'x86 PoCL hosted probe' || '' }}
 
 on:
   push:
@@ -12,6 +8,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: "docs/**"
+  # A manual probe runs both full suites on the selected ref by default.
   workflow_dispatch:
     inputs:
       math_tests:
@@ -26,81 +23,130 @@ concurrency:
 jobs:
   build-and-test:
     if: ${{ !github.event.pull_request.draft }}
-    name: chipStar unit tests (x86 PoCL, LLVM 23, native + translator)
-    runs-on: [rusticl]
+    name: x86 PoCL (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: native
+            integrated_spirv: "ON"
+          - variant: translator
+            integrated_spirv: "OFF"
     env:
-      LLVM_DIR: /space/pvelesko/install/llvm/23.0
-      # PoCL 7.2 on LLVM 21, built without hwloc, which the container lacks.
-      # WORKAROUND(CHIP-SPV/chipStar#1594, pocl/pocl#2361): 7.2 races on freed USM shadows; built with the fix cherry-picked. Remove when a PoCL release has it.
-      OCL_ICD_VENDORS: /space/pvelesko/install/pocl/7.2-pr2361-llvm21/etc/OpenCL/vendors
+      # Refresh together after both producer smoke tests pass. SHA-256 covers pocl-toolchain.tar.zst.
+      TOOLCHAIN_RUN_ID: "50043943747"
+      TOOLCHAIN_ARTIFACT_ID: "17111540509"
+      TOOLCHAIN_SHA256: "d1ca8e72d70c67264d1ce9026ce642190123cf18ffe5f1b39da82935b4581dae"
+      # Select the existing x86 CPU exclusions in tests/known_failures.yaml.
+      CHIP_KNOWN_FAILURES_HOST: chipstar-rusticl
       # WORKAROUND(CHIP-SPV/chipStar#2095): concurrent PoCL cache misses mix kernel layouts. Remove when PoCL fixes it.
       POCL_KERNEL_CACHE: "0"
       CHIP_MODULE_CACHE_DIR: ""
-      # Build dirs persist across jobs so ninja rebuilds only what changed.
-      BUILD_ROOT: /home/runner/_work/ci-build-pocl
+      CTEST_NO_TESTS_ACTION: error
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          submodules: 'recursive'
+          submodules: recursive
+          persist-credentials: false
 
-      # ninja cannot see a rebuilt toolchain, a new file shadowing an included one, nor a
-      # changed CMake default, which only seeds a fresh cache; any change wipes both lanes.
-      - name: Reset build dirs on configuration change
+      - name: Check hosted runner and toolchain pins
         run: |
-          set -eo pipefail
-          STAMP=$(set -eo pipefail; { find -L $LLVM_DIR/bin $LLVM_DIR/lib -maxdepth 1 -type f -printf '%P %T@\n' | sort; cat .github/workflows/unit-tests-x86-pocl.yml cmake/SpirvToolsExternal.cmake host_math_funcs/CMakeLists.txt
-            git ls-files --recurse-submodules | grep -vE '\.(c|cc|cpp|cxx|hip|cu|md|rst)$'
-            git ls-files -z --recurse-submodules -- '*CMakeLists.txt' '*.cmake' | xargs -0 cat | grep -E 'option\(|CACHE|find_'; } | sha256sum)
-          [ "$(cat $BUILD_ROOT/stamp 2>/dev/null)" = "$STAMP" ] || rm -rf $BUILD_ROOT
-          mkdir -p $BUILD_ROOT && echo "$STAMP" > $BUILD_ROOT/stamp
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          if ! [[ "$TOOLCHAIN_RUN_ID" =~ ^[1-9][0-9]*$ &&
+                  "$TOOLCHAIN_ARTIFACT_ID" =~ ^[1-9][0-9]*$ &&
+                  "$TOOLCHAIN_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Missing or invalid x86 PoCL toolchain run ID, artifact ID or SHA-256"
+            exit 1
+          fi
 
-      - name: Build chipStar (native SPIR-V backend)
+      - name: Download pocl-toolchain-llvm23-pocl72-v1
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ env.TOOLCHAIN_RUN_ID }}
+          artifact-ids: ${{ env.TOOLCHAIN_ARTIFACT_ID }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/toolchain
+
+      - name: Verify and install LLVM 23 and PoCL
         run: |
-          set -e
-          B=$BUILD_ROOT/native
-          rm -f $B/checkpy_*.txt $B/Testing/Temporary/LastTest.log
-          cmake -S . -B $B -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          set -euo pipefail
+          archive="$RUNNER_TEMP/toolchain/pocl-toolchain.tar.zst"
+          test -f "$archive"
+          test ! -L "$archive"
+          echo "$TOOLCHAIN_SHA256  $archive" | sha256sum --check -
+          prefix=/opt/chipstar-pocl
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$prefix"
+          tar --zstd -xf "$archive" -C "$prefix"
+          # Unpatched 7.2 races on freed USM shadows (chipStar#1594).
+          grep -Fx 'pocl/pocl#2361 c62a9efdb8e14d1ce02cd0077e8f039a288359f8' "$prefix/sources.txt"
+          bash "$prefix/install.sh"
+          source "$prefix/env.sh"
+          echo "LLVM_DIR=$LLVM_DIR" >> "$GITHUB_ENV"
+          echo "OCL_ICD_VENDORS=$OCL_ICD_VENDORS" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "$LLVM_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Check both SPIR-V producers and the PoCL runtime
+        run: |
+          set -euo pipefail
+          llvm-config --version | grep '^23\.'
+          llvm-config --targets-built | grep -w SPIRV
+          "$LLVM_DIR/bin/llvm-spirv" --version
+          clinfo > "$RUNNER_TEMP/clinfo"
+          grep -iE 'Platform Version.*PoCL 7\.2([^0-9]|$).*LLVM 21\.' "$RUNNER_TEMP/clinfo"
+          grep -iE 'IL version.*SPIR-V_1\.' "$RUNNER_TEMP/clinfo"
+
+      - name: Build chipStar and tests
+        run: |
+          set -euo pipefail
+          B="$RUNNER_TEMP/build"
+          cmake -S . -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_LINK_DEPENDS_NO_SHARED=ON \
-            -DCHIP_LLVM_USE_INTERGRATED_SPIRV=ON \
+            -DCHIP_LLVM_USE_INTERGRATED_SPIRV=${{ matrix.integrated_spirv }} \
             -DCHIP_ATOMICS_CACHE_BYPASS_WORKAROUND=ON \
-            -DLLVM_CONFIG_BIN=$LLVM_DIR/bin/llvm-config
-          ninja -C $B -j$(nproc)
-          ninja -C $B -j$(nproc) build_tests
-        timeout-minutes: 60
+            -DLLVM_CONFIG_BIN="$LLVM_DIR/bin/llvm-config"
+          ninja -C "$B" -j"$(nproc)"
+          ninja -C "$B" -j"$(nproc)" build_tests
+        timeout-minutes: 90
 
-      - name: Test native, pocl opencl
-        run: ulimit -c 0 && cd $BUILD_ROOT/native && $GITHUB_WORKSPACE/scripts/check.py ./ pocl opencl ${{ inputs.math_tests && '--math-tests' || '' }}
-        timeout-minutes: 60
-
-      - name: Build chipStar (llvm-spirv translator)
-        id: translator-build
-        if: ${{ !cancelled() }}
+      - name: Test PoCL OpenCL
+        working-directory: ${{ runner.temp }}/build
         run: |
-          set -e
-          B=$BUILD_ROOT/translator
-          rm -f $B/checkpy_*.txt $B/Testing/Temporary/LastTest.log
-          cmake -S . -B $B -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_LINK_DEPENDS_NO_SHARED=ON \
-            -DCHIP_LLVM_USE_INTERGRATED_SPIRV=OFF \
-            -DCHIP_ATOMICS_CACHE_BYPASS_WORKAROUND=ON \
-            -DLLVM_CONFIG_BIN=$LLVM_DIR/bin/llvm-config
-          ninja -C $B -j$(nproc)
-          ninja -C $B -j$(nproc) build_tests
+          set -euo pipefail
+          ulimit -c 0
+          # Missing CMake, OpenMP or Level Zero prerequisites silently drop tests.
+          ctest -N > registered.txt
+          for test in TestFix2042CMakeCuda TestFix2046CMakeCudaRdc hipcc-TestHipccFopenmp \
+                      TestFix1962PooledResidencyEviction TestFix2282ReinitPerThreadQueue; do
+            grep -E "^[[:space:]]*Test[[:space:]]+#[0-9]+: $test$" registered.txt || {
+              echo "::error::Missing test $test"
+              exit 1
+            }
+          done
+          # check.py filters doubles and textures when hipInfo cannot report them.
+          info=$(CHIP_BE=opencl CHIP_DEVICE_TYPE=pocl ./hipInfo)
+          grep -E 'arch\.hasDoubles:[[:space:]]+[1-9]' <<< "$info"
+          grep -E 'maxTexture1DLinear:[[:space:]]+[1-9]' <<< "$info"
+          "$GITHUB_WORKSPACE/scripts/check.py" ./ pocl opencl ${{ inputs.math_tests && '--math-tests' || '' }}
         timeout-minutes: 60
 
-      - name: Test translator, pocl opencl
-        if: ${{ !cancelled() && steps.translator-build.outcome == 'success' }}
-        run: ulimit -c 0 && cd $BUILD_ROOT/translator && $GITHUB_WORKSPACE/scripts/check.py ./ pocl opencl ${{ inputs.math_tests && '--math-tests' || '' }}
-        timeout-minutes: 60
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
-          name: test-logs-x86-pocl
+          name: test-logs-x86-pocl-${{ matrix.variant }}-${{ github.run_attempt }}
           path: |
-            /home/runner/_work/ci-build-pocl/*/checkpy_*.txt
-            /home/runner/_work/ci-build-pocl/*/Testing/Temporary/LastTest.log
+            ${{ runner.temp }}/build/registered.txt
+            ${{ runner.temp }}/build/checkpy_*.txt
+            ${{ runner.temp }}/build/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
   math-tests-status:
