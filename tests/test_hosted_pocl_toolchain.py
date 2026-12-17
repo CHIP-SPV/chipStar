@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,12 @@ TOOLS = ROOT / "scripts/ci/hosted-pocl"
 
 
 class HostedPocl(unittest.TestCase):
+    def test_noble_openmp_packages(self):
+        # Noble's llvm-toolchain-21 index versions only the development package name.
+        recipe = (TOOLS / "provision.sh").read_text()
+        command, = (line for line in recipe.splitlines() if line.startswith("apt-get download "))
+        self.assertCountEqual(shlex.split(command)[2:], ["libomp-21-dev=$version", "libomp5=$version"])
+
     def test_workflow(self):
         workflow = yaml.load((ROOT / ".github/workflows/hosted-pocl-toolchain.yml").read_text(),
                              Loader=yaml.BaseLoader)

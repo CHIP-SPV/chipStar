@@ -80,7 +80,7 @@ runtime=(clang-21 llvm-21 llvm-21-linker-tools llvm-21-runtime libllvm21
          libclang1-21 libclang-cpp21 libclang-common-21-dev)
 (cd "$prefix/debs" && apt-get download "${runtime[@]/%/=$version}")
 echo "apt.llvm.org/noble llvm-toolchain-noble-21 $version" >> "$prefix/sources.txt"
-apt-get download "libomp-21-dev=$version" "libomp5-21=$version"
+apt-get download "libomp-21-dev=$version" "libomp5=$version"
 for deb in libomp*.deb; do dpkg-deb -x "$deb" omp; done
 sudo mv /etc/apt/sources.list.d/chipstar-llvm.list "$work/"
 
