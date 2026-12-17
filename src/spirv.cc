@@ -555,6 +555,8 @@ class SPIRVmodule {
   SPVFuncInfoMap KernelInfoMap_;
   // Records of result IDs decorated with ByVal function parameter attribute.
   std::map<InstWord, bool> ByValParams_;
+  /// Alignment decoration of every decorated result ID.
+  std::map<InstWord, size_t> ParamAlignments_;
   std::unordered_map<InstWord, std::unique_ptr<SPIRVinst>> IdToInstMap_;
   /// Names of globals and functions.
   std::map<InstWord, std::string_view> LinkNames_;
@@ -732,6 +734,7 @@ private:
     
     SPIRVtype *ParamType = TypeMap_[ParamTypeID];
     size_t ParamSize = 0;
+    size_t ParamAlign = 0; // 0: unknown, the argument layout rounds its size.
     SPVTypeKind TypeKind = SPVTypeKind::Unknown;
     if (ByValParams_.count(Inst.getResultID())) {
       // ByVal attribute may only be attached on pointer parameters.
@@ -748,13 +751,16 @@ private:
                               "pointee type info!");
         ParamSize = PointeeType->size();
       }
+      auto AlignIt = ParamAlignments_.find(Inst.getResultID());
+      if (AlignIt != ParamAlignments_.end())
+        ParamAlign = AlignIt->second;
       TypeKind = SPVTypeKind::POD;
     } else {
       ParamSize = ParamType->size();
       TypeKind = ParamType->typeKind();
     }
     FuncInfo.ArgTypeInfo_.emplace_back(
-        SPVArgTypeInfo{TypeKind, ParamType->getSC(), ParamSize});
+        SPVArgTypeInfo{TypeKind, ParamType->getSC(), ParamSize, ParamAlign});
   }
 
   bool parseInstructionStream(const InstWord *Stream, size_t NumWords) {
@@ -832,6 +838,9 @@ private:
         auto LinkName = parseLinkageAttributeName(Inst);
         LinkNames_[TargetID] = LinkName;
       }
+
+      if (Inst->isDecoration(spv::DecorationAlignment))
+        ParamAlignments_[Inst->getWord(1)] = Inst->getWord(3);
 
       if (Inst->isDecoration(spv::DecorationFuncParamAttr)) {
         auto Attr = parseFunctionParameterAttribute(*Inst);
