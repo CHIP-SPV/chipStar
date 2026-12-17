@@ -91,6 +91,10 @@ add_compile_test(NAME cucc-include-cuda-runtime-twice
 #add_compile_test(NAME cucc-x-behavior
 #  COMPILE_OPTIONS "cuda-inside.cpp cuda-inside.c -x cu")
 
+# cufft.h maps to hipFFT (a stand-in header replaces the library).
+add_compile_test(NAME TestFix2688CufftHeader
+  COMPILE_OPTIONS "-I cufft-standin -c cufft-forward.cu -o /dev/null")
+
 # Test that cucc translates --relocatable-device-code=true to -fgpu-rdc
 add_compile_test(NAME cucc-relocatable-device-code-true
   COMPILE_OPTIONS "--relocatable-device-code=true hello.cu -c -o /dev/null")
