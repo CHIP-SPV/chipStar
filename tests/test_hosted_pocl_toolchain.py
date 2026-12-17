@@ -26,9 +26,11 @@ class HostedPocl(unittest.TestCase):
 cmake_minimum_required(VERSION 3.20)
 project(probe NONE)
 include(GNUInstallDirs)
-if(NOT LLVM_SPIRV STREQUAL "$ENV{reader}/bin/llvm-spirv" OR
-   NOT SPIRV_LINK STREQUAL "$ENV{reader}/bin/spirv-link")
-  message(FATAL_ERROR "Missing SPIR-V tools")
+if(NOT HOST_LLVM_SPIRV STREQUAL "$ENV{reader}/bin/llvm-spirv" OR
+   NOT HOST_SPIRV_LINK STREQUAL "$ENV{reader}/bin/spirv-link" OR
+   NOT LLVM_SPIRV_INCLUDEDIR STREQUAL "$ENV{reader}/include/LLVMSPIRVLib" OR
+   NOT LLVM_SPIRV_LIB STREQUAL "$ENV{reader}/lib/libLLVMSPIRVLib.a")
+  message(FATAL_ERROR "Incorrect PoCL 7.2 SPIR-V tool, header or library paths")
 endif()
 message(STATUS "POCL_INSTALL_ICD_VENDORDIR: ${CMAKE_INSTALL_FULL_SYSCONFDIR}/OpenCL/vendors")
 message(STATUS "HOST_CPU_ENABLE_SPIRV: $ENV{IL}")
@@ -39,7 +41,7 @@ message(STATUS "HOST_CPU_ENABLE_SPIRV: $ENV{IL}")
                                         env=dict(os.environ, prefix="/opt/chipstar-pocl",
                                                  reader="/opt/chipstar-pocl/llvm21", IL=il))
                 self.assertIn("POCL_INSTALL_ICD_VENDORDIR: /opt/chipstar-pocl/pocl/etc/OpenCL/vendors",
-                              result.stdout)
+                              result.stdout, result.stderr)
                 self.assertEqual(result.returncode == 0, il == "ON", result.stderr)
 
     def test_noble_openmp_packages(self):

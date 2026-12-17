@@ -121,8 +121,8 @@ cmake -S pocl -B pocl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_SYSCONFDIR="$prefix/pocl/etc" \
     -DPOCL_INSTALL_ICD_VENDORDIR="$prefix/pocl/etc/OpenCL/vendors" \
     -DWITH_LLVM_CONFIG=/usr/bin/llvm-config-21 -DCMAKE_PREFIX_PATH="$reader" \
-    -DLLVM_SPIRV:FILEPATH="$reader/bin/llvm-spirv" -DSPIRV_LINK:FILEPATH="$reader/bin/spirv-link" \
-    -DLLVM_SPIRV_LIB:FILEPATH="$reader/lib/libLLVMSPIRVLib.a" -DLLVM_SPIRV_INCLUDEDIR:PATH="$reader/include" \
+    -DHOST_LLVM_SPIRV:FILEPATH="$reader/bin/llvm-spirv" -DHOST_SPIRV_LINK:FILEPATH="$reader/bin/spirv-link" \
+    -DLLVM_SPIRV_LIB:FILEPATH="$reader/lib/libLLVMSPIRVLib.a" -DLLVM_SPIRV_INCLUDEDIR:PATH="$reader/include/LLVMSPIRVLib" \
     -DENABLE_HOST_CPU_DEVICES=ON -DKERNELLIB_HOST_CPU_VARIANTS=distro \
     -DENABLE_ICD=ON -DENABLE_SPIRV=ON -DSTATIC_LLVM=OFF \
     -DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_CUDA=OFF -DENABLE_LEVEL0=OFF \
