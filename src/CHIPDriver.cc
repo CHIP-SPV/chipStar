@@ -51,7 +51,8 @@ bool UsingDefaultBackend;
 chipstar::Backend *Backend = nullptr;
 std::atomic_ulong CHIPNumRegisteredFatBinaries;
 
-EnvVars ChipEnvVars;
+// Before default priority: the application's module constructor needs it.
+__attribute__((init_priority(101))) EnvVars ChipEnvVars;
 
 // Opt-in: allow a single allocation larger than the device's reported
 // maxMemAllocSize (e.g. the 4 GiB cap on Intel Arc / Data Center GPUs) to
@@ -100,13 +101,13 @@ __attribute__((constructor(101))) static void chipEnableNeoLargeAlloc() {
 // programming manual.
 thread_local hipError_t CHIPTlsLastError = hipSuccess;
 
-// Uninitializes the backend when the application exits.
+// Stops the backend when the application exits.
 void __attribute__((destructor)) uninitializeBackend() {
-  // Generally, __hipUnregisterFatBinary would uninitialize the
+  // Generally, __hipUnregisterFatBinary would stop the
   // backend when it finishes unregistration of all modules. However,
   // there won't be hip(Un)registerFatBinary() calls if the HIP
   // program does not have embedded kernels. This makes sure we
-  // uninitialize the backend at exit.
+  // stop the backend at exit.
   if (Backend && CHIPNumRegisteredFatBinaries == 0)
     CHIPUninitialize();
 }
@@ -132,6 +133,15 @@ static void createBackendObject() {
                           "was not compiled with Level0 backend",
                           hipErrorInitializationError);
 #endif
+  } else if (ChipEnvVars.getBackend().getType() == BackendType::Vulkan) {
+#ifdef HAVE_VULKAN
+    logDebug("CHIPBE=VULKAN... Initializing Vulkan Backend");
+    Backend = new CHIPBackendVulkan();
+#else
+    CHIPERR_LOG_AND_THROW("Invalid chipStar Backend Selected. This chipStar "
+                          "was not compiled with Vulkan backend",
+                          hipErrorInitializationError);
+#endif
   } else if (ChipEnvVars.getBackend().getType() == BackendType::Default) {
 #ifdef HAVE_OPENCL
     if (!Backend) {
@@ -143,6 +153,12 @@ static void createBackendObject() {
     if (!Backend) {
       logDebug("CHIPBE=default... trying Level0 Backend");
       Backend = new CHIPBackendLevel0();
+    }
+#endif
+#ifdef HAVE_VULKAN
+    if (!Backend) {
+      logDebug("CHIPBE=default... trying Vulkan Backend");
+      Backend = new CHIPBackendVulkan();
     }
 #endif
     if (!Backend) {
@@ -179,6 +195,17 @@ void CHIPInitializeCallOnce() {
       if (Backend) delete Backend, Backend = nullptr;
     }
 #endif
+#ifdef HAVE_VULKAN
+    try {
+      logDebug("CHIPBE=default... trying Vulkan Backend");
+      Backend = new CHIPBackendVulkan();
+      Backend->initialize();
+      return;
+    } catch (...) {
+      logDebug("Vulkan backend failed to initialize");
+      if (Backend) delete Backend, Backend = nullptr;
+    }
+#endif
     CHIPERR_LOG_AND_THROW(
         "No backend could be initialized. Tried all compiled backends.",
         hipErrorInitializationError);
@@ -201,6 +228,9 @@ void CHIPInitializeCallOnce() {
 
 extern void CHIPInitialize() {
   std::call_once(Initialized, &CHIPInitializeCallOnce);
+  if (!Backend)
+    CHIPERR_LOG_AND_THROW("Backend not initialized",
+                          hipErrorInitializationError);
 }
 
 void CHIPUninitializeCallOnce() {
@@ -215,20 +245,27 @@ void CHIPUninitializeCallOnce() {
       logInfo("Unloaded module count: {}", getSPVRegister().getNumSources());
     }
 
-    // Synchronize all devices before cleanup to ensure any pending operations
-    // (especially JIT compilation) complete before tearing down resources
+    // Exit has no caller to report to, so a failed sync is only logged.
+    auto FinishAtExit = [](chipstar::Queue *Q) {
+      try {
+        Q->finish();
+      } catch (CHIPError &Err) {
+        logError("Queue sync at exit failed: {}", Err.getMsgStr());
+      }
+    };
+    // Synchronize all devices so pending operations complete before exit.
     for (auto Dev : Backend->getDevices()) {
       // Sync all user queues
       {
         std::lock_guard<std::mutex> Lock(Dev->QueueAddRemoveMtx);
         for (auto Q : Dev->getQueuesNoLock()) {
-          Q->finish();
+          FinishAtExit(Q);
         }
       }
       // Sync default queues
       auto LegacyQueue = Dev->getLegacyDefaultQueue();
       if (LegacyQueue) {
-        LegacyQueue->finish();
+        FinishAtExit(LegacyQueue);
       }
       // Note: the per-thread default queue is deliberately NOT synced here.
       // PerThreadDefaultQueue is a thread_local unique_ptr whose destructor
@@ -238,23 +275,21 @@ void CHIPUninitializeCallOnce() {
       // clang 23). A null check cannot help: it reads the same destroyed
       // storage.
       //
-      // Nothing else syncs it either. ~Queue() is empty, ~CHIPQueueOpenCL()
-      // only releases its poll marker, and ~CHIPQueueLevel0() skips finish()
-      // on purpose because the Level Zero context may already be gone. So
+      // Nothing else syncs it either. ~Queue() does not wait,
+      // ~CHIPQueueOpenCL() only releases its poll marker, and
+      // ~CHIPQueueLevel0() skips finish() on purpose because the Level Zero
+      // context may already be gone. So
       // in-flight work on a per-thread stream is not awaited at exit. Fixing
       // that needs a non-TLS registry of the per-thread queues; see issue
       // #1439.
     }
 
-    // call deallocateDeviceVariables on all devices.
-
-    for (auto Dev : Backend->getDevices()) {
-      Dev->deallocateDeviceVariables();
+    // Exit has no caller to report to.
+    try {
+      Backend->stopAtExit();
+    } catch (CHIPError &Err) {
+      logError("Backend stop failed at exit: {}", Err.getMsgStr());
     }
-
-    Backend->uninitialize();
-    delete Backend;
-    Backend = nullptr;
   }
 }
 
@@ -266,13 +301,31 @@ extern hipError_t CHIPReinitialize(const uintptr_t *NativeHandles,
                                    int NumHandles) {
   logDebug("CHIPDriver REInitialize");
 
+  // Before the teardown, so the refusal leaves the backend usable.
+  if (Backend && Backend->ReqNumHandles() < 0)
+    CHIPERR_LOG_AND_THROW("This backend does not support native handles",
+                          hipErrorNotSupported);
+
   // chipstar::Kernel compilation may have already taken place so we need save
   // these modules and pass them to re-initialization function
   auto ModuleState = Backend->getActiveDevice()->getModuleState();
 
   if (Backend) {
     logDebug("uninitializing existing Backend object.");
-    Backend->uninitialize();
+    // Its destructor needs the context and Backend still alive.
+    if (auto &Q = chipstar::Device::PerThreadDefaultQueue) {
+      LOCK(ApiMtx);
+      Q->finish();
+      Q.reset();
+    }
+    try {
+      Backend->uninitialize();
+    } catch (...) {
+      // The old Backend stays installed, so its next per thread use must recreate the queue.
+      chipstar::Device::PerThreadState =
+          chipstar::Device::PerThreadQueueState::NotCreated;
+      throw;
+    }
     delete Backend;
     Backend = nullptr;
   }
@@ -287,7 +340,13 @@ extern hipError_t CHIPReinitialize(const uintptr_t *NativeHandles,
                           hipErrorInitializationError);
   }
 
-  Backend->initializeFromNative(NativeHandles, NumHandles);
+  try {
+    Backend->initializeFromNative(NativeHandles, NumHandles);
+  } catch (...) {
+    delete Backend;
+    Backend = nullptr;
+    throw;
+  }
   Backend->getActiveDevice()->addFromModuleState(ModuleState);
   Backend->setReinitializeFlag(true);
 

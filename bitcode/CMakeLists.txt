@@ -42,20 +42,31 @@ set(BITCODE_CL_COMPILE_FLAGS
   -cl-ext=+cl_khr_subgroup
   -DDEFAULT_WARP_SIZE=${DEFAULT_WARP_SIZE} -emit-llvm
   ${EXTRA_FLAGS})
+if(CHIP_FP64_EMU_SHUFFLE_WORKAROUND)
+  list(APPEND BITCODE_CL_COMPILE_FLAGS -DCHIP_FP64_EMU_SHUFFLE_WORKAROUND)
+endif()
 set(BITCODE_C_COMPILE_FLAGS
   --target=${OFFLOAD_TRIPLE} -O2 -x c -DDEFAULT_WARP_SIZE=${DEFAULT_WARP_SIZE}
   -emit-llvm ${EXTRA_FLAGS})
 
 # non-OCML sources
-set(NON_OCML_SOURCES "devicelib" "_cl_print_str" "texture" "malloc") # "printf_support"
+set(NON_OCML_SOURCES "devicelib" "_cl_print_str" "malloc") # "printf_support"
+# Vulkan links libclc for the OpenCL builtins; device malloc and textures are
+# unsupported there.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  set(NON_OCML_SOURCES "devicelib" "vulkan_math")
+  set(vulkan_math_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/vulkan_c_to_opencl.def")
+  list(APPEND BITCODE_CL_COMPILE_FLAGS -DCHIP_USE_NATIVE_VULKAN_SPIRV)
+endif()
 
 # Compiles SOURCE treated as OpenCL to LLVM bitcode.
 function(add_opencl_bitcode TARGET SOURCE OUTPUT)
   add_custom_command(
     OUTPUT "${OUTPUT}"
-    DEPENDS "${SOURCE}"
+    DEPENDS "${SOURCE}" "${CMAKE_CXX_COMPILER}" ${CHIP_LLVM_SHARED_LIBS} ${ARGN}
+    DEPFILE "${OUTPUT}.d"
     COMMAND "${CMAKE_CXX_COMPILER}" ${BITCODE_CL_COMPILE_FLAGS}
-    --target=${TARGET} -o "${OUTPUT}" -c "${SOURCE}"
+    --target=${TARGET} -o "${OUTPUT}" -c "${SOURCE}" -MD -MF "${OUTPUT}.d"
     COMMENT "Building ${SOURCE}"
     VERBATIM)
 endfunction()
@@ -64,7 +75,7 @@ foreach(SOURCE IN LISTS NON_OCML_SOURCES)
   add_opencl_bitcode(
     ${OFFLOAD_TRIPLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE}.cl"
-    "${CMAKE_CURRENT_BINARY_DIR}/BC/${SOURCE}.bc")
+    "${CMAKE_CURRENT_BINARY_DIR}/BC/${SOURCE}.bc" ${${SOURCE}_DEPS})
   list(APPEND DEPEND_LIST "${CMAKE_CURRENT_BINARY_DIR}/BC/${SOURCE}.bc")
 endforeach()
 
@@ -97,13 +108,30 @@ set(OCML_LIB_PATHS
   ${CMAKE_BINARY_DIR}/bitcode/ROCm-Device-Libs/oclc/oclc_daz_opt_off.lib.bc
   ${CMAKE_BINARY_DIR}/bitcode/ROCm-Device-Libs/oclc/oclc_isa_version_803.lib.bc
 )
+# OCML assumes AMDGPU intrinsic accuracy (llvm.log2 etc.) that Vulkan lacks;
+# libclc's generic builtins take its place.
+set(DEVICELIB_LINK_FLAGS)
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  set(LIBCLC_VULKAN
+    "${CLANG_ROOT_PATH}/share/clc/spirv64-unknown-vulkan/libclc.bc")
+  if(NOT EXISTS "${LIBCLC_VULKAN}")
+    message(FATAL_ERROR "CHIP_USE_NATIVE_VULKAN_SPIRV needs libclc built for "
+      "spirv64-unknown-vulkan and installed at ${LIBCLC_VULKAN}")
+  endif()
+  set(OCML_LIBS)
+  set(OCML_LIB_PATHS "${LIBCLC_VULKAN}")
+  # libclc's triple is spirv64-unknown-vulkan; the first module's wins.
+  set(DEVICELIB_LINK_FLAGS --suppress-warnings)
+endif()
 
 add_custom_command(
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/BC/c_to_opencl.bc"
-  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/c_to_opencl.c"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/c_to_opencl.c" "${CMAKE_CXX_COMPILER}" ${CHIP_LLVM_SHARED_LIBS}
+  DEPFILE "${CMAKE_CURRENT_BINARY_DIR}/BC/c_to_opencl.bc.d"
   COMMAND "${CMAKE_CXX_COMPILER}" ${BITCODE_C_COMPILE_FLAGS}
   -o "${CMAKE_CURRENT_BINARY_DIR}/BC/c_to_opencl.bc"
   -c "${CMAKE_CURRENT_SOURCE_DIR}/c_to_opencl.c"
+  -MD -MF "${CMAKE_CURRENT_BINARY_DIR}/BC/c_to_opencl.bc.d"
   COMMENT "Building c_to_opencl.bc"
   VERBATIM)
 list(APPEND DEPEND_LIST "${CMAKE_CURRENT_BINARY_DIR}/BC/c_to_opencl.bc")
@@ -112,13 +140,26 @@ list(APPEND DEPEND_LIST "${CMAKE_CURRENT_BINARY_DIR}/BC/c_to_opencl.bc")
 list(TRANSFORM OCML_LIBS REPLACE "(.+)" "$<TARGET_PROPERTY:\\1,OUTPUT_NAME>"
   OUTPUT_VARIABLE OCML_LIB_OUTPUTS)
 
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_custom_command(
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/BC/vulkan_c_to_opencl.bc"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/vulkan_c_to_opencl.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/vulkan_c_to_opencl.def"
+    COMMAND "${CMAKE_CXX_COMPILER}" ${BITCODE_C_COMPILE_FLAGS}
+    -o "${CMAKE_CURRENT_BINARY_DIR}/BC/vulkan_c_to_opencl.bc"
+    -c "${CMAKE_CURRENT_SOURCE_DIR}/vulkan_c_to_opencl.c"
+    COMMENT "Building vulkan_c_to_opencl.bc"
+    VERBATIM)
+  list(APPEND DEPEND_LIST "${CMAKE_CURRENT_BINARY_DIR}/BC/vulkan_c_to_opencl.bc")
+endif()
+
 # devicelib
 add_custom_command(
   OUTPUT "${CMAKE_BINARY_DIR}/${BC_DESTINATION}/${BC_FILE}"
-  DEPENDS ${DEPEND_LIST} ${OCML_LIBS} ${OCML_LIB_OUTPUTS}
+  DEPENDS ${DEPEND_LIST} ${OCML_LIBS} ${OCML_LIB_OUTPUTS} ${LIBCLC_VULKAN} "${LLVM_LINK}" ${CHIP_LLVM_SHARED_LIBS}
   COMMAND ${CMAKE_COMMAND} -E make_directory
   "${CMAKE_BINARY_DIR}/${BC_DESTINATION}"
-  COMMAND "${LLVM_LINK}"
+  COMMAND "${LLVM_LINK}" ${DEVICELIB_LINK_FLAGS}
   -o "${CMAKE_BINARY_DIR}/${BC_DESTINATION}/${BC_FILE}"
   ${DEPEND_LIST} 
   ${OCML_LIB_PATHS}
@@ -160,7 +201,7 @@ set(RTDEVLIB_SOURCES_v1_2
 
 # Sources requiring SPIR-V 1.3 at most.
 set(RTDEVLIB_SOURCES_v1_3
-  ballot_native)
+  ballot_native shflShift_native shflShift_generic)
 
 # Set rtdevlib compile triples. Versioned chipstar triples encode each
 # source's SPIR-V version requirement; on LLVM 23+ they are needed for the
@@ -201,7 +242,7 @@ add_custom_target("rtdevlib-bitcodes" DEPENDS ${RTDEVLIB_BITCODES})
 # std::array<unsigned char, N> <ARRAY_NAME>.
 function(embed_spirv_in_cpp
     ARRAY_NAME BC_SOURCE OUTPUT_SOURCE OUTPUT_HEADER MAX_SPIRV_VERSION)
-  set(SPIRV_EXTENSIONS "+SPV_EXT_shader_atomic_float_add")
+  set(SPIRV_EXTENSIONS "+SPV_EXT_shader_atomic_float_add,+SPV_INTEL_subgroups")
   get_filename_component(SOURCE_BASENAME "${BC_SOURCE}" NAME_WLE)
   # Name of the intermediate SPIR-V binary. The name of the C array will be
   # based on this filepath (with punctuation replaced with "_").
@@ -212,7 +253,7 @@ function(embed_spirv_in_cpp
     # In-tree SPIR-V backend via clang
     add_custom_command(
       OUTPUT "${OUTPUT_SOURCE}" "${OUTPUT_HEADER}"
-      DEPENDS "${BC_SOURCE}"
+      DEPENDS "${BC_SOURCE}" "${CMAKE_SOURCE_DIR}/scripts/embed-binary-in-cpp.bash" "${CMAKE_CXX_COMPILER}" ${CHIP_LLVM_SHARED_LIBS}
       BYPRODUCTS "${SPIR_BINARY}"
       # NOTE: the triple must NOT carry the "chipstar" OS component here.
       # spirv64vX-unknown-chipstar selects the HIPSPV toolchain, whose -c
@@ -235,7 +276,7 @@ function(embed_spirv_in_cpp
     # External llvm-spirv translator
     add_custom_command(
       OUTPUT "${OUTPUT_SOURCE}" "${OUTPUT_HEADER}"
-      DEPENDS "${BC_SOURCE}"
+      DEPENDS "${BC_SOURCE}" "${CMAKE_SOURCE_DIR}/scripts/embed-binary-in-cpp.bash" "${LLVM_SPIRV}" ${CHIP_LLVM_SHARED_LIBS}
       BYPRODUCTS "${SPIR_BINARY}"
       COMMAND "${LLVM_SPIRV}"
       --spirv-ext=${SPIRV_EXTENSIONS}

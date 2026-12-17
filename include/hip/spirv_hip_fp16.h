@@ -333,14 +333,14 @@ THE SOFTWARE.
                 __HOST_DEVICE__
                 bool operator<=(const __half& x, const __half& y)
                 {
-                    return !(y < x);
+                    return x.data <= y.data;
                 }
                 friend
                 inline
                 __HOST_DEVICE__
                 bool operator>=(const __half& x, const __half& y)
                 {
-                    return !(x < y);
+                    return x.data >= y.data;
                 }
             #endif // !defined(__HIP_NO_HALF_OPERATORS__)
         };
@@ -504,7 +504,8 @@ THE SOFTWARE.
                 __HOST_DEVICE__
                 bool operator!=(const __half2& xx, const __half2& yy)
                 {
-                    return !(xx == yy);
+                    auto r = xx.data != yy.data;
+                    return r.x != 0 && r.y != 0;
                 }
                 friend
                 inline
@@ -526,14 +527,16 @@ THE SOFTWARE.
                 __HOST_DEVICE__
                 bool operator<=(const __half2& xx, const __half2& yy)
                 {
-                    return !(yy < xx);
+                    auto r = xx.data <= yy.data;
+                    return r.x != 0 && r.y != 0;
                 }
                 friend
                 inline
                 __HOST_DEVICE__
                 bool operator>=(const __half2& xx, const __half2& yy)
                 {
-                    return !(xx < yy);
+                    auto r = xx.data >= yy.data;
+                    return r.x != 0 && r.y != 0;
                 }
             #endif // !defined(__HIP_NO_HALF_OPERATORS__)
         };
@@ -1762,7 +1765,8 @@ THE SOFTWARE.
             {
                 auto r = __ocml_isinf_2f16(x);
                 return __half2{_Float16_2{
-                    static_cast<_Float16>(r.x), static_cast<_Float16>(r.y)}};
+                    static_cast<_Float16>(r.x != 0),
+                    static_cast<_Float16>(r.y != 0)}};
             }
             inline
             __HOST_DEVICE__
@@ -1770,7 +1774,8 @@ THE SOFTWARE.
             {
                 auto r = __ocml_isnan_2f16(x);
                 return __half2{_Float16_2{
-                    static_cast<_Float16>(r.x), static_cast<_Float16>(r.y)}};
+                    static_cast<_Float16>(r.x != 0),
+                    static_cast<_Float16>(r.y != 0)}};
             }
             inline
             __HOST_DEVICE__
@@ -1788,7 +1793,7 @@ THE SOFTWARE.
         // value-preserving.
         #define __CHIP_DEF_HALF_SHFL(OP_, SEL_T_)                              \
           __device__ inline __half OP_(__half var, SEL_T_ selector,           \
-                                       int width = CHIP_DEFAULT_WARP_SIZE) {  \
+                                       int width = warpSize) {                \
             unsigned short bits;                                               \
             __builtin_memcpy(&bits, &var, sizeof(bits));                      \
             int shuffled = OP_(static_cast<int>(bits), selector, width);      \
@@ -1798,7 +1803,7 @@ THE SOFTWARE.
             return result;                                                    \
           }                                                                   \
           __device__ inline __half2 OP_(__half2 var, SEL_T_ selector,         \
-                                        int width = CHIP_DEFAULT_WARP_SIZE) { \
+                                        int width = warpSize) {               \
             int bits;                                                         \
             __builtin_memcpy(&bits, &var, sizeof(bits));                     \
             int shuffled = OP_(bits, selector, width);                       \
@@ -1815,7 +1820,7 @@ THE SOFTWARE.
         #define __CHIP_DEF_HALF_SHFL_SYNC(OP_, SEL_T_)                         \
           __device__ inline __half OP_(unsigned mask, __half var,             \
                                        SEL_T_ selector,                       \
-                                       int width = CHIP_DEFAULT_WARP_SIZE) {  \
+                                       int width = warpSize) {                \
             unsigned short bits;                                               \
             __builtin_memcpy(&bits, &var, sizeof(bits));                      \
             int shuffled = OP_(mask, static_cast<int>(bits), selector, width);\
@@ -1826,7 +1831,7 @@ THE SOFTWARE.
           }                                                                   \
           __device__ inline __half2 OP_(unsigned mask, __half2 var,           \
                                         SEL_T_ selector,                      \
-                                        int width = CHIP_DEFAULT_WARP_SIZE) { \
+                                        int width = warpSize) {               \
             int bits;                                                         \
             __builtin_memcpy(&bits, &var, sizeof(bits));                     \
             int shuffled = OP_(mask, bits, selector, width);                 \

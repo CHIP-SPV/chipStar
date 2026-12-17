@@ -30,7 +30,6 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
-#include <unordered_set>
 #include <thread>
 #include <fstream>
 #include <unistd.h>
@@ -599,6 +598,13 @@ void CHIPDeviceOpenCL::populateDevicePropertiesImpl() {
           ? 1
           : 0;
   HipDeviceProps_.integrated = 0;
+  // Only Intel USM has a host allocator separate from device memory.
+  cl_bool HostUnified = CL_TRUE; // Kept if the deprecated query fails.
+  clGetDeviceInfo((*ClDevice)(), CL_DEVICE_HOST_UNIFIED_MEMORY,
+                  sizeof(HostUnified), &HostUnified, nullptr);
+  HostAllocUsesGlobalMem_ =
+      getContext()->getAllocStrategy() != AllocationStrategy::IntelUSM ||
+      HostUnified;
   HipDeviceProps_.maxSharedMemoryPerMultiProcessor =
       HipDeviceProps_.sharedMemPerBlock;
   HipDeviceProps_.cooperativeLaunch = 0;
@@ -973,11 +979,26 @@ struct RtDevLibModule {
 /// key and the link have to agree, and duplicating the capability checks would
 /// let them drift apart silently.
 static std::vector<RtDevLibModule>
-selectRuntimeObjects(CHIPDeviceOpenCL &ChipDev) {
+selectRuntimeObjects(CHIPDeviceOpenCL &ChipDev, std::string_view Bin) {
   std::vector<RtDevLibModule> Modules;
   auto Add = [&](auto &Source, const char *Name) -> void {
     Modules.push_back({Name, Source.data(), Source.size()});
   };
+
+  // Linked on its own when nothing else is needed: rusticl cannot link the
+  // atomics modules.
+  if (spirvNeedsShuffleShift(Bin)) {
+    std::string Exts = ChipDev.get()->getInfo<CL_DEVICE_EXTENSIONS>();
+    if (ChipEnvVars.getFastShuffle() &&
+        (ChipDev.get()->getInfo<CL_DEVICE_TYPE>() & CL_DEVICE_TYPE_GPU) &&
+        Exts.find("cl_intel_subgroups") != std::string::npos &&
+        Exts.find("cl_khr_subgroup_non_uniform_vote") != std::string::npos)
+      Add(chipstar::shflShift_native, "shflShift_native");
+    else
+      Add(chipstar::shflShift_generic, "shflShift_generic");
+  }
+  if (!spirvNeedsRtdevlib(Bin))
+    return Modules;
 
   if (ChipDev.hasFP32AtomicAdd())
     Add(chipstar::atomicAddFloat_native, "atomicAddFloat_native");
@@ -1002,6 +1023,7 @@ selectRuntimeObjects(CHIPDeviceOpenCL &ChipDev) {
 }
 
 static void appendRuntimeObjects(cl::Context Ctx, CHIPDeviceOpenCL &ChipDev,
+                                 const std::vector<RtDevLibModule> &Modules,
                                  const std::string &Options,
                                  std::vector<cl::Program> &Objects) {
 
@@ -1010,7 +1032,7 @@ static void appendRuntimeObjects(cl::Context Ctx, CHIPDeviceOpenCL &ChipDev,
 
   // TODO: Reuse already compiled modules.
 
-  for (const auto &Module : selectRuntimeObjects(ChipDev)) {
+  for (const auto &Module : Modules) {
     if (ChipEnvVars.getDumpSpirv()) {
       auto Str = std::string_view(reinterpret_cast<const char *>(Module.Data),
                                   Module.Size);
@@ -1215,12 +1237,13 @@ void CHIPModuleOpenCL::compile(chipstar::Device *ChipDev) {
   // Everything the driver will be given has to be known before the lookup, so
   // that the key covers it.
   std::string buildOptions = computeBuildOptions();
-  bool NeedsRtDevLib = spirvNeedsRtdevlib(SrcBin);
+  bool NeedsRtDevLib =
+      spirvNeedsRtdevlib(SrcBin) || spirvNeedsShuffleShift(SrcBin);
   std::string RtDevLibOptions;
   std::vector<RtDevLibModule> RtDevLibModules;
   if (NeedsRtDevLib) {
     RtDevLibOptions = computeRtDevLibOptions(buildOptions);
-    RtDevLibModules = selectRuntimeObjects(*ChipDevOcl);
+    RtDevLibModules = selectRuntimeObjects(*ChipDevOcl, SrcBin);
   }
   std::string Flags = computeLinkFlags(*ChipDevOcl);
 
@@ -1239,8 +1262,8 @@ void CHIPModuleOpenCL::compile(chipstar::Device *ChipDev) {
                     SrcBin.size(), buildOptions);
       std::vector<cl::Program> ClObjects;
       ClObjects.push_back(ClMainObj);
-      appendRuntimeObjects(*ChipCtxOcl->get(), *ChipDevOcl, RtDevLibOptions,
-                           ClObjects);
+      appendRuntimeObjects(*ChipCtxOcl->get(), *ChipDevOcl, RtDevLibModules,
+                           RtDevLibOptions, ClObjects);
 
       logInfo("Linking {} program objects", ClObjects.size());
       Program_ =
@@ -1284,12 +1307,10 @@ void CHIPModuleOpenCL::compile(chipstar::Device *ChipDev) {
   CHIPERR_CHECK_LOG_AND_THROW_TABLE(clCreateKernelsInProgram);
 
   logTrace("Kernels in CHIPModuleOpenCL: {} \n", Kernels.size());
-  std::unordered_set<std::string> BuiltKernelNames;
   for (auto &Krnl : Kernels) {
     std::string HostFName;
     clStatus = Krnl.getInfo(CL_KERNEL_FUNCTION_NAME, &HostFName);
     CHIPERR_CHECK_LOG_AND_THROW_TABLE(clGetKernelInfo);
-    BuiltKernelNames.insert(HostFName);
     auto *FuncInfo = findFunctionInfo(HostFName);
     if (!FuncInfo) {
       continue;
@@ -1299,26 +1320,6 @@ void CHIPModuleOpenCL::compile(chipstar::Device *ChipDev) {
     addKernel(ChipKernel);
   }
 
-  // A successful build is not proof that every kernel of the source module
-  // made it into the program: the Arm Mali driver accepts a module with an
-  // unresolved function import, reports CL_SUCCESS with an empty build log,
-  // and leaves out the kernels that call the import. The host side later
-  // binds every registered __global__ function of the source module to a
-  // program kernel by name, so a program lacking one is a module that failed
-  // to load, not a module with a faulting kernel.
-  std::string MissingKernels;
-  for (const auto &Info : Src_->Kernels)
-    if (!BuiltKernelNames.count(Info.Name))
-      MissingKernels += (MissingKernels.empty() ? "" : ", ") + Info.Name;
-  if (!MissingKernels.empty())
-    CHIPERR_LOG_AND_THROW(
-        "Built program lacks kernel(s) of the source module (unresolved "
-        "device function?): " +
-            MissingKernels,
-        hipErrorSharedObjectInitFailed);
-
-  // Persist only a program known to hold every kernel; a cached copy of an
-  // incomplete one would fail the same check on every later process anyway.
   if (!cached)
     storeProgram(Program_, *ChipDevOcl, CacheKey);
 
@@ -1553,7 +1554,7 @@ void CHIPContextOpenCL::mapManagedForHost() {
     if (Q && !Q->isEmptyQueue())
       static_cast<CHIPQueueOpenCL *>(Q)->enqueueIdleMarkers(Markers);
   };
-  for (auto *Q : ChipDevice_->getQueuesNoLock())
+  for (auto *Q : ChipDevice_->getQueuesNoLockCopy())
     AddMarkers(Q);
   AddMarkers(ChipDevice_->getLegacyDefaultQueue());
   if (ChipDevice_->isPerThreadStreamUsedNoLock())
@@ -1600,8 +1601,12 @@ void CL_CALLBACK pfn_notify(cl_event Event, cl_int CommandExecStatus,
   if (Cbo->Callback == nullptr)
     return;
   
+  // Usually a driver thread: the callback's HIP calls at exit must not be held.
+  bool WasFast = failsFastAtExit();
+  failsFastAtExit() = true;
   // Execute the user's callback
   Cbo->Callback(Cbo->Stream, Cbo->clStatus, Cbo->UserData);
+  failsFastAtExit() = WasFast;
   
   // Workaround for Intel Data Center GPU Max OpenCL driver bug:
   // User events (clSetUserEventStatus) don't properly wake up waiting barriers
@@ -1686,6 +1691,29 @@ void CHIPQueueOpenCL::MemUnmap(const chipstar::AllocationInfo *AllocInfo) {
   noteWorkEnqueued();
 }
 
+void CHIPQueueOpenCL::memFill(void *Dst, size_t Size, const void *Pattern,
+                              size_t PatternSize) {
+  auto *AllocInfo = getDevice()->AllocTracker->getAllocInfo(Dst);
+  // WORKAROUND(CHIP-SPV/chipStar#2389, no Mesa report yet): rusticl loses host
+  // stores when an SVM fill follows the unmap. Remove when rusticl keeps them.
+  if (AllocInfo && AllocInfo->isMappedHostAllocation() &&
+      getContext()->isRusticl() &&
+      getContext()->getAllocStrategy() == AllocationStrategy::CoarseGrainSVM) {
+    size_t Offset =
+        static_cast<char *>(Dst) - static_cast<char *>(AllocInfo->HostPtr);
+    if (Size > AllocInfo->Size - Offset)
+      CHIPERR_LOG_AND_THROW("Access exceeds the allocation",
+                            hipErrorInvalidValue);
+    enqueueBarrier();
+    finish();
+    for (size_t i = 0; i < Size; i++)
+      static_cast<char *>(Dst)[i] =
+          static_cast<const char *>(Pattern)[i % PatternSize];
+    return;
+  }
+  chipstar::Queue::memFill(Dst, Size, Pattern, PatternSize);
+}
+
 cl::CommandQueue *CHIPQueueOpenCL::get() {
   switch (QueueMode_) {
   default:
@@ -1729,7 +1757,10 @@ void CHIPQueueOpenCL::addCallback(hipStreamCallback_t Callback,
       std::static_pointer_cast<CHIPEventOpenCL>(HoldbackBarrierCompletedEv)
           ->ClEvent,
       CL_COMPLETE, pfn_notify, Cb);
-  CHIPERR_CHECK_LOG_AND_THROW_TABLE(clSetEventCallback);
+  if (clStatus != CL_SUCCESS) {
+    delete Cb;
+    CHIPERR_CHECK_LOG_AND_THROW_TABLE(clSetEventCallback);
+  }
 
   // Flush both queues to ensure the callback fires on drivers like ARM Mali
   // that require explicit flush for event callbacks. When in profiling mode,
@@ -2243,11 +2274,11 @@ void CHIPQueueOpenCL::finish() {
   // The Mali-G52 OpenCL driver deadlocks when one queue waits on events from
   // another queue that hasn't been flushed. This ensures all pending commands
   // are submitted to the device before we wait.
-  // Note: We use getQueuesNoLock() because the caller (e.g., hipDeviceSynchronize)
+  // Note: We use getQueuesNoLockCopy() because the caller (e.g., hipDeviceSynchronize)
   // may already hold QueueAddRemoveMtx.
   {
     auto *Dev = static_cast<CHIPDeviceOpenCL *>(ChipDevice_);
-    for (auto &Q : Dev->getQueuesNoLock()) {
+    for (auto &Q : Dev->getQueuesNoLockCopy()) {
       auto *OclQueue = static_cast<CHIPQueueOpenCL *>(Q);
       if (OclQueue->ClRegularQueue_.get()) {
         cl_int FlushStatus = clFlush(OclQueue->ClRegularQueue_.get());
@@ -2798,67 +2829,6 @@ std::string CHIPBackendOpenCL::getDefaultJitFlags() {
 }
 
 void CHIPBackendOpenCL::uninitialize() {
-  /**
-   * Proper shutdown sequence similar to Level0 backend.
-   * Wait for all threads to exit, then clean up contexts and memory
-   * to prevent memory leaks during repeated test runs.
-   * OpenCL doesn't use an EventMonitor.
-   */
-
-  // More aggressive wait for threads - ensure they actually exit
-  int activeThreads = GlobalActiveThreads.load(std::memory_order_relaxed);
-  logTrace("CHIPBackendOpenCL::uninitialize(): Waiting for {} threads to exit",
-           activeThreads);
-
-  if (activeThreads > 1) {
-    // Wait longer and more aggressively for threads to exit
-    for (int i = 0; i < 300;
-         i++) { // Max 30 seconds instead of 20 for extra safety
-#ifdef __APPLE__
-      sched_yield();
-#else
-      pthread_yield();
-#endif
-      usleep(100000); // 100ms per iteration
-
-      activeThreads = GlobalActiveThreads.load(std::memory_order_relaxed);
-      if (activeThreads <= 1) {
-        logTrace(
-            "CHIPBackendOpenCL::uninitialize(): All threads exited (count: {})",
-            activeThreads);
-        break;
-      }
-
-      // Every 2 seconds, log progress
-      if (i % 20 == 0 && i > 0) {
-        logTrace("CHIPBackendOpenCL::uninitialize(): Still waiting for {} "
-                 "threads to exit ({}s elapsed)",
-                 activeThreads - 1, i / 10);
-      }
-    }
-
-    if (activeThreads > 1) {
-      logError("CHIPBackendOpenCL::uninitialize(): CRITICAL - {} threads still "
-               "active after 30s timeout! "
-               "Proceeding with cleanup anyway - this may cause crashes!",
-               activeThreads - 1);
-    }
-  }
-
-  // Additional safety: small delay even after threads exit to ensure complete
-  // cleanup
-  usleep(50000); // 50ms safety buffer
-  logTrace("CHIPBackendOpenCL::uninitialize(): Setting LastEvent to null for "
-           "all queues");
-
-  // Ensure all queues have their last events cleared to prevent dangling
-  // references
-  {
-    LOCK(BackendMtx);
-    for (auto Dev : getDevices())
-      LOCK(Dev->QueueAddRemoveMtx);
-  }
-
   // Clean up contexts and their memory managers to prevent memory leaks
   // This is critical for repeated test runs to avoid memory exhaustion
   logTrace(
@@ -3124,9 +3094,9 @@ void CHIPBackendOpenCL::initializeFromNative(const uintptr_t *NativeHandles,
   cl_device_id DevId = (cl_device_id)NativeHandles[1];
   cl_context CtxId = (cl_context)NativeHandles[2];
 
-  cl::Context Ctx(CtxId);
+  cl::Context Ctx(CtxId, true);
   cl::Platform Plat(PlatId);
-  cl::Device *Dev = new cl::Device(DevId);
+  cl::Device *Dev = new cl::Device(DevId, true);
 
   CHIPContextOpenCL *ChipContext = new CHIPContextOpenCL(Ctx, *Dev, Plat);
   addContext(ChipContext);

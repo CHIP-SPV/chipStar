@@ -18,7 +18,11 @@
 
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/IR/Constants.h"
+#include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
@@ -88,6 +92,13 @@ class TextureUseGroup {
 
   std::set<User *> UnknownTexUsers_;
 
+  // Texture handles read from byval kernel arguments at a fixed offset.
+  struct ByvalFieldSource {
+    Argument *ByvalArg;
+    uint64_t Offset;
+  };
+  std::vector<ByvalFieldSource> ByvalFieldSources_;
+
 public:
   void recordDirectTexSource(Argument *V) {
     assert(!IndirectTexSources_.count(V));
@@ -103,6 +114,9 @@ public:
     assert(!IndirectTexSources_.count(V));
     UnknownTexUsers_.insert(V);
   }
+  void recordByvalFieldSource(Argument *Arg, uint64_t Offset) {
+    ByvalFieldSources_.push_back({Arg, Offset});
+  }
 
   void dump() const;
 
@@ -111,6 +125,20 @@ public:
   }
   const std::set<CallInst *> &getTexFunctionCalls() const {
     return TexFunctionCalls_;
+  }
+  const std::vector<ByvalFieldSource> &getByvalFieldSources() const {
+    return ByvalFieldSources_;
+  }
+
+  // True if there is a byval field source and they all read the same field.
+  bool hasSingleByvalField() const {
+    if (ByvalFieldSources_.empty())
+      return false;
+    for (auto &S : ByvalFieldSources_)
+      if (S.ByvalArg != ByvalFieldSources_[0].ByvalArg ||
+          S.Offset != ByvalFieldSources_[0].Offset)
+        return false;
+    return true;
   }
 
   bool hasIndirectTexSources() const { return !IndirectTexSources_.empty(); }
@@ -150,11 +178,108 @@ void TextureUseGroup::dump() const {
   DOIT(IndirectTexSources_, "Indirect tex sources");
   DOIT(TexFunctionCalls_, "Tex function calls");
   DOIT(UnknownTexUsers_, "Unknown tex users");
+  dbgs() << "Byval field tex sources:"
+         << (ByvalFieldSources_.empty() ? " none" : "") << "\n";
+  for (auto &F : ByvalFieldSources_) {
+    dbgs() << "- arg '" << F.ByvalArg->getName() << "' offset " << F.Offset
+           << "\n";
+  }
 #undef DOIT
 }
 
 using TextureUseGroupList = std::vector<TextureUseGroup>;
 using TextureUseGroupMap = std::map<Value *, TextureUseGroup *>;
+
+// Strips constant address computations off Addr, giving its base and byte offset.
+static Value *stripToBase(Value *Addr, const DataLayout &DL, APInt &Offset) {
+  Offset = APInt(DL.getIndexTypeSizeInBits(Addr->getType()), 0);
+  return Addr->stripAndAccumulateConstantOffsets(DL, Offset,
+                                                 /*AllowNonInbounds=*/true);
+}
+
+// Collects the stores (and optionally loads) of Root; false if Root may be written or captured otherwise.
+// With Loads, a memcpy source read is an untraced read and returns false.
+static bool collectStoresToObject(Value *Root, const DataLayout &DL,
+                                  SmallVectorImpl<StoreInst *> &Stores,
+                                  SmallVectorImpl<LoadInst *> *Loads = nullptr) {
+  SmallVector<Value *, 8> Worklist{Root};
+  SmallPtrSet<Value *, 8> Seen;
+  while (!Worklist.empty()) {
+    Value *V = Worklist.pop_back_val();
+    if (!Seen.insert(V).second)
+      continue;
+    for (Use &U : V->uses()) {
+      User *Usr = U.getUser();
+      if (auto *GEP = dyn_cast<GetElementPtrInst>(Usr)) {
+        APInt Ignored(DL.getIndexTypeSizeInBits(GEP->getType()), 0);
+        if (!GEP->accumulateConstantOffset(DL, Ignored))
+          return false;
+        Worklist.push_back(GEP);
+      } else if (isa<BitCastInst>(Usr) || isa<AddrSpaceCastInst>(Usr)) {
+        Worklist.push_back(Usr);
+      } else if (auto *LI = dyn_cast<LoadInst>(Usr)) {
+        if (Loads)
+          Loads->push_back(LI);
+      } else if (auto *SI = dyn_cast<StoreInst>(Usr)) {
+        if (U.getOperandNo() != StoreInst::getPointerOperandIndex())
+          return false; // The address itself is stored.
+        Stores.push_back(SI);
+      } else if (isa<MemTransferInst>(Usr)) {
+        if (U.getOperandNo() != 1 || Loads) // Not the source, or untraced.
+          return false;
+      } else if (auto *II = dyn_cast<IntrinsicInst>(Usr);
+                 II && II->isLifetimeStartOrEnd()) {
+        // Not an access.
+      } else {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// Finds the stores that may provide LI's value; false unless the alloca is fully accounted for.
+static bool collectLocalStoresForLoad(LoadInst *LI, const DataLayout &DL,
+                                      SmallVectorImpl<StoreInst *> &Out) {
+  APInt Offset;
+  auto *Alloca =
+      dyn_cast<AllocaInst>(stripToBase(LI->getPointerOperand(), DL, Offset));
+  if (!Alloca)
+    return false;
+  SmallVector<StoreInst *, 8> Stores;
+  if (!collectStoresToObject(Alloca, DL, Stores))
+    return false;
+  int64_t LoadOff = Offset.getSExtValue();
+  int64_t LoadSize = DL.getTypeStoreSize(LI->getType());
+  for (auto *SI : Stores) {
+    APInt StoreOffset;
+    stripToBase(SI->getPointerOperand(), DL, StoreOffset);
+    int64_t StoreOff = StoreOffset.getSExtValue();
+    int64_t StoreSize =
+        DL.getTypeStoreSize(SI->getValueOperand()->getType());
+    if (StoreOff == LoadOff && StoreSize == LoadSize)
+      Out.push_back(SI);
+    else if (StoreOff < LoadOff + LoadSize && LoadOff < StoreOff + StoreSize)
+      return false; // Overlaps without being the same bytes.
+  }
+  return !Out.empty();
+}
+
+// Checks whether LI reads a field of a byval kernel argument that is never written.
+static bool resolveByvalFieldSource(LoadInst *LI, const DataLayout &DL,
+                                    Argument *&OutArg, uint64_t &OutOffset) {
+  APInt Offset;
+  auto *Arg =
+      dyn_cast<Argument>(stripToBase(LI->getPointerOperand(), DL, Offset));
+  if (!Arg || !Arg->hasByValAttr())
+    return false;
+  SmallVector<StoreInst *, 1> Stores;
+  if (!collectStoresToObject(Arg, DL, Stores) || !Stores.empty())
+    return false;
+  OutArg = Arg;
+  OutOffset = Offset.getZExtValue();
+  return true;
+}
 
 /// Consider 'V' as a texture object. This analysis method searches its users
 /// and sources and records them in the 'TexUseGroup'.
@@ -237,15 +362,68 @@ static void analyze(Value *V, TextureUseGroup &TexUseGroup,
     break;
   case Instruction::BitCast:
   case Instruction::AddrSpaceCast:
+  case Instruction::IntToPtr:
+  case Instruction::PtrToInt:
     VisitDefsAndUses(I, {0});
     return;
   case Instruction::Select:
     VisitDefsAndUses(I, {1, 2});
     return;
-  }
+  case Instruction::Load: {
+    // Look through a local copy of the handle, or take it from a byval argument.
+    auto *LI = cast<LoadInst>(I);
+    const DataLayout &DL = LI->getModule()->getDataLayout();
 
-  // TODO: Look through loads and stores of local variables? These cases would
-  // occur on -O0 (unless SROA pass is forced).
+    SmallVector<StoreInst *, 4> Stores;
+    if (collectLocalStoresForLoad(LI, DL, Stores)) {
+      for (auto *SI : Stores)
+        analyze(SI->getValueOperand(), TexUseGroup, TexUseGroupMap,
+                &SI->getOperandUse(0));
+      VisitUses(I);
+      return;
+    }
+
+    Argument *ByvalArg;
+    uint64_t ByvalOffset;
+    if (resolveByvalFieldSource(LI, DL, ByvalArg, ByvalOffset)) {
+      LLVM_DEBUG(dbgs() << "  Byval struct field tex source (arg '"
+                        << ByvalArg->getName() << "', offset " << ByvalOffset
+                        << ")\n");
+      TexUseGroup.recordByvalFieldSource(ByvalArg, ByvalOffset);
+      VisitUses(I);
+      return;
+    }
+    break;
+  }
+  case Instruction::Store: {
+    // A handle stored to a local slot; continue with the loads that read it.
+    auto *SI = cast<StoreInst>(I);
+    const DataLayout &DL = SI->getModule()->getDataLayout();
+    APInt Ignored;
+    auto *Slot = dyn_cast<AllocaInst>(
+        stripToBase(SI->getPointerOperand(), DL, Ignored));
+    SmallVector<StoreInst *, 8> SlotStores;
+    SmallVector<LoadInst *, 8> SlotLoads;
+    if (VisitEdge && VisitEdge->getOperandNo() == 0 && Slot &&
+        collectStoresToObject(Slot, DL, SlotStores, &SlotLoads)) {
+      SmallVector<LoadInst *, 8> Readers;
+      bool AllTraced = true;
+      for (auto *LI : SlotLoads) {
+        SmallVector<StoreInst *, 4> Sources;
+        if (!collectLocalStoresForLoad(LI, DL, Sources))
+          AllTraced = false;
+        else if (is_contained(Sources, SI))
+          Readers.push_back(LI);
+      }
+      if (AllTraced) {
+        for (auto *LI : Readers)
+          analyze(LI, TexUseGroup, TexUseGroupMap, &LI->getOperandUse(0));
+        return;
+      }
+    }
+    break;
+  }
+  }
 
   // A texture object is received from or passed to an unrecognized
   // instruction.
@@ -292,7 +470,7 @@ static Type *getPointerTypeToOpaqueStruct(LLVMContext &C, StringRef Name,
   Type *Ty = StructType::getTypeByName(C, Name);
   if (!Ty)
     Ty = StructType::create(C, Name);
-  return Ty->getPointerTo(AddrSpace);
+  return PointerType::get(Ty->getContext(), AddrSpace);
 }
 #endif
 
@@ -341,6 +519,50 @@ static Instruction *getPlaceholder(Type *Ty, Function *F) {
                         F->getEntryBlock().getFirstNonPHIOrDbg());
 }
 
+// Replace the group's texture calls with read_image builtin calls.
+static void
+replaceTexCallsWithBuiltins(Module *M, const TextureUseGroup &TexUseGroup,
+                            Value *Img, Value *Spl,
+                            SmallVectorImpl<Instruction *> &EraseList) {
+  Type *ImgArgTy = Img->getType();
+  Type *SplArgTy = Spl->getType();
+  for (auto *CI : TexUseGroup.getTexFunctionCalls()) {
+    StringRef Builtin =
+        StringSwitch<StringRef>(CI->getCalledFunction()->getName())
+            .Case("_chip_tex1dfetchi",
+                  "_Z11read_imagei14ocl_image1d_ro11ocl_sampleri")
+            .Case("_chip_tex1dfetchu",
+                  "_Z12read_imageui14ocl_image1d_ro11ocl_sampleri")
+            .Case("_chip_tex1dfetchf",
+                  "_Z11read_imagef14ocl_image1d_ro11ocl_sampleri")
+            .Case("_chip_tex1di",
+                  "_Z11read_imagei14ocl_image1d_ro11ocl_samplerf")
+            .Case("_chip_tex1du",
+                  "_Z12read_imageui14ocl_image1d_ro11ocl_samplerf")
+            .Case("_chip_tex1df",
+                  "_Z11read_imagef14ocl_image1d_ro11ocl_samplerf")
+            .Case("_chip_tex2di",
+                  "_Z11read_imagei14ocl_image2d_ro11ocl_samplerDv2_f")
+            .Case("_chip_tex2du",
+                  "_Z12read_imageui14ocl_image2d_ro11ocl_samplerDv2_f")
+            .Case("_chip_tex2df",
+                  "_Z11read_imagef14ocl_image2d_ro11ocl_samplerDv2_f")
+            .Default("");
+    assert(!Builtin.empty());
+    Value *Pos = CI->getArgOperand(1);
+    FunctionCallee BuiltinF = M->getOrInsertFunction(
+        Builtin, CI->getType(), ImgArgTy, SplArgTy, Pos->getType());
+    cast<Function>(BuiltinF.getCallee())->setCallingConv(CallingConv::SPIR_FUNC);
+    auto *NewCI =
+        CallInst::Create(BuiltinF, {Img, Spl, Pos}, "", CI->getIterator());
+    // Calling convention is not inherited from the callee.
+    NewCI->setCallingConv(CallingConv::SPIR_FUNC);
+
+    CI->replaceAllUsesWith(NewCI);
+    EraseList.push_back(CI);
+  }
+}
+
 static void lowerTextureObjectUses(Function *F,
                                    const TextureUseGroupList &TexUseGroups) {
   if (TexUseGroups.empty())
@@ -353,12 +575,22 @@ static void lowerTextureObjectUses(Function *F,
   auto *M = F->getParent();
   auto &C = M->getContext();
   std::map<Argument *, std::vector<Value *>> ArgsToExpand;
+  SmallVector<Value *, 8> ExtraArgs;
+  // One image + sampler pair per distinct byval field.
+  struct ByvalPair {
+    TexTypeSet TexTy;
+    Value *Img;
+    Value *Spl;
+  };
+  std::map<std::pair<Argument *, uint64_t>, ByvalPair> ByvalPairs;
+  std::vector<std::pair<Argument *, uint64_t>> ByvalPairOrder;
   SmallVector<Instruction *, 4> EraseList;
   for (const auto &TexUseGroup : TexUseGroups) {
     TexTypeSet TexTy;
     if (!TexUseGroup.hasIndirectTexSources() &&
         !TexUseGroup.hasUnknownTexUsers() &&
         TexUseGroup.getNumTextureSources() == 1 &&
+        TexUseGroup.getByvalFieldSources().empty() &&
         TexUseGroup.hasSingleOpenCLSupportedTexType(TexTy)) {
       // A basic texture use case.
       LLVM_DEBUG(dbgs() << "Lower a basic texture use case\n");
@@ -373,24 +605,37 @@ static void lowerTextureObjectUses(Function *F,
       ArgsToExpand[Arg].push_back(ImgArgPlaceholder);
       ArgsToExpand[Arg].push_back(SplArgPlaceholder);
 
-      // Replace texture call with a call to the actual implementation.
-      for (auto *CI : TexUseGroup.getTexFunctionCalls()) {
-        auto *ImplF = M->getFunction(
-            (CI->getCalledFunction()->getName() + "_impl").str());
-        assert(ImplF);
-        // Create call to the actual implementation.
-        SmallVector<Value *, 4> CallArgs{ImgArgPlaceholder, SplArgPlaceholder};
-        // Copy the rest from the old call past the texture object argument.
-        for (unsigned I = 1, E = CI->arg_size(); I != E; I++)
-          CallArgs.push_back(CI->getArgOperand(I));
-        auto *NewCI =
-            CallInst::Create(ImplF->getFunctionType(), ImplF, CallArgs, "", CI);
-        // Calling convention is not inherited from the callee.
-        NewCI->setCallingConv(CallingConv::SPIR_FUNC);
+      replaceTexCallsWithBuiltins(M, TexUseGroup, ImgArgPlaceholder,
+                                  SplArgPlaceholder, EraseList);
+      continue;
+    }
 
-        CI->replaceAllUsesWith(NewCI);
-        EraseList.push_back(CI);
+    if (!TexUseGroup.hasIndirectTexSources() &&
+        !TexUseGroup.hasUnknownTexUsers() &&
+        TexUseGroup.getNumTextureSources() == 0 &&
+        TexUseGroup.hasSingleByvalField() &&
+        TexUseGroup.hasSingleOpenCLSupportedTexType(TexTy)) {
+      // A texture handle read out of one field of a byval struct argument.
+      LLVM_DEBUG(dbgs() << "Lower a byval-struct-field texture use case\n");
+
+      auto &Src = TexUseGroup.getByvalFieldSources().front();
+      auto Key = std::make_pair(Src.ByvalArg, Src.Offset);
+      auto It = ByvalPairs.find(Key);
+      if (It == ByvalPairs.end()) {
+        Value *Img = getPlaceholder(getImageType(C, TexTy), F);
+        Value *Spl = getPlaceholder(getSamplerType(C), F);
+        ExtraArgs.push_back(Img);
+        ExtraArgs.push_back(Spl);
+        It = ByvalPairs.insert({Key, {TexTy, Img, Spl}}).first;
+        ByvalPairOrder.push_back(Key);
+      } else if (It->second.TexTy != TexTy) {
+        C.emitError("unsupported HIP texture object use in " + F->getName() +
+                    ": a texture object must be used with exactly one "
+                    "OpenCL-supported texture dimensionality");
+        return;
       }
+      replaceTexCallsWithBuiltins(M, TexUseGroup, It->second.Img, It->second.Spl,
+                                  EraseList);
       continue;
     }
 
@@ -412,7 +657,7 @@ static void lowerTextureObjectUses(Function *F,
     ToErase->eraseFromParent();
 
   // Clone the kernel if needed for changing its parameter list.
-  if (ArgsToExpand.empty())
+  if (ArgsToExpand.empty() && ExtraArgs.empty())
     return;
 
   // Prepare new kernel function and its parameters to clone the current kernel
@@ -420,13 +665,17 @@ static void lowerTextureObjectUses(Function *F,
 
   // Create new argument list.
   SmallVector<Type *, 8> NewArgTys;
+  std::map<Argument *, unsigned> NewArgIdx;
   for (auto &Arg : F->args()) {
+    NewArgIdx[&Arg] = NewArgTys.size();
     if (ArgsToExpand.count(&Arg))
       for (auto *V : ArgsToExpand[&Arg])
         NewArgTys.push_back(V->getType());
     else
       NewArgTys.push_back(Arg.getType());
   }
+  for (auto *V : ExtraArgs)
+    NewArgTys.push_back(V->getType());
 
   // Create new kernel function.
   auto *NewFnTy =
@@ -448,6 +697,8 @@ static void lowerTextureObjectUses(Function *F,
     } else
       VMap[&Arg] = &(*NewFArgIt++);
   }
+  for (auto *ArgPlaceholder : ExtraArgs)
+    PlaceholderToArg[ArgPlaceholder] = &(*NewFArgIt++);
 
   // Clone the function.
   SmallVector<ReturnInst *, 8> Ignored;
@@ -466,29 +717,30 @@ static void lowerTextureObjectUses(Function *F,
   std::string OrigName = F->getName().str();
   F->eraseFromParent();
   NewF->setName(OrigName);
+
+  // Annotate (image arg, byval arg, byte offset) triples for the runtime.
+  if (!ByvalPairOrder.empty()) {
+    unsigned FirstExtra = NewArgTys.size() - ExtraArgs.size();
+    SmallVector<uint32_t> Triples;
+    for (auto [I, Key] : enumerate(ByvalPairOrder)) {
+      Triples.push_back(FirstExtra + 2 * I);
+      Triples.push_back(NewArgIdx[Key.first]);
+      Triples.push_back(Key.second);
+    }
+    auto *Init = ConstantDataArray::get(C, Triples);
+    new GlobalVariable(*M, Init->getType(), true, GlobalValue::ExternalLinkage,
+                       Init, Twine(ChipTexByvalPrefix) + OrigName, nullptr,
+                       GlobalValue::NotThreadLocal, SPIRV_CROSSWORKGROUP_AS);
+  }
 }
 
 static bool lowerTextureFunctions(Module &M) {
   bool Changed = false;
 
   SmallPtrSet<Function *, 16> Worklist;
-  for (auto &F : M) {
-    if (F.getCallingConv() == CallingConv::SPIR_KERNEL) {
+  for (auto &F : M)
+    if (F.getCallingConv() == CallingConv::SPIR_KERNEL)
       Worklist.insert(&F);
-      continue;
-    }
-
-#ifndef NDEBUG
-    // This pass does not work on kernels where the called texture function are
-    // in other function (for now). The device code should be fully inlined.
-    for (auto &BB : F)
-      for (auto &I : BB)
-        if (isTextureFunctionCall(&I)) {
-          assert(false && "Unsupported texture function use.");
-          return Changed;
-        }
-#endif
-  }
 
   for (auto *F : Worklist) {
     auto TexUseGroups = analyzeTextureObjectUses(*F);

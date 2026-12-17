@@ -439,6 +439,11 @@ extern "C++" inline __device__ float norm(int dim, const float *p) {
 
 #if defined __has_builtin && __has_builtin(__builtin_powf)
 static inline __device__ float powf(float x, float y) {
+#ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
+  // pow reaches libclc before LLVM can fold it; x * x is exact.
+  if (y == 2.0f)
+    return x * x;
+#endif
   return __builtin_powf(x, y);
 }
 #else
@@ -523,7 +528,7 @@ extern "C++" inline __device__ float scalbnf(float x, int n) {
 
 extern "C" __device__  float __ocml_scalb_f32(float x, float n); // OCML
 extern "C++" inline __device__ float scalblnf(float x, long int n) {
-  return (n < INT_MAX) ? ::__ocml_scalbn_f32(x, (int)n) : ::__ocml_scalb_f32(x, (float)n);
+  return (n < INT_MAX && n == (int)n) ? ::__ocml_scalbn_f32(x, (int)n) : ::__ocml_scalb_f32(x, (float)n);
 }
 
 #if defined __has_builtin && __has_builtin(__builtin_signbitf)

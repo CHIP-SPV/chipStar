@@ -214,11 +214,6 @@ struct Replacement {
   Instruction *Old;
   Value *New;
   Replacement(Instruction *O, Value *N) : Old(O), New(N) {}
-  
-  // Add equality operator for comparison
-  bool operator==(const Replacement &Other) const {
-    return Old == Other.Old && New == Other.New;
-  }
 };
 
 // Helper to adjust value V to type TargetTy using Builder
@@ -396,7 +391,7 @@ static Value *processPhiNode(PHINode *Phi, Type *NonStdType, Type *PromotedTy,
     for (unsigned i = 0; i < Phi->getNumIncomingValues(); ++i) {
       Value *OriginalValue = Phi->getIncomingValue(i);
       LLVM_DEBUG(dbgs() << Indent << "    Processing incoming: " << *OriginalValue << "\n");
-      if(!PromotedValues.count(OriginalValue)) {
+      if(!isa<ConstantInt, UndefValue>(OriginalValue) && !PromotedValues.count(OriginalValue)) {
         LLVM_DEBUG(dbgs() << Indent << "      Incoming value not yet promoted, deferring: " << *OriginalValue << "\n");
         return nullptr;
       }
@@ -404,14 +399,15 @@ static Value *processPhiNode(PHINode *Phi, Type *NonStdType, Type *PromotedTy,
 
       
   // Process incoming values
-  PHINode *NewPhi = PHINode::Create(PromotedType, Phi->getNumIncomingValues(), "", Phi);
+  PHINode *NewPhi = PHINode::Create(PromotedType, Phi->getNumIncomingValues(), "",
+                                    Phi->getIterator());
   unsigned PendingCount = 0;
   for (unsigned i = 0; i < Phi->getNumIncomingValues(); ++i) {
       Value *OriginalValue = Phi->getIncomingValue(i);
       BasicBlock *IncomingBlock = Phi->getIncomingBlock(i);
       Value *NewIncomingValue = nullptr;
-      assert(PromotedValues.count(OriginalValue) && "Incoming value not yet promoted");
-      NewIncomingValue = PromotedValues[OriginalValue];
+      assert((isa<ConstantInt, UndefValue>(OriginalValue) || PromotedValues.count(OriginalValue)) && "Incoming value not yet promoted");
+      NewIncomingValue = PromotedValues.count(OriginalValue) ? PromotedValues[OriginalValue] : OriginalValue;
       // Ensure the determined value matches the NewPhi's type
       LLVM_DEBUG(dbgs() << Indent << "      Adjusting incoming value type if needed...\n");
       Value *AdjustedValue = adjustType(NewIncomingValue, PromotedType, Builder, false, Indent + "        ");
@@ -449,7 +445,7 @@ static Value *processZExtInst(ZExtInst *ZExtI, Type *NonStdType /* Type being pr
   Value *NewValue = nullptr;
 
   // Check if SrcOp is a NonStd ConstantInt needing specific extension
-  if (isa<ConstantInt>(PromotedSrc) && IsSrcNonStandard) {
+  if (isa<ConstantInt>(PromotedSrc) && PromotedSrc->getType() == SrcTy && IsSrcNonStandard) {
       LLVM_DEBUG(dbgs() << Indent << "  Extending NonStd ConstantInt operand for ZExt: " << *PromotedSrc << "\n");
       NewValue = adjustType(PromotedSrc, PromotedDestTy, Builder, false, Indent, ".constexpr.zext");
       LLVM_DEBUG(dbgs() << Indent << "  " << *ZExtI << "   promoting ZExt (non-std const src): ====> " << *NewValue << "\n");
@@ -464,6 +460,11 @@ static Value *processZExtInst(ZExtInst *ZExtI, Type *NonStdType /* Type being pr
 
     // Adjust the PromotedSrc (which is i64) to match the promoted destination type (PromotedDestTy)
     NewValue = adjustType(PromotedSrc, PromotedDestTy, Builder, false, Indent + "    Adjusting NonStd Src for ZExt: ");
+    // High bits above the original width are garbage; restore wraparound.
+    NewValue = Builder.CreateAnd(
+        NewValue, ConstantInt::get(PromotedDestTy,
+                                   APInt::getLowBitsSet(PromotedDestTy->getIntegerBitWidth(),
+                                                        SrcTy->getIntegerBitWidth())));
     if (NewValue == PromotedSrc) {
       LLVM_DEBUG(dbgs() << Indent << "  " << *ZExtI << "   promoting ZExt (non-std src, becomes no-op): ====> " << *NewValue << "\n");
     } else {
@@ -810,7 +811,8 @@ static Value *processCallInst(CallInst *OldCall, Type *NonStdType, Type *Promote
 
   CallInst *NewCall = CallInst::Create(OldCall->getFunctionType(),
                                        OldCall->getCalledOperand(), NewArgs,
-                                       OldCall->getName(), OldCall);
+                                       OldCall->getName(),
+                                       OldCall->getIterator());
   NewCall->setCallingConv(OldCall->getCallingConv());
   NewCall->setAttributes(OldCall->getAttributes());
 
@@ -837,7 +839,7 @@ static Value *processStoreInst(StoreInst *Store, Type *NonStdType, Type *Promote
       LLVMContext &Ctx = Store->getContext();
       Type *PromTy = Type::getIntNTy(Ctx, NewBW);
       unsigned AS = OrigPtr->getType()->getPointerAddressSpace();
-      PointerType *NewPtrTy = PointerType::get(PromTy, AS);
+      PointerType *NewPtrTy = PointerType::get(PromTy->getContext(), AS);
       // Bitcast the pointer to the promoted pointer type
       Value *CastPtr = Builder.CreateBitCast(OrigPtr, NewPtrTy, Store->getName() + ".promote_ptr");
       // Obtain the promoted value (zero/sign extension handled by getPromotedValue)
@@ -911,7 +913,7 @@ static Value *processLoadInst(LoadInst *Load, Type *NonStdType, Type *PromotedTy
       unsigned NewBW = HipPromoteIntsPass::getPromotedBitWidth(BW);
       Type *NewIntTy = Type::getIntNTy(Ctx, NewBW);
       // Bitcast the pointer to point to the promoted integer type
-      PointerType *NewPtrTy = PointerType::get(NewIntTy, 
+      PointerType *NewPtrTy = PointerType::get(NewIntTy->getContext(),
                                   Ptr->getType()->getPointerAddressSpace());
       Value *CastPtr = Builder.CreateBitCast(Ptr, NewPtrTy, Load->getName() + ".promote_ptr");
       // Create the promoted load
@@ -1041,12 +1043,8 @@ static Value *processExtractElementInst(ExtractElementInst *ExtractI, Type *NonS
          finalizePromotion(ExtractI, NewInst, Replacements, PromotedValues);
          return NewInst;
       } else {
-        // If PromotedVecElementTy is neither the original ElementTy nor the PromotedTy,
-        // this scenario needs more complex handling (potentially element-wise zext/trunc on vector).
-        // For now, assert or fallback to simpler logic.
-         LLVM_DEBUG(dbgs() << Indent << "WARN: Unhandled case in ExtractElement promotion. Vector element type mismatch." << *PromotedVecOp->getType() << " vs " << *TargetElementType << "\n");
-         // Fallback: Create extract with original types (might fail later)
-         Value *NewInst = Builder.CreateExtractElement(VecOp, IndexOp);
+         auto *WideVecTy = VectorType::get(TargetElementType, cast<VectorType>(VecOp->getType())->getElementCount());
+         Value *NewInst = Builder.CreateExtractElement(Builder.CreateZExt(PromotedVecOp, WideVecTy), IndexOp);
          finalizePromotion(ExtractI, NewInst, Replacements, PromotedValues);
          return NewInst;
       }
@@ -1137,7 +1135,7 @@ static Value *processSExtInst(SExtInst *SExtI, Type *NonStdType /* Type being pr
   Value *NewValue = nullptr;
 
   // Check if SrcOp is a NonStd ConstantInt needing specific extension
-  if (isa<ConstantInt>(PromotedSrc) && IsSrcNonStandard) {
+  if (isa<ConstantInt>(PromotedSrc) && PromotedSrc->getType() == SrcTy && IsSrcNonStandard) {
       LLVM_DEBUG(dbgs() << Indent << "  Extending NonStd ConstantInt operand for SExt: " << *PromotedSrc << "\n");
       NewValue = adjustType(PromotedSrc, PromotedDestTy, Builder, true, Indent, ".constexpr.sext"); // Note: NeedsSignedExt = true
       LLVM_DEBUG(dbgs() << Indent << "  " << *SExtI << "   promoting SExt (non-std const src): ====> " << *NewValue << "\n");
@@ -1154,6 +1152,9 @@ static Value *processSExtInst(SExtInst *SExtI, Type *NonStdType /* Type being pr
     // Adjust the PromotedSrc (which is i64) to match the promoted destination type (PromotedDestTy)
     LLVM_DEBUG(dbgs() << Indent << "    Adjusting NonStd Src for SExt: " << *PromotedSrc << " to " << *PromotedDestTy << "\n");
     NewValue = adjustType(PromotedSrc, PromotedDestTy, Builder, true, Indent + "    Adjusting NonStd Src for SExt: "); // Note: NeedsSignedExt = true
+    // High bits above the original width are garbage; restore wraparound.
+    Constant *K = ConstantInt::get(PromotedDestTy, PromotedDestTy->getIntegerBitWidth() - SrcTy->getIntegerBitWidth());
+    NewValue = Builder.CreateAShr(Builder.CreateShl(NewValue, K), K);
     if (NewValue == PromotedSrc) {
       LLVM_DEBUG(dbgs() << Indent << "  " << *SExtI << "   promoting SExt (non-std inst src, becomes no-op): ====> " << *NewValue << "\n");
     } else {
@@ -1459,6 +1460,7 @@ PreservedAnalyses HipPromoteIntsPass::run(Module &M,
     } // End for (auto &chain : prunedChains)
 
     LLVM_DEBUG(dbgs() << "Processing deferred instructions\n");
+    unsigned StuckCount = 0;
     while (!DeferredInstructions.empty()) {
       auto *I = DeferredInstructions.front();
       LLVM_DEBUG(dbgs() << "Processing deferred instruction: " << *I << "\n");
@@ -1468,15 +1470,15 @@ PreservedAnalyses HipPromoteIntsPass::run(Module &M,
       auto processed = processInstruction(I, NonStdType, PromotedTy, Indent, Replacements, PromotedValues);
       if (!processed) {
         LLVM_DEBUG(dbgs() << "Deferring instruction: " << *I << "\n");
+        if (++StuckCount > DeferredInstructions.size()) {
+          std::string S;
+          raw_string_ostream(S) << *I;
+          report_fatal_error("HipPromoteInts: cannot promote " + Twine(S) + ": no deferred instruction can make progress");
+        }
         DeferredInstructions.push_back(I);
       } else {
+        StuckCount = 0;
         // Mark this instruction as visited
-        GlobalVisited.insert(I);
-      }
-      // Don't add duplicate replacements for successfully processed deferred instructions
-      if (!GlobalVisited.count(I)) {
-        addReplacement(I, processed, Replacements);
-        // Mark the instruction as visited right after adding it to Replacements
         GlobalVisited.insert(I);
       }
       DeferredInstructions.pop_front();
@@ -1485,14 +1487,6 @@ PreservedAnalyses HipPromoteIntsPass::run(Module &M,
 
     // Now perform the main replacements
     LLVM_DEBUG(dbgs() << "\n\n\n\n\nPerforming main instruction replacements...\n");
-    
-    // Remove duplicates from Replacements
-    std::sort(Replacements.begin(), Replacements.end(), 
-              [](const Replacement &A, const Replacement &B) { 
-                return std::make_pair(A.Old, A.New) < std::make_pair(B.Old, B.New); 
-              });
-    Replacements.erase(std::unique(Replacements.begin(), Replacements.end()), Replacements.end());
-
     
     // Track which instructions have been replaced to avoid duplicates
     SmallPtrSet<Instruction*, 32> ReplacedInstructions;

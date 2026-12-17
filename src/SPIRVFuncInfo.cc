@@ -57,6 +57,8 @@
 //  *3: Emitted by HipKernelArgSpiller.cpp. Instead of being passed directly,
 //      a device pointer, which points to a device buffer having the argument
 //      value, is passed instead at the argument position.
+//
+// Byval texture fields: implicit Image/Sampler args pointing into ArgList[byval].
 
 #include "SPIRVFuncInfo.hh"
 
@@ -103,7 +105,7 @@ void SPVFuncInfo::visitClientArgsImpl(void **ClientArgList,
     }
 
     // Additional argument created by the texture lowering pass.
-    if (ArgKind == SPVTypeKind::Sampler)
+    if (ArgKind == SPVTypeKind::Sampler || ArgTI.isByvalTexture())
       continue;
     // Dynamic shared memory which is passed in hipLaunchKernel() or
     // <<<>>>-syntax - not in a kernel parameter list.
@@ -147,6 +149,7 @@ void SPVFuncInfo::visitKernelArgsImpl(void **ClientArgList,
                                       KernelArgVisitor Visitor) const {
   unsigned ArgIndex = 0;
   unsigned ArgListIndex = 0;
+  std::vector<unsigned> ArgListIndices; // Client arg index per kernel arg.
   for (const auto &ArgTI : ArgTypeInfo_) {
     auto ArgKind = ArgTI.Kind;
     auto ArgSize = ArgTI.Size;
@@ -155,8 +158,9 @@ void SPVFuncInfo::visitKernelArgsImpl(void **ClientArgList,
     // pass and it appears after SPVTypeKind::Image argument. Pass
     // the same argument that was passed for the image argument
     // (hipTextureObject_t*);
-    if (ArgKind == SPVTypeKind::Sampler)
+    if (ArgKind == SPVTypeKind::Sampler && !ArgTI.isByvalTexture())
       ArgListIndex--;
+    ArgListIndices.push_back(ArgListIndex);
 
     // DeviceGlobal args are implicit (provided by the runtime, not the client),
     // so they don't consume an entry from the client argument list.
@@ -164,19 +168,27 @@ void SPVFuncInfo::visitKernelArgsImpl(void **ClientArgList,
         ArgTI.isWorkgroupPtr() || ArgKind == SPVTypeKind::DeviceGlobal;
 
     const void *ArgData = nullptr;
-    if (ClientArgList && !IsImplicit) {
+    if (ClientArgList && ArgTI.isByvalTexture()) {
+      // The handle is inside the byval argument.
+      assert((unsigned)ArgTI.ByvalArgIndex < ArgListIndices.size());
+      ArgData = static_cast<const char *>(
+                    ClientArgList[ArgListIndices[ArgTI.ByvalArgIndex]]) +
+                ArgTI.ByvalOffset;
+    } else if (ClientArgList && !IsImplicit) {
       ArgData = ClientArgList[ArgListIndex];
 
       // Clang geerated  argument list should not have nullptrs in it.
       assert(ArgData && "nullptr in the argument list");
     }
 
-    KernelArg KArg{{{ArgKind, ArgTI.StorageClass, ArgSize, ArgTI.DevGlobalName},
+    KernelArg KArg{{{ArgKind, ArgTI.StorageClass, ArgSize, ArgTI.DevGlobalName,
+                     ArgTI.PushConstOffset, ArgTI.Binding, ArgTI.ByvalArgIndex,
+                     ArgTI.ByvalOffset},
                     ArgIndex, ArgData}};
     Visitor(KArg);
 
     ArgIndex++;
-    if (ArgKind != SPVTypeKind::DeviceGlobal)
+    if (ArgKind != SPVTypeKind::DeviceGlobal && !ArgTI.isByvalTexture())
       ArgListIndex++;
   }
 }
@@ -198,7 +210,7 @@ unsigned SPVFuncInfo::getNumClientArgs() const {
   for (const auto &ArgTI : ArgTypeInfo_) {
     auto ArgKind = ArgTI.Kind;
     Count -= ArgKind == SPVTypeKind::Sampler || ArgTI.isWorkgroupPtr() ||
-             ArgKind == SPVTypeKind::DeviceGlobal;
+             ArgKind == SPVTypeKind::DeviceGlobal || ArgTI.isByvalTexture();
   }
   return Count;
 }

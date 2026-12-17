@@ -15,13 +15,13 @@
 #ifndef LLVM_PASSES_HIP_VERIFY_H
 #define LLVM_PASSES_HIP_VERIFY_H
 
-#include "llvm/IR/PassManager.h"
+#include "PassInfoMixinCompat.h"
 #include <vector>
 #include <string>
 
 namespace llvm {
 
-class HipVerifyPass : public PassInfoMixin<HipVerifyPass> {
+class HipVerifyPass : public HipRequiredPassInfoMixin<HipVerifyPass> {
 public:
   struct VerificationResult {
     std::string ModuleName;
@@ -64,9 +64,6 @@ private:
   // SPIR-V conversion helpers
   std::vector<uint32_t> convertIRToSPIRV(Module &M, std::string &errorMsg, VerificationResult &result);
   
-  // Function reordering for SPIR-V compliance
-  void reorderFunctionsForSPIRV(Module &M);
-  bool needsReordering(Module &M);
   bool isSPIRVTarget(Module &M);
   
   // Summary output

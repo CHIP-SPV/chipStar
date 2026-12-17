@@ -75,7 +75,23 @@ function(add_hipcc_test_run MAIN_SOURCE)
 endfunction()
 
 # add_shell_test(<script-file>)
+# These inspect the OpenCL-path *-lower.bc, which the native Vulkan build
+# does not produce, or OpenCL-path texture diagnostics (Vulkan has no textures).
+# CanarySitofpI1Backend probes upstream LLVM, which the Vulkan fork is not.
+set(NATIVE_VULKAN_NA_SCRIPTS TestFix1677PrintfCallConv.bash
+  TestFix1662DynMemUserCallsUser.bash TestFix1670DynMemCallArgs.bash
+  TestFix1673DynMemCallConv.bash TestFix1680DuplicatePhiPreds.bash
+  TestSpirvDuplicatePhiHip.bash TestFix1634ZeroLengthCopy.bash
+  TestDeadVTableVirtualBase.bash TestFix582VarInitWorkItems.bash
+  TestPrefetchLowering.bash TestFix1911SyncwarpLocalFence.bash
+  TestTextureUnsupportedMixedDim.bash CanarySitofpI1Backend.bash
+  TestFix2605TextureBuiltin.bash TestFix2621NoinlineTexture.bash
+  TestFix2567ByvalTextureLowering.bash)
+
 function(add_shell_test SCRIPT)
+  if(CHIP_USE_NATIVE_VULKAN_SPIRV AND SCRIPT IN_LIST NATIVE_VULKAN_NA_SCRIPTS)
+    return()
+  endif()
   get_filename_component(TEST_NAME ${SCRIPT} NAME_WLE)
   configure_file(${SCRIPT} ${SCRIPT} @ONLY)
   add_test(NAME ${TEST_NAME}
@@ -94,6 +110,17 @@ add_shell_test(TestFix1677PrintfCallConv.bash)
 add_hipcc_test(TestHipRuntimeHeaderInclude.cpp
   TEST_NAME hip-runtime-header-cpp-mode
   HIPCC_OPTIONS -x c++ -fsyntax-only)
+
+# The __HIPCC_RTC__ branch of the vector types header must compile (#1899).
+add_test(NAME TestFix1899VectorTypesRtc
+  COMMAND ${CMAKE_CXX_COMPILER} -x c++ -std=c++17 -fsyntax-only
+    -D__HIPCC_RTC__ -D__device__= -D__host__= -I${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/TestFix1899VectorTypesRtc.cpp)
+
+# The HIP headers must compile as C++11 (#1909).
+add_hipcc_test(TestFix1909VectorTypesCxx11.cpp
+  TEST_NAME TestFix1909VectorTypesCxx11
+  HIPCC_OPTIONS -x c++ -std=c++11 -fsyntax-only)
 
 # A shared memory clone must not keep memory(argmem: none) (#1679).
 add_shell_test(TestFix1679DynMemCloneMemoryAttr.bash)
@@ -114,6 +141,13 @@ if(CHIP_LLVM_USE_INTERGRATED_SPIRV)
   # Fails the day the backend stops taking an initializer's byte offset as an
   # array index. Read its header before acting.
   add_shell_test(CanaryByteOffsetInitializer.bash)
+  # Fails the day the backend stops emitting memmove as OpCopyMemorySized (#1958).
+  add_shell_test(CanaryMemmoveCopyMemorySized.bash)
+  add_shell_test(TestFix1958MemmoveOverlap.bash)
+endif()
+# A small Vulkan memmove must not compare pointers (#2394).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanSmallMemmove.bash)
 endif()
 
 add_hipcc_test(TestHipccAcceptCcFiles.cc HIPCC_OPTIONS)
@@ -134,9 +168,17 @@ add_hipcc_test(Test513Regression.hip HIPCC_OPTIONS)
 
 # The spilled kernel must call the original one the way it is declared.
 add_shell_test(TestFix1678SpillerCallConv.bash)
+# A large copy out of a constant table folds to constant stores (spm-hip).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanConstTableCopy.bash)
+endif()
 
 # Kernels whose lanes exchange data are pinned to the warp size (#1409).
 add_shell_test(TestFix1409WarpsPin.bash)
+# One elected lane per subgroup tries a shared float atomic's lock.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanFloatAtomicLockElect.bash)
+endif()
 
 add_test(NAME "TestHipccNeedsDashO"
   COMMAND ${CMAKE_BINARY_DIR}/bin/hipcc
@@ -159,6 +201,10 @@ add_hipcc_test(TestFix1248HalfHostOps.hip HIPCC_OPTIONS -fsyntax-only)
 
 # A call to a shared memory user must pass the caller's argument (#1670).
 add_shell_test(TestFix1670DynMemCallArgs.bash)
+# Loops get one exit before StructurizeCFG (mr-hip).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanLoopExits.bash)
+endif()
 
 # A local array initialized with shared memory addresses must compile (#1692).
 add_hipcc_test(TestFix1692DynSharedLocalInit.hip HIPCC_OPTIONS -O2 -c)
@@ -180,6 +226,10 @@ add_hipcc_test(TestRocmVersionHeader.hip HIPCC_OPTIONS -fsyntax-only)
 
 # A call rewritten for shared memory must keep how it calls the callee (#1673).
 add_shell_test(TestFix1673DynMemCallConv.bash)
+# A load or store behind a phi of pointers moves into the branches (#2496).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanPhiAccess.bash)
+endif()
 
 add_hipcc_test(TestZeroLenArrayTypes.hip TEST_NAME TestZeroLenArrayTypes-O0
   HIPCC_OPTIONS -O0 -c)
@@ -190,6 +240,10 @@ add_hipcc_test(inputs/testIssue606.cpp HIPCC_OPTIONS -D__HIP_PLATFORM_SPIRV__ -x
 
 # Lowering a module with many shared memory users must be reproducible (#1661).
 add_shell_test(TestFix1661DynMemOrder.bash)
+# A template instance named like an OpenCL builtin is not one (#2390).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanTemplateNotBuiltin.bash)
+endif()
 
 add_shell_test(TestHipccCompileAndLink.bash)
 add_shell_test(TestHipccCompileThenLink.bash)
@@ -224,13 +278,38 @@ add_shell_test(TestFix1680DuplicatePhiPreds.bash)
 # SPIR-V and runs spirv-val; skips when LLVM_SPIRV is NOT_NEEDED.
 add_shell_test(TestSpirvDuplicatePhiHip.bash)
 add_shell_test(TestFix1577PointerVectors.bash)
+# Texture lowering must not need a linked _impl function (#2605).
+add_shell_test(TestFix2605TextureBuiltin.bash)
+# Byval texture handles lower, other ways to reach a texture call are diagnosed (#2567).
+add_shell_test(TestFix2567ByvalTextureLowering.bash)
+# Vulkan cannot select between private variables a load goes through.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanSelectLoad.bash)
+endif()
 # A constant zero length copy must not reach SPIR-V emission.
 add_shell_test(TestFix1634ZeroLengthCopy.bash)
+add_shell_test(TestFix2110GlobalVarUsedList.bash)
+add_shell_test(TestFix2108AbortUsedList.bash)
+if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
+  add_shell_test(TestFix2115KernelInUsedList.bash)
+endif()
 add_shell_test(TestFix1640AggregateInitGlobalAddress.bash)
 if(CHIP_LLVM_USE_INTERGRATED_SPIRV)
   add_shell_test(TestFix1654FPContract.bash)
   # Fails the day the backend stops forcing ContractionOff. Read its header.
   add_shell_test(CanaryFPContractionOff.bash)
+endif()
+# HipVerify must validate with the backend's producer, not llvm-spirv (#2100).
+if(CHIP_HIPVERIFY_BACKEND_EXT)
+  add_shell_test(TestFix2100VerifyProducer.bash)
+endif()
+# Fail the day the SPIR-V backend fixes the bug behind a native Vulkan
+# workaround (#1738, #1742). Read their headers before acting.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(CanaryVulkanStructurizerMergeDominance.bash)
+  add_shell_test(CanaryVulkanBitcastFewerElements.bash)
+  add_shell_test(CanaryVulkanByteStrideGEPDominance.bash)
+  add_shell_test(TestVulkanByteStrideGEP.bash)
 endif()
 # Fails the day upstream stops rejecting <N x ptr>, which is the signal to
 # delete the hip-lower-pointer-vectors pass. Read its header before acting.
@@ -242,9 +321,20 @@ if(NOT LLVM_SPIRV STREQUAL "NOT_NEEDED")
   add_shell_test(CanaryHintIntrinsicsRejected.bash)
   # Fails once llvm-spirv carries KhronosGroup/SPIRV-LLVM-Translator#3866; read its header.
   add_shell_test(CanaryDuplicatePhiPredecessors.bash)
+  # Fails once llvm-spirv carries KhronosGroup/SPIRV-LLVM-Translator#3918; read its header.
+  add_shell_test(CanarySitofpI1Translator.bash)
 endif()
+if(CHIP_LLVM_USE_INTERGRATED_SPIRV)
+  # Fails once the backend carries llvm/llvm-project#209232; read its header.
+  add_shell_test(CanarySitofpI1Backend.bash)
+endif()
+# Fails once IGC stops gathering a constant-offset shuffle; read its header.
+add_shell_test(CanaryIgcShuffleRotateGather.bash)
+set_tests_properties(CanaryIgcShuffleRotateGather PROPERTIES
+  SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST")
 
 add_shell_test(TestTextureUnsupportedMixedDim.bash)
+add_shell_test(TestFix2621NoinlineTexture.bash)
 
 add_hipcc_test(TestLdg.hip HIPCC_OPTIONS -fsyntax-only)
 add_hipcc_test(TestSwitchCase.hip HIPCC_OPTIONS -O1 -c)
@@ -252,7 +342,10 @@ add_hipcc_test(TestSwitchCase.hip HIPCC_OPTIONS -O1 -c)
 # already runs the device link that translates to SPIR-V, which is where the
 # unfixed compiler failed. The dispatch is executed by
 # tests/runtime/TestDeviceVirtualDispatch.hip on devices that can run it.
-add_hipcc_test(TestDeviceVirtualFunctions.hip HIPCC_OPTIONS -c)
+# Vulkan compute has no function pointers.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_hipcc_test(TestDeviceVirtualFunctions.hip HIPCC_OPTIONS -c)
+endif()
 # Dead vtables of an explicit instantiation must not survive into the device
 # module (#1382). Inspects the lowered device bitcode.
 add_shell_test(TestDeadVTableVirtualBase.bash)
@@ -267,7 +360,7 @@ add_hipcc_test(TestFastMath.hip HIPCC_OPTIONS -fsyntax-only -ffast-math)
 add_hipcc_test(TestDim3Cast.hip HIPCC_OPTIONS -fsyntax-only)
 # TestPlacement uses device-side new[]/delete[], which require device malloc
 # (the device heap program-scope global). Skip when that feature is disabled.
-if(CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
+if(CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS AND NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_hipcc_test(TestPlacement.hip)
 endif()
 
@@ -292,6 +385,18 @@ endforeach()
 add_shell_test(TestPrefetchLowering.bash)
 # __ballot_sync must call a __chip_ballot_sync of matching type (#1723).
 add_shell_test(TestFix1723BallotSyncType.bash)
+# __syncwarp must fence __shared__ memory (#1911).
+add_shell_test(TestFix1911SyncwarpLocalFence.bash)
+
+# __ballot must keep lanes 32..63 with a 64 wide warp (#1746).
+add_shell_test(TestFix1746BallotWarp64.bash)
+# Small constant memsets must survive HipLowerMemset (#2128); Mali builds
+# expand them.
+if(NOT CHIP_MALI_GPU_WORKAROUNDS)
+  add_shell_test(TestFix2128ConstMemset.bash)
+endif()
+# A Vulkan zero memset of a whole variable must be a typed store (#2391).
+add_shell_test(TestFix2391VulkanZeroMemset.bash)
 
 # Add the promoteInt tests
 add_subdirectory(promoteInt)
@@ -300,9 +405,13 @@ add_subdirectory(promoteInt)
 add_subdirectory(irVerification)
 
 # Add the 8 and 16 bit atomic lowering pass tests
-add_subdirectory(subwordAtomics)
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_subdirectory(subwordAtomics)
+endif()
 
 # Add the untranslatable math intrinsic (llround / llrint / ldexp) pass tests
-add_subdirectory(mathIntrinsics)
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_subdirectory(mathIntrinsics)
+endif()
 # Add the volatile global access lowering pass tests
 add_subdirectory(volatileAccesses)

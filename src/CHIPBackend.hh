@@ -46,6 +46,7 @@
 #include "CHIPException.hh"
 #include <memory>
 #include <utility>
+#include <unordered_set>
 
 #include "SPVRegister.hh"
 
@@ -382,6 +383,8 @@ public:
 
   static void *monitorWrapper(void *Arg) {
     auto Monitor = (chipstar::EventMonitor *)Arg;
+    // Exit joins this thread, so a callback's HIP call must not be held.
+    failsFastAtExit() = true;
     Monitor->monitor();
     return 0;
   }
@@ -396,10 +399,10 @@ public:
   }
 
   void stop() {
-    LOCK(EventMonitorMtx) // Lock the mutex to ensure that the thread is not
-                          // executing the monitor function
-    logDebug("Stopping chipstar::Event Monitor Thread");
-    Stop = true;
+    {
+      LOCK(EventMonitorMtx); // chipstar::EventMonitor::Stop
+      Stop = true;
+    }
     join();
   }
 };
@@ -437,7 +440,9 @@ public:
     }
     if (Flags & hipEventInterprocess) {
       Flags = Flags & (~hipEventInterprocess);
+#ifndef CHIP_USE_NATIVE_VULKAN_SPIRV
       logWarn("hipEventInterprocess is not supported on chipStar");
+#endif
       Interprocess_ = true;
     }
     if (Flags & hipEventReleaseToDevice) {
@@ -885,6 +890,14 @@ public:
    */
   virtual void hostSignal() = 0;
 
+  /// Fills Handle for hipIpcOpenEventHandle in another process.
+  virtual void getIpcHandle(hipIpcEventHandle_t *Handle) {
+    CHIPERR_LOG_AND_THROW("IPC events are not supported by this backend",
+                          hipErrorNotSupported);
+  }
+  /// True for an event opened from another process's IPC handle.
+  virtual bool isIpcOpened() { return false; }
+
   void markDeleted(bool State = true) {
 #ifndef NDEBUG
     Deleted_ = State;
@@ -1004,6 +1017,7 @@ protected:
   Module() = default;
 
 public:
+  bool deviceVariablesInitialized() const { return DeviceVariablesInitialized_; }
   /**
    * @brief Destroy the Module object
    *
@@ -1141,8 +1155,6 @@ protected:
   std::string HostFName_;
   /// Pointer to the host function
   const void *HostFPtr_ = nullptr;
-  /// Pointer to the device function
-  const void *DevFPtr_;
 
   SPVFuncInfo *FuncInfo_;
 
@@ -1168,12 +1180,6 @@ public:
    * @return const void*
    */
   const void *getHostPtr();
-  /**
-   * @brief Get the associated funciton pointer on the device
-   *
-   * @return const void*
-   */
-  const void *getDevPtr();
 
   /**
    * @brief Get the Name object
@@ -1187,12 +1193,6 @@ public:
    * @return const void*
    */
   void setHostPtr(const void *HostFPtr);
-  /**
-   * @brief Get the associated funciton pointer on the device
-   *
-   * @return const void*
-   */
-  void setDevPtr(const void *DevFPtr);
 
   /**
    * @brief Get the associated kernel information (max threads and so on)
@@ -1410,6 +1410,7 @@ protected:
 
   /// List of user created queues.
   std::vector<chipstar::Queue *> UserQueues_;
+  std::unordered_set<chipstar::Queue *> UserQueueSet_;
 
   std::once_flag PropsPopulated_;
 
@@ -1447,16 +1448,27 @@ public:
   std::mutex DeviceMtx;
   std::mutex QueueAddRemoveMtx;
 
-  std::vector<chipstar::Queue *> getQueuesNoLock() { return UserQueues_; }
-
+  const std::vector<chipstar::Queue *> &getQueuesNoLock() { return UserQueues_; }
+  // copy for loops that erase or run without QueueAddRemoveMtx
+  std::vector<chipstar::Queue *> getQueuesNoLockCopy() { return UserQueues_; }
+  bool hasUserQueue(chipstar::Queue *Queue) const {
+    return UserQueueSet_.find(Queue) != UserQueueSet_.end();
+  }
   /// Return the number of user created queues.
   size_t getNumUserQueues() const noexcept { return UserQueues_.size(); }
 
   chipstar::Queue *LegacyDefaultQueue;
   // Note: On macOS, inline static thread_local has issues with TLS wrapper
   // symbol export in shared libraries. Define in CHIPBackend.cc instead.
-  static thread_local std::unique_ptr<chipstar::Queue>
+  struct ThreadQueueDeleter {
+    void operator()(chipstar::Queue *Q) const;
+  };
+  static thread_local std::unique_ptr<chipstar::Queue, ThreadQueueDeleter>
       PerThreadDefaultQueue;
+  enum class PerThreadQueueState { NotCreated, Live, Destroyed };
+  static thread_local PerThreadQueueState PerThreadState;
+  // The calling thread's per-thread queue, or null; never creates it.
+  static chipstar::Queue *getLivePerThreadQueue();
 
   /**
    * @brief Get the Legacy Default Queue object.
@@ -1530,6 +1542,12 @@ public:
 
   /// Return the number of currently compiled modules on this device.
   size_t getNumCompiledModules() const { return SrcModToCompiledMod_.size(); }
+  std::vector<chipstar::Module *> getCompiledModules() const {
+    std::vector<chipstar::Module *> Mods;
+    for (auto &Kv : SrcModToCompiledMod_)
+      Mods.push_back(Kv.second);
+    return Mods;
+  }
 
   /**
    * @brief Get the Kernels object
@@ -1758,7 +1776,6 @@ public:
   void prepareDeviceVariables(HostPtr Ptr);
   void registerModuleVariables(chipstar::Module *Module, const SPVModule *SrcMod);
   void invalidateDeviceVariables();
-  void deallocateDeviceVariables();
 
   bool hasUnifiedVirtualAddressing() const {
     auto AttrUA = getAttr(hipDeviceAttributeUnifiedAddressing);
@@ -1770,6 +1787,11 @@ public:
   /// Backends with address-map-based lookup (e.g. BufferDevAddr) override this.
   virtual bool canInferMemcpyDirection() const {
     return hasUnifiedVirtualAddressing();
+  }
+
+  /// Whether host allocations come out of the memory in totalGlobalMem.
+  virtual bool hostAllocUsesGlobalMem() const {
+    return getAttr(hipDeviceAttributeIntegrated);
   }
 
 protected:
@@ -1791,7 +1813,7 @@ protected:
 class Context : public ihipCtx_t {
 protected:
   int RefCount_;
-  chipstar::Device *ChipDevice_;
+  chipstar::Device *ChipDevice_ = nullptr;
   std::vector<void *> AllocatedPtrs_;
 
   unsigned int Flags_;
@@ -2063,20 +2085,10 @@ public:
    *
    */
   virtual void uninitialize() = 0;
+  /// Process exit: refuses new HIP calls, waits for those in progress and stops
+  /// the monitor thread. Nothing is destroyed; the OS reclaims it.
+  void stopAtExit();
 
-  /**
-   * @brief Wait for all per-thread queues to finish
-   *
-   * If the main thread just creates a bunch of other threads and tries to exit
-   * right away without calling join(), destroying the backend would cause a
-   * crash as those other threads still rely on the shared backend to be alive.
-   * This function waits for all threads to exit before destroying the backend.
-   *
-   * This is done by each Queue constructor incrementing NumQueuesAlive
-   * atomically and each Queue destructor decrementing it.
-   *
-   */
-  void waitForThreadExit();
   /**
    * @brief Get the Active Context object. Returns the context of the active
    * queue.
@@ -2113,7 +2125,6 @@ public:
    * @param ctx_in
    */
   void addContext(chipstar::Context *ChipContext);
-  void removeContext(chipstar::Context *ChipContext);
 
   /**
    * @brief Call checkEvents for all contexts
@@ -2202,6 +2213,13 @@ public:
                      chipstar::Queue *ChipQ) = 0;
 
   virtual chipstar::EventMonitor *createEventMonitor_() = 0;
+
+  /// The event another process exported as Handle.
+  virtual chipstar::Event *openIpcEvent(chipstar::Context *ChipCtx,
+                                        const hipIpcEventHandle_t &Handle) {
+    CHIPERR_LOG_AND_THROW("IPC events are not supported by this backend",
+                          hipErrorNotSupported);
+  }
 
   /* event interop */
   virtual hipEvent_t getHipEvent(void *NativeEvent) = 0;
@@ -2306,6 +2324,19 @@ protected:
           MarkerEvents.push_back(ChipMarkerEvent);
 
 	}
+      }
+      // The two default streams also order against each other.
+      chipstar::Queue *OtherDefault =
+          this->isDefaultLegacyQueue()
+              ? chipstar::Device::getLivePerThreadQueue()
+              : ChipDevice_->getLegacyDefaultQueue();
+      if (OtherDefault && OtherDefault->getDevice() == ChipDevice_ &&
+          !OtherDefault->isEmptyQueue()) {
+        std::shared_ptr<chipstar::Event> ChipMarkerEvent;
+        EventHandle handle = CreateMarkerInQueue(OtherDefault, ChipMarkerEvent);
+        EventHandles.push_back(handle);
+        BackendPtr->trackEvent(ChipMarkerEvent);
+        MarkerEvents.push_back(ChipMarkerEvent);
       }
     } else if (this->getQueueFlags().isBlocking()) {
       // This is a blocking queue, sync with default streams
@@ -2558,11 +2589,6 @@ public:
 
   virtual void finish() = 0;
 
-  /**
-   * @brief Wait for this queue to finish, assuming EventsMtx is already held
-   * Default implementation just calls finish()
-   */
-  virtual void finishWithoutEventsMtx() { finish(); }
   /**
    * @brief Check if the queue is still actively executing
    *

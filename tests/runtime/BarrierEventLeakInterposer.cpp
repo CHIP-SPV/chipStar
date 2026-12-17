@@ -14,7 +14,7 @@
 // or not the OpenCL headers are present.
 //
 // The report runs from a shared library destructor so that it comes after
-// chipStar's own teardown, which is an atexit handler; a balance taken before
+// chipStar's own exit handling, which is an atexit handler; a balance taken before
 // that would count events the runtime is still about to release.
 
 #include <dlfcn.h>

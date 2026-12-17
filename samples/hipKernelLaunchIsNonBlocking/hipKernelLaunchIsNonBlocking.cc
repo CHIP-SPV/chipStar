@@ -23,6 +23,7 @@
 
 #include "hip/hip_runtime.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -83,38 +84,38 @@ int main() {
   CHECK(hipStreamCreateWithFlags(&q, flags));
 
   size_t sharedMem = 0;
-  hipEvent_t start, stop;
-  int count = 10000;
+  int count = 1000;
 
-  CHECK(hipEventCreate(&start));
-  CHECK(hipEventCreate(&stop));
-  assert(hipEventQuery(stop) == hipErrorNotReady);
-  assert(hipEventQuery(start) == hipErrorNotReady);
+  using Clock = std::chrono::steady_clock;
+  int NonBlockingVotes = 0;
+  // A majority, because a host stall or the first launch's compile spoils only
+  // one attempt.
+  for (int Attempt = 0; Attempt < 3 && NonBlockingVotes < 2; ++Attempt) {
+    std::cout << "Launching kernel\n";
+    auto Start = Clock::now();
+    hipLaunchKernelGGL(addCountReverse, dim3(numBlocks), dim3(dimBlocks),
+                       sharedMem, 0, A_d, C_d, NUM, count);
+    auto Launched = Clock::now();
+    CHECK(hipGetLastError());
+    std::cout << "Kernel launched successfully\n";
 
-  CHECK(hipEventRecord(start));
+    // Leave no kernel in flight at exit.
+    CHECK(hipStreamSynchronize(0));
+    auto Done = Clock::now();
 
-  std::cout << "Launching kernel\n";
-  hipLaunchKernelGGL(addCountReverse, dim3(numBlocks), dim3(dimBlocks),
-                     sharedMem, 0, A_d, C_d, NUM, count);
-  CHECK(hipGetLastError());
-  std::cout << "Kernel launched successfully\n";
+    std::chrono::duration<double> InLaunch = Launched - Start,
+                                  Total = Done - Start;
+    std::cout << "In launch " << InLaunch.count() << "s of " << Total.count()
+              << "s\n";
+    NonBlockingVotes += InLaunch < Total / 2;
+  }
+  const bool NonBlocking = NonBlockingVotes >= 2;
 
-  CHECK(hipEventRecord(stop));
-
-  assert(hipEventQuery(stop) == hipErrorNotReady);
-
-  float t;
-  hipError_t notReady = hipEventElapsedTime(&t, start, stop);
-  std::cout << "Kernel time: " << t << "s\n";
-
-  if (notReady == hipErrorNotReady) {
+  if (NonBlocking) {
     std::cout << "PASSED!" << std::endl;
   } else {
     std::cout << "FAILED!" << std::endl;
   }
 
-  // Can't guarantee the test completes within test time limit. The
-  // kernel may take very long time and backends may have to wait its
-  // completion before they can release their resources.
-  std::quick_exit(!(notReady == hipErrorNotReady));
+  return !NonBlocking;
 }

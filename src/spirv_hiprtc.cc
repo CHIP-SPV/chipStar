@@ -115,9 +115,18 @@ static bool processOptions(chipstar::Program &Program, int NumOptions,
     if (!Options[OptIdx])
       continue; // Consider NULL pointers are empty.
     auto OptionIn = trim(std::string_view(Options[OptIdx]));
+    // Separated form: {"-D", "NAME"} and {"-I", "DIR"}.
+    if ((OptionIn == "-D" || OptionIn == "-I") && OptIdx + 1 < NumOptions &&
+        Options[OptIdx + 1]) {
+      OptionsOut.Options.emplace_back(
+          std::string(OptionIn) +
+          std::string(trim(std::string_view(Options[++OptIdx]))));
+      continue;
+    }
     if (Match(OptionIn, "-D.*") || Match(OptionIn, "--?std=[cC][+][+][0-9]*") ||
         Match(OptionIn, "-I.*") || Match(OptionIn, "-g") ||
         Match(OptionIn, "-fno-eliminate-unused-debug-types") ||
+        Match(OptionIn, "-ffp-contract=(on|off|fast|fast-honor-pragmas)") ||
         Match(OptionIn, "-fno-eliminate-unused-debug-symbols") ||
         Match(OptionIn, "-ffast-math") ||
         Match(OptionIn, "-munsafe-fp-atomics")) {
@@ -515,8 +524,8 @@ static std::string hipccToolchainStamp() {
 /// alias to the same cache entry, leaving some lowered-name lookups unmapped
 /// on cache hit.
 static std::string
-computeHiprtcCacheKey(const chipstar::Program &Program, int NumOptions,
-                      const char *const *Options,
+computeHiprtcCacheKey(const chipstar::Program &Program,
+                      const CompileOptions &Options,
                       const std::optional<std::string> &PreprocessedSource =
                           std::nullopt) {
   std::string combined;
@@ -530,11 +539,8 @@ computeHiprtcCacheKey(const chipstar::Program &Program, int NumOptions,
     combined += name + ":" + content + "\n";
   }
   combined += "\n---options---\n";
-  for (int i = 0; i < NumOptions; i++) {
-    if (Options[i])
-      combined += Options[i];
-    combined += "\n";
-  }
+  // The compile command itself, with fixed paths in place of the temp dir.
+  combined += createCompileCommand(Options, "wd", "program.hip", "program.o");
   combined += "\n---name-expressions---\n";
   // Map values are empty at hash time (filled in only after compilation), so
   // only keys (the expressions) contribute. std::map iteration is sorted.
@@ -546,6 +552,9 @@ computeHiprtcCacheKey(const chipstar::Program &Program, int NumOptions,
   // SPIR-V (frontend codegen, optimizations); without this, a warm cache would
   // silently serve SPIR-V compiled by the old toolchain after an upgrade.
   combined += "\n---compiler---\n";
+  // Bump when libCHIP changes the output for an existing key (e.g. an
+  // option that used to be ignored is now accepted).
+  combined += "hiprtc-cache-gen-1\n";
 #ifdef CHIP_LLVM_VERSION_STRING
   combined += CHIP_LLVM_VERSION_STRING;
 #endif
@@ -791,8 +800,7 @@ hiprtcResult hiprtcCompileProgram(hiprtcProgram Prog, int NumOptions,
     // disabled above because we have no trustworthy key.
     std::string cacheKey;
     if (CacheUsable) {
-      cacheKey = computeHiprtcCacheKey(Program, NumOptions, Options,
-                                       Preprocessed);
+      cacheKey = computeHiprtcCacheKey(Program, ProcessedOptions, Preprocessed);
       auto t0 = std::chrono::steady_clock::now();
       if (loadHiprtcCache(Program, cacheKey)) {
         auto t1 = std::chrono::steady_clock::now();

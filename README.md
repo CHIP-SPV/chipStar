@@ -67,6 +67,7 @@ chipStar has so far been tested using the following applications:
 - [libCEED](https://github.com/CEED/libCEED)
 - [GAMESS](https://www.msg.chem.iastate.edu/gamess/) Source code is not public.
 - [HeCBench](https://github.com/zjin-lcf/HeCBench) CUDA Benchmarks. 
+- [OpenMM](https://github.com/openmm/openmm) HIP platform.
 
 ## Getting Started
 
@@ -75,9 +76,9 @@ If you want to build everything yourself, you can follow a detailed [Getting Sta
 
 ## Development Status and Maturity
 
-While chipStar 1.3 can already be used to run various large HPC applications successfully, it is still heavily in development mode with plenty of known issues and unimplemented features. There are also known low-performance optimizations that are still to be done. However, we consider chipStar ready for wider-range testing and welcome community contributions in form of reproducible bug reports and good quality pull requests.
+While chipStar 1.4 can already be used to run various large HPC applications successfully, it is still heavily in development mode with plenty of known issues and unimplemented features. There are also known low-performance optimizations that are still to be done. However, we consider chipStar ready for wider-range testing and welcome community contributions in form of reproducible bug reports and good quality pull requests.
 
-Release notes for [1.3](docs/release_notes/chipStar_1.3.rst), [1.2](docs/release_notes/chipStar_1.2.rst), [1.1](docs/release_notes/chipStar_1.1.rst), [1.0](docs/release_notes/chipStar_1.0.rst) and [0.9](docs/release_notes/release-0.9.txt).
+Release notes for [1.4](docs/release_notes/chipStar_1.4.rst), [1.3](docs/release_notes/chipStar_1.3.rst), [1.2](docs/release_notes/chipStar_1.2.rst), [1.1](docs/release_notes/chipStar_1.1.rst), [1.0](docs/release_notes/chipStar_1.0.rst) and [0.9](docs/release_notes/release-0.9.txt).
 
 ## Prerequisites
 
@@ -149,6 +150,22 @@ make -C build -j8 all install
   * [Intel Compute Runtime](https://github.com/intel/compute-runtime) or [oneAPI](https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit-download.html)
   * [oneAPI Level Zero Loader](https://github.com/oneapi-src/level-zero/releases)
 * For HIP-SYCL and HIP-MKL Interoperability: [oneAPI](https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit-download.html)
+
+### Vulkan Backend
+
+The native Vulkan backend (`-DCHIP_USE_NATIVE_VULKAN_SPIRV=ON`, LLVM 24+, a Vulkan 1.3 driver) needs libclc built for `spirv64-unknown-vulkan` and installed into the LLVM prefix as `share/clc/spirv64-unknown-vulkan/libclc.bc`. With `P` set to the LLVM install prefix:
+
+```bash
+cmake -S llvm-project/libclc -B build-libclc-vk -G Ninja \
+  -DLLVM_DIR="$P/lib/cmake/llvm" \
+  -DLLVM_DEFAULT_TARGET_TRIPLE=spirv64-unknown-vulkan \
+  -DCMAKE_CLC_COMPILER="$P/bin/clang" \
+  -DCMAKE_AR="$P/bin/llvm-ar" -DCMAKE_RANLIB="$P/bin/llvm-ranlib" \
+  -DCMAKE_INSTALL_PREFIX="$P"
+ninja -C build-libclc-vk install
+```
+
+`CMAKE_AR`/`CMAKE_RANLIB` are required on macOS, where Apple's `ar` drops the bitcode members and the build silently installs an empty `libclc.bc` (about 2 KB instead of about 3 MB). This is temporary until libclc picks LLVM's archiver itself ([llvm-project#236409](https://github.com/llvm/llvm-project/issues/236409)).
 
 ## Downloading Sources
 
@@ -360,7 +377,8 @@ CHIP_DUMP_PROCESSED_SPIRV=/path/to/dir          # Dumps processed SPIR-V binarie
 CHIP_JIT_FLAGS=<flags>                          # Additional JIT flags
 CHIP_L0_COLLECT_EVENTS_TIMEOUT=<N(30s default)> # Timeout in seconds for collecting Level Zero events
 CHIP_L0_EVENT_TIMEOUT=<N(0 default)             # Timeout in seconds for how long Level Zero should wait on an event before timing out
-CHIP_SKIP_UNINIT=<ON/OFF(default)>              # If enabled, skips the uninitialization of chipStar's backend objects at program termination
+CHIP_SKIP_UNINIT=<ON/OFF(default)>              # If enabled, skips chipStar's exit handling at program termination
+CHIP_FAST_SHUFFLE=<ON(default)/OFF>             # Lowers __shfl, __shfl_up and __shfl_down by a constant lane offset to register-move shuffles on Level Zero and on OpenCL GPUs with cl_intel_subgroups and cl_khr_subgroup_non_uniform_vote. OFF, and every other device, keeps the indexed shuffle
 CHIP_MODULE_CACHE_DIR=/path/to/desired/dir      # Module/Program cache dir. Defaults to $HOME/.cache/chipStar, if caching is undesired, set to empty string i.e. export CHIP_MODULE_CACHE_DIR=
 CHIP_VERIFY_MODE=<off/failures/all>             # Controls LLVM IR and SPIR-V verification output during compilation. 'off' disables verification, 'failures' (default) shows table only when SPIR-V validation fails, 'all' always shows the verification table
 ```

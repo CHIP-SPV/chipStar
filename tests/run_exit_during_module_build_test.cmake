@@ -41,6 +41,5 @@ endif()
 
 message(FATAL_ERROR
   "exit() was called during the module build but the process never "
-  "terminated (result: ${RESULT}). Device::getOrCreateModule is holding "
-  "DeviceVarMtx across compile(), so the atexit path re-locks it on the same "
-  "thread in Device::deallocateDeviceVariables. See issue #1393.")
+  "terminated (result: ${RESULT}). The atexit path is blocked on something "
+  "the interrupted HIP call still holds on the same thread. See issue #1393.")

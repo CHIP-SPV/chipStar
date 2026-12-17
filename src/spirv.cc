@@ -35,6 +35,9 @@
 
 #include "common.hh"
 #include "spirv.hh"
+#ifdef HAVE_VULKAN
+#include "SPVReflection.hh"
+#endif
 #include "logging.hh"
 #include "Utils.hh"
 #include "CHIPDriver.hh"
@@ -560,6 +563,8 @@ class SPIRVmodule {
   // Kernel-name -> ordered device-global names feeding the trailing implicit
   // DeviceGlobal arguments (rusticl globals-as-kernel-args lowering).
   std::map<std::string_view, std::vector<std::string>> GVarArgAnnotations_;
+  // Kernel-name -> flat (image arg, byval arg, byte offset) triples.
+  std::map<std::string_view, std::vector<uint32_t>> TexByvalAnnotations_;
 
   // This flag indicates if the module is known not to have indirect
   // global buffer accesses (IGBA) in any kernel. This is told by a
@@ -648,6 +653,26 @@ public:
         }
       }
 
+      // Image and sampler arguments reading their handle out of a byval argument.
+      auto TexByvalIt = TexByvalAnnotations_.find(KernelName);
+      if (TexByvalIt != TexByvalAnnotations_.end()) {
+        auto &Triples = TexByvalIt->second;
+        auto &Args = FnInfo->ArgTypeInfo_;
+        for (size_t J = 0; J + 2 < Triples.size(); J += 3) {
+          size_t Img = Triples[J], Byval = Triples[J + 1];
+          if (Img + 1 >= Args.size() || Byval >= Img ||
+              Args[Byval].Kind != SPVTypeKind::POD ||
+              uint64_t(Triples[J + 2]) + 8 > Args[Byval].Size ||
+              Args[Img].Kind != SPVTypeKind::Image ||
+              Args[Img + 1].Kind != SPVTypeKind::Sampler)
+            continue;
+          for (size_t K : {Img, Img + 1}) {
+            Args[K].ByvalArgIndex = Byval;
+            Args[K].ByvalOffset = Triples[J + 2];
+          }
+        }
+      }
+
       ModuleInfo.FuncInfoMap.emplace(std::make_pair(i.second, FnInfo));
     }
     KernelInfoMap_.clear();
@@ -682,8 +707,13 @@ private:
     assert(Type && dynamic_cast<SPIRVtypeArray *>(Type) &&
            "Could not find type for result ID.");
     auto ArrLen = static_cast<SPIRVtypeArray *>(Type)->elementCount();
+    if (Init->getOpcode() == spv::Op::OpConstantNull)
+      return std::vector<uint32_t>(ArrLen, 0);
     for (auto EltID : getWordRange(&Init->getWord(3), ArrLen))
-      Words.push_back(getInstruction(EltID)->getWord(3));
+      // OpConstantNull (a zero element) has no value word.
+      Words.push_back(getInstruction(EltID)->size() > 3
+                          ? getInstruction(EltID)->getWord(3)
+                          : 0);
     return Words;
   }
 
@@ -845,6 +875,11 @@ private:
             }
         }
 
+        auto TexByvalAnnotation = std::string_view(ChipTexByvalPrefix);
+        if (startsWith(Name, TexByvalAnnotation) && Inst->size() >= 5)
+          TexByvalAnnotations_[Name.substr(TexByvalAnnotation.size())] =
+              getConstArrayElementWords(Inst);
+
         if (Name == "__chip_module_has_no_IGBAs" && Inst->size() >= 5) {
           auto *Init = getInstruction(Inst->getWord(4));
           assert(Init && "__chip_module_has_no_IGBAs has invalid initializer ID");
@@ -912,6 +947,23 @@ workaroundLlvmSpirvIssue2008(const SPIRVinst &Insn,
   return FilterAction::Keep;
 }
 
+bool spirvNeedsShuffleShift(std::string_view Binary) {
+  auto *Words = reinterpret_cast<const InstWord *>(Binary.data());
+  size_t NumWords = Binary.size() / sizeof(InstWord);
+  if (NumWords < 5 || !parseHeader(Words, NumWords))
+    return false;
+  for (size_t I = 0, Size; I < NumWords; I += Size) {
+    SPIRVinst Insn(Words + I);
+    if (!(Size = Insn.size()))
+      return false;
+    if (Insn.isDecoration(spv::DecorationLinkageAttributes) &&
+        parseLinkageAttributeType(Insn) == spv::LinkageTypeImport &&
+        startsWith(parseLinkageAttributeName(Insn), "__chip_sg_shift_"))
+      return true;
+  }
+  return false;
+}
+
 // TODO/FIXME: 'const char *Bytes' --> 'const uint32_t *Words' as this function
 // expects the Bytes to be aligned to 32-bits.
 bool preprocessSPIRV(const char *Bytes, size_t NumBytes,
@@ -931,9 +983,10 @@ bool preprocessSPIRV(const char *Bytes, size_t NumBytes,
 
   Dst.insert(Dst.end(), WordsBegin, WordsPtr); // Copy the header.
 
-  // Matches chipStar device library and SPIR-V translator symbols.
+  // Matches chipStar device library, SPIR-V translator and driver provided
+  // sub_group_* builtin symbols.
   auto CompilerMagicSymbol =
-      std::regex(R"RE((__spirv_|__chip_|_Z\d*__chip_).*)RE");
+      std::regex(R"RE((__spirv_|__chip_|_Z\d*__chip_|_Z\d+sub_group_).*)RE");
   std::set<std::string_view> EntryPoints;
   std::unordered_set<InstWord> BuiltIns;
   std::unordered_map<InstWord, std::string_view> MissingDefs;
@@ -1104,7 +1157,8 @@ bool postprocessSPIRV(std::vector<uint32_t> &Input) {
       // variables are essentially dead code for the driver.
       if (LinkName == "__chip_module_has_no_IGBAs" ||
           startsWith(LinkName, "__chip_spilled_args_") ||
-          startsWith(LinkName, ChipGVarArgPrefix))
+          startsWith(LinkName, ChipGVarArgPrefix) ||
+          startsWith(LinkName, ChipTexByvalPrefix))
         InstructionsToErase.insert(Insn.getWord(1));
     }
   }
@@ -1149,6 +1203,10 @@ bool postprocessSPIRV(std::vector<uint32_t> &Input) {
 }
 
 bool analyzeSPIRV(InstWord *Stream, size_t NumWords, SPVModuleInfo &Output) {
+#ifdef HAVE_VULKAN
+  if (tryAnalyzeVulkanReflection(Stream, NumWords, Output))
+    return true;
+#endif
   SPIRVmodule Mod;
   if (!Mod.analyzeSPIRV(Stream, NumWords))
     return false;

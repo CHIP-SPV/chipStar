@@ -77,6 +77,33 @@ add_test(NAME TestFix1486SpirvToolsInstallPrefix
     -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix1486SpirvToolsInstallPrefix.cmake)
 set_tests_properties(TestFix1486SpirvToolsInstallPrefix PROPERTIES TIMEOUT 300)
 
+# Reproduce #2220: https://github.com/CHIP-SPV/chipStar/issues/2220 (CHIP_PLATFORM=0 reaches the OpenCL table call)
+if(UNIX AND NOT APPLE AND NOT CHIP_BUILD_SHARED_LIBS)
+  add_library(TestFix2220DriverError MODULE TestFix2220DriverError.cc)
+  add_dependencies(build_tests TestFix2220DriverError hipInfoBin)
+  set(TestFix2220_Level0 "hipErrorNotInitialized \\(ZE_RESULT_ERROR_DEVICE_LOST \\)")
+  set(TestFix2220_OpenCL "hipErrorInvalidDevice \\(CL_INVALID_PLATFORM \\)")
+  foreach(BE Level0 OpenCL)
+    string(TOUPPER ${BE} BE_UC)
+    string(TOLOWER ${BE} BE_LC)
+    if(HAVE_${BE_UC})
+      add_test(NAME TestFix2220StaticErrorTable${BE} COMMAND env -u CHIP_DEVICE_TYPE ${CMAKE_BINARY_DIR}/hipInfo)
+      set_tests_properties(TestFix2220StaticErrorTable${BE} PROPERTIES
+        ENVIRONMENT "CHIP_BE=${BE_LC};CHIP_PLATFORM=0;CHIP_LOGLEVEL=err;LD_PRELOAD=$<TARGET_FILE:TestFix2220DriverError>"
+        PASS_REGULAR_EXPRESSION "${TestFix2220_${BE}}"
+        SKIP_REGULAR_EXPRESSION "failed to initialize any devices" TIMEOUT 120)
+    endif()
+  endforeach()
+endif()
+
+# Reproduce #2082: SPIRV-Tools tracked the fork's main, so reused and fresh build dirs differed.
+add_test(NAME TestFix2082SpirvToolsPinned
+  COMMAND ${CMAKE_COMMAND}
+    -DCHIPSTAR_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+    -DGENERATOR=${CMAKE_GENERATOR}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2082SpirvToolsPinned.cmake)
+set_tests_properties(TestFix2082SpirvToolsPinned PROPERTIES TIMEOUT 300)
+
 # Reproduce #1632: a build directory reconfigured with a different
 # LLVM_CONFIG_BIN kept the first LLVM's tools, packages and compilers.
 add_test(NAME TestFix1632LlvmConfigChanged
@@ -88,6 +115,15 @@ add_test(NAME TestFix1632LlvmConfigChanged
 set_tests_properties(TestFix1632LlvmConfigChanged PROPERTIES TIMEOUT 300
   SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST")
 
+# https://github.com/CHIP-SPV/chipStar/issues/2212 (logDebug is compiled out of non-Debug builds)
+if(NOT CHIP_BUILD_SHARED_LIBS AND CHIP_DEBUG_BUILD)
+  add_dependencies(build_tests hipInfoBin)
+  add_test(NAME TestFix2212StaticEnvReadBeforeBackend COMMAND ${CMAKE_BINARY_DIR}/hipInfo)
+  set_tests_properties(TestFix2212StaticEnvReadBeforeBackend PROPERTIES
+    ENVIRONMENT "CHIP_BE=default;CHIP_LOGLEVEL=debug"
+    PASS_REGULAR_EXPRESSION "CHIP_BE = default.*__hipRegisterFatBinary" TIMEOUT 120)
+endif()
+
 add_test(NAME TestFix1635HostTarget
   COMMAND ${CMAKE_COMMAND}
     -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
@@ -96,3 +132,53 @@ add_test(NAME TestFix1635HostTarget
     -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix1635HostTarget.cmake)
 set_tests_properties(TestFix1635HostTarget PROPERTIES
   SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST")
+
+if(NOT CHIP_BUILD_SHARED_LIBS AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
+  # Reproduce #2202: consumers link libCHIP.a without -flto, so it must not hold bitcode.
+  add_test(NAME TestFix2202StaticLibLinksWithoutLTO
+    COMMAND ${CMAKE_CXX_COMPILER} -r -nostdlib -Wl,--whole-archive $<TARGET_FILE:CHIP>
+      -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix2202StaticLibLinksWithoutLTO.o)
+endif()
+
+if(CHIP_BUILD_SHARED_LIBS AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+# Reproduce #2042: CMake's CUDA language and find_package(CUDAToolkit) must
+# work with the installed cucc, with or without the toolchain file.
+add_test(NAME TestFix2042CMakeCuda
+  COMMAND ${CMAKE_COMMAND}
+    -DBUILD_DIR=${CMAKE_BINARY_DIR}
+    -DGENERATOR=${CMAKE_GENERATOR}
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/TestFix2042CMakeCuda
+    -DCONSUMER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/TestFix2042CMakeCuda
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2042CMakeCuda.cmake)
+set_tests_properties(TestFix2042CMakeCuda PROPERTIES TIMEOUT 900 RESOURCE_LOCK chipStarInstall)
+# Reproduce #2046: CUDA_SEPARABLE_COMPILATION needs cucc -rdc and -dlink.
+if(NOT APPLE)
+add_test(NAME TestFix2046CMakeCudaRdc
+  COMMAND ${CMAKE_COMMAND}
+    -DBUILD_DIR=${CMAKE_BINARY_DIR}
+    -DGENERATOR=${CMAKE_GENERATOR}
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/TestFix2046CMakeCudaRdc
+    -DCONSUMER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/TestFix2046CMakeCudaRdc
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2042CMakeCuda.cmake)
+set_tests_properties(TestFix2046CMakeCudaRdc PROPERTIES TIMEOUT 900 RESOURCE_LOCK chipStarInstall)
+endif()
+endif()
+
+add_test(NAME TestFix2047InstallPrefixSpace
+  COMMAND ${CMAKE_COMMAND}
+    -DBUILD_DIR=${CMAKE_BINARY_DIR}
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/TestFix2047InstallPrefixSpace
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2047InstallPrefixSpace.cmake)
+set_tests_properties(TestFix2047InstallPrefixSpace PROPERTIES RESOURCE_LOCK chipStarInstall)
+
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+# Reproduce #2216: find_package(hip) must find Vulkan::Vulkan, which hip::CHIP links.
+add_test(NAME TestFix2216VulkanConsumer
+  COMMAND ${CMAKE_COMMAND}
+    -DBUILD_DIR=${CMAKE_BINARY_DIR}
+    -DGENERATOR=${CMAKE_GENERATOR}
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/TestFix2216VulkanConsumer
+    -DCONSUMER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/post-install/HipHostTarget
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2216VulkanConsumer.cmake)
+set_tests_properties(TestFix2216VulkanConsumer PROPERTIES RUN_SERIAL TRUE)
+endif()
