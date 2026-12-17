@@ -23,8 +23,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scheduler-gate:
+    name: scheduler-gate
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'CHIP-SPV/chipStar' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: ci-macos-arm64
+    steps:
+      - run: 'true'
+
   build-and-test:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: scheduler-gate
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+          (github.event_name != 'pull_request' ||
+           github.repository != 'CHIP-SPV/chipStar' ||
+           needs.scheduler-gate.result == 'success') }}
     name: chipStar unit tests (LLVM 23, native + translator)
     runs-on: [self-hosted, ARM64, MacOS]
     env:
@@ -81,11 +98,7 @@ jobs:
         shell: /bin/bash {0}
         run: |
           set -eo pipefail
-          STAMP=$(set -eo pipefail; { find -L $LLVM_DIR/bin $LLVM_DIR/lib -maxdepth 1 -type f -exec stat -f '%N %m' {} + | sort; echo $SDKROOT; cat .github/workflows/unit-tests-macos-pocl.yml cmake/SpirvToolsExternal.cmake host_math_funcs/CMakeLists.txt
-            git ls-files --recurse-submodules | grep -vE '\.(c|cc|cpp|cxx|hip|cu|md|rst)$'
-            git ls-files -z --recurse-submodules -- '*CMakeLists.txt' '*.cmake' | xargs -0 cat | grep -E 'option\(|CACHE|find_'; } | shasum -a 256)
-          [ "$(cat $BUILD_ROOT/stamp 2>/dev/null)" = "$STAMP" ] || rm -rf $BUILD_ROOT
-          mkdir -p $BUILD_ROOT && echo "$STAMP" > $BUILD_ROOT/stamp
+          python3 scripts/ci/reset_build.py .github/workflows/unit-tests-macos-pocl.yml "$LLVM_DIR"
           rm -f $BUILD_ROOT/*/checkpy_*.txt $BUILD_ROOT/*/Testing/Temporary/LastTest.log
 
       # =====================================================================

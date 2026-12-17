@@ -16,8 +16,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scheduler-gate:
+    name: scheduler-gate
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'CHIP-SPV/chipStar' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: ci-linux-vulkan
+    steps:
+      - run: 'true'
+
   check:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: scheduler-gate
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+          (github.event_name != 'pull_request' ||
+           github.repository != 'CHIP-SPV/chipStar' ||
+           needs.scheduler-gate.result == 'success') }}
     name: Vulkan (cupcake)
     runs-on: cupcake-vulkan
     timeout-minutes: 180
@@ -39,11 +56,7 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          STAMP=$(set -eo pipefail; { find -L $LLVM_PREFIX/bin $LLVM_PREFIX/lib -maxdepth 1 -type f -printf '%P %T@\n' | sort; cat .github/workflows/unit-tests-vulkan.yml
-            git ls-files --recurse-submodules | grep -vE '\.(c|cc|cpp|cxx|hip|cu|md|rst)$'
-            git ls-files -z --recurse-submodules -- '*CMakeLists.txt' '*.cmake' | xargs -0 cat; } | sha256sum)
-          [ "$(cat $BUILD_ROOT/stamp 2>/dev/null)" = "$STAMP" ] || rm -rf $BUILD_ROOT
-          mkdir -p $BUILD_ROOT && echo "$STAMP" > $BUILD_ROOT/stamp
+          python3 scripts/ci/reset_build.py .github/workflows/unit-tests-vulkan.yml "$LLVM_PREFIX"
           rm -rf $BUILD_ROOT/build/logs
 
       - name: Build chipStar (native Vulkan)

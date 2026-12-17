@@ -26,8 +26,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scheduler-gate:
+    name: scheduler-gate
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'CHIP-SPV/chipStar' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: ci-linux-intel-gpu
+    steps:
+      - run: 'true'
+
   chipstar-unit-tests:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: scheduler-gate
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+          (github.event_name != 'pull_request' ||
+           github.repository != 'CHIP-SPV/chipStar' ||
+           needs.scheduler-gate.result == 'success') }}
     name: chipStar unit tests (LLVM 23, native + translator)
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: ${{ inputs.math_tests && 720 || 360 }}
@@ -72,11 +89,7 @@ jobs:
           source scripts/module-env.sh
           module load oneapi/2025.0.4 llvm/23.0 level-zero/dgpu
           LLVM_DIR=$(llvm-config --prefix)
-          STAMP=$(set -eo pipefail; { find -L $LLVM_DIR/bin $LLVM_DIR/lib -maxdepth 1 -type f -printf '%P %T@\n' | sort; cat .github/workflows/unit-tests-x86-intel.yml cmake/SpirvToolsExternal.cmake host_math_funcs/CMakeLists.txt
-            git ls-files --recurse-submodules | grep -vE '\.(c|cc|cpp|cxx|hip|cu|md|rst)$'
-            git ls-files -z --recurse-submodules -- '*CMakeLists.txt' '*.cmake' | xargs -0 cat | grep -E 'option\(|CACHE|find_'; } | sha256sum)
-          [ "$(cat $BUILD_ROOT/stamp 2>/dev/null)" = "$STAMP" ] || rm -rf $BUILD_ROOT
-          mkdir -p $BUILD_ROOT && echo "$STAMP" > $BUILD_ROOT/stamp
+          python3 scripts/ci/reset_build.py .github/workflows/unit-tests-x86-intel.yml "$LLVM_DIR"
 
       - name: Sanity-check runner (page locking, OpenCL devices)
         shell: bash
