@@ -50,6 +50,10 @@ int main() {
     printf("FAIL: fill not complete after hipStreamSynchronize(0)\n");
     return 1;
   }
+  if (hipStreamDestroy(S) != hipSuccess) {
+    printf("FAIL: hipStreamDestroy\n");
+    return 1;
+  }
 
   // Phase 1: mark the null queue idle first so finish() would take its early return.
   if (hipDeviceSynchronize() != hipSuccess) {
