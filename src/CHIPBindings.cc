@@ -1565,19 +1565,11 @@ hipError_t hipGraphInstantiate(hipGraphExec_t *pGraphExec, hipGraph_t graph,
 hipError_t hipGraphInstantiateWithFlags(hipGraphExec_t *pGraphExec,
                                         hipGraph_t graph,
                                         unsigned long long flags) {
-  CHIP_TRY
-  LOCK(ApiMtx);
-  CHIPInitialize();
-
-  if (!pGraphExec)
+  // Neither accepted flag needs work: no graph alloc nodes, no node priorities.
+  if (flags & ~(unsigned long long)(hipGraphInstantiateFlagAutoFreeOnLaunch |
+                                    hipGraphInstantiateFlagUseNodePriority))
     RETURN(hipErrorInvalidValue);
-
-  if (!graph)
-    RETURN(hipErrorInvalidValue);
-
-  // flags not yet defined in HIP API.
-  UNIMPLEMENTED(hipErrorNotSupported);
-  CHIP_CATCH
+  return hipGraphInstantiate(pGraphExec, graph, nullptr, nullptr, 0);
 }
 
 hipError_t hipGraphLaunch(hipGraphExec_t graphExec, hipStream_t stream) {

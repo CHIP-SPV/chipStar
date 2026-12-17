@@ -268,7 +268,6 @@ ANY:
     Unit_hipGraphExecUpdate_Negative_TypeChange_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipGraphGetNodes_Functional_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipGraphGetRootNodes_Functional_GraphsTest1: 'All HIP graph API and stream capture tests'
-    Unit_hipGraphInstantiateWithFlags_DependencyGraph_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipGraphInstantiateWithFlags_FlagAutoFreeOnLaunch_check_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipGraphKernelNodeCopyAttributes_Attribute_Negative_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphKernelNodeCopyAttributes_Functional_GraphsTest2: 'All HIP graph API and stream capture tests'
