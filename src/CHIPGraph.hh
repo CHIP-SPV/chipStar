@@ -60,18 +60,11 @@ protected:
   std::vector<CHIPGraphNode *> Dependendants_;
   // nodes on which this node depends
   std::vector<CHIPGraphNode *> Dependencies_;
-  /**
-   * @brief Destroy the CHIPGraphNode object
-   * Hidden virtual destructor. Should only be called through derived classes.
-   */
-  virtual ~CHIPGraphNode() {
-    Dependendants_.clear();
-    Dependencies_.clear();
-  }
 
   CHIPGraphNode(hipGraphNodeType Type) : Type_(Type) {}
 
 public:
+  virtual ~CHIPGraphNode() {}
   std::string Msg; // TODO Graphs cleanup
   CHIPGraphNode(const CHIPGraphNode &Other)
       : Type_(Other.Type_), Enabled_(Other.Enabled_),
@@ -618,10 +611,22 @@ protected:
   std::vector<CHIPGraphNode *> Nodes_;
   // Map the pointers Original -> Clone
   std::map<CHIPGraphNode *, CHIPGraphNode *> CloneMap_;
+  // The hipGraph_t handle and each CHIPGraphExec built from this graph.
+  int RefCount_ = 1;
 
 public:
   CHIPGraph(const CHIPGraph &OriginalGraph);
   CHIPGraph() {}
+  CHIPGraph &operator=(const CHIPGraph &) = delete;
+  ~CHIPGraph() {
+    for (auto *Node : Nodes_)
+      delete Node;
+  }
+  void retain() { ++RefCount_; }
+  void release() {
+    if (--RefCount_ == 0)
+      delete this;
+  }
   void addNode(CHIPGraphNode *TheNode);
   void removeNode(CHIPGraphNode *TheNode);
   /**
@@ -725,9 +730,14 @@ public:
       : OriginalGraph_(Graph), /* Copy the pointer to the original graph */
         CompiledGraph_(CHIPGraph(*Graph)) /* invoke the copy constructor to make
                                              a clone of the graph */
-  {}
+  {
+    // launch() schedules the original graph's nodes.
+    OriginalGraph_->retain();
+  }
+  CHIPGraphExec(const CHIPGraphExec &) = delete;
+  CHIPGraphExec &operator=(const CHIPGraphExec &) = delete;
 
-  ~CHIPGraphExec() {}
+  ~CHIPGraphExec() { OriginalGraph_->release(); }
 
   void launch(chipstar::Queue *Queue);
 
