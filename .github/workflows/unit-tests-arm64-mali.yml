@@ -55,10 +55,11 @@ jobs:
       TREE: mali-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
       # Only the disposable container paths stay constant across builds.
       BUILD_TREE: hosted-${{ matrix.variant }}
-    # Each matrix leg publishes only its own checksum, independently of the archive.
+    # Each leg publishes its own output. A partial rerun can use an earlier
+    # build only if GitHub supplies its output and the artifact is available.
     outputs:
-      native: ${{ steps.stage.outputs.native }}
-      translator: ${{ steps.stage.outputs.translator }}
+      native: ${{ steps.publish.outputs.native }}
+      translator: ${{ steps.publish.outputs.translator }}
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +70,7 @@ jobs:
             integrated_spirv: "OFF"
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -159,7 +161,7 @@ jobs:
           scripts/cross-aarch64/ship-to-salami.sh \
             "$CROSS_WORK/cross-$BUILD_TREE" "$TREE" --stage-only "$RUNNER_TEMP/stage.tar"
           digest=$(sha256sum "$RUNNER_TEMP/stage.tar")
-          echo "${{ matrix.variant }}=${digest%% *}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
         timeout-minutes: 15
 
       # Compile tests salami drops, with the aarch64 Linux host ABI; -E: those the x86 builder cannot run.
@@ -173,10 +175,22 @@ jobs:
         timeout-minutes: 10
 
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
           name: ${{ env.TREE }}
           path: ${{ runner.temp }}/stage.tar
           if-no-files-found: error
+
+      - name: Publish the uploaded build identity
+        id: publish
+        env:
+          VARIANT: ${{ matrix.variant }}
+          SOURCE_SHA: ${{ steps.checkout.outputs.commit }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          SHA256: ${{ steps.stage.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          echo "$VARIANT=$TREE:$SOURCE_SHA:$ARTIFACT_ID:$SHA256" >> "$GITHUB_OUTPUT"
 
       # A new head with all hits can keep using the previous immutable snapshot.
       - uses: actions/cache/save@v4
@@ -195,9 +209,44 @@ jobs:
           needs.cross-compile.result == 'success' }}
     runs-on: [self-hosted, Linux, ARM64]
     permissions: {}
-    env:
-      RUN_TREE: mali-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      # Never pass an empty selector to download-artifact (downloads everything).
+      # Validate the entire pair before exposing any IDs or path components.
+      - name: Resolve the two successful cross builds
+        id: builds
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          NATIVE: ${{ needs.cross-compile.outputs.native }}
+          TRANSLATOR: ${{ needs.cross-compile.outputs.translator }}
+        run: |
+          python3 -I - <<'PY'
+          import os, re
+
+          run = os.environ["GITHUB_RUN_ID"]
+          attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+          outputs = {}
+          for variant in ("native", "translator"):
+              error = (f"::error::Missing or invalid {variant} build for this run and source. "
+                       "Choose Re-run all jobs to rebuild both Mali artifacts.")
+              fields = os.environ[variant.upper()].split(":")
+              if len(fields) != 4:
+                  raise SystemExit(error)
+              tree, sha, artifact_id, digest = fields
+              producer = re.fullmatch(rf"mali-{run}-([1-9][0-9]*)-{variant}", tree)
+              if (not producer or int(producer[1]) > attempt
+                      or not re.fullmatch("[0-9a-f]{40}", sha) or sha != os.environ["SOURCE_SHA"]
+                      or not re.fullmatch("[1-9][0-9]*", artifact_id) or artifact_id == outputs.get("native_id")
+                      or not re.fullmatch("[0-9a-f]{64}", digest)):
+                  raise SystemExit(error)
+              outputs[f"{variant}_tree"] = tree
+              outputs[f"{variant}_id"] = artifact_id
+              outputs[f"{variant}_sha256"] = digest
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for key, value in outputs.items():
+                  print(f"{key}={value}", file=out)
+          PY
+
       - name: Check salami runner and allocate download directory
         id: inbox
         run: |
@@ -208,41 +257,65 @@ jobs:
           fi
           mkdir -p "$HOME/ci-stage"
           [[ $(realpath "$HOME/ci-stage") == "$HOME/ci-stage" ]] || exit 1
-          dir=$(mktemp -d "$RUNNER_TEMP/$RUN_TREE.XXXXXXXX")
+          dir=$(mktemp -d "$RUNNER_TEMP/mali-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.XXXXXXXX")
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
+      # One immutable ID per directory, scoped to this workflow run. Flatten
+      # the action's artifact-name directory so stage.tar is directly inside.
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ env.RUN_TREE }}-native
+          artifact-ids: ${{ steps.builds.outputs.native_id }}
+          merge-multiple: true
           path: ${{ steps.inbox.outputs.dir }}/native
 
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ env.RUN_TREE }}-translator
+          artifact-ids: ${{ steps.builds.outputs.translator_id }}
+          merge-multiple: true
           path: ${{ steps.inbox.outputs.dir }}/translator
+
+      - name: Diagnose missing or expired Mali artifacts
+        if: ${{ !cancelled() && steps.inbox.outcome == 'success' }}
+        env:
+          INBOX: ${{ steps.inbox.outputs.dir }}
+        run: |
+          for variant in native translator; do
+            if [[ ! -f "$INBOX/$variant/stage.tar" ]]; then
+              echo "::error::Missing or expired $variant artifact. Choose Re-run all jobs to rebuild both Mali artifacts."
+              exit 1
+            fi
+          done
 
       - name: Verify and unpack both test trees at their compiled prefixes
         id: prepare
         env:
           INBOX: ${{ steps.inbox.outputs.dir }}
-          NATIVE_SHA256: ${{ needs.cross-compile.outputs.native }}
-          TRANSLATOR_SHA256: ${{ needs.cross-compile.outputs.translator }}
+          NATIVE_TREE: ${{ steps.builds.outputs.native_tree }}
+          TRANSLATOR_TREE: ${{ steps.builds.outputs.translator_tree }}
+          NATIVE_SHA256: ${{ steps.builds.outputs.native_sha256 }}
+          TRANSLATOR_SHA256: ${{ steps.builds.outputs.translator_sha256 }}
         run: |
           set -euo pipefail
           for variant in native translator; do
             archive="$INBOX/$variant/stage.tar"
             [[ -f "$archive" && ! -L "$archive" ]] || exit 1
             case "$variant" in
-              native)     expected=$NATIVE_SHA256; integrated=ON ;;
-              translator) expected=$TRANSLATOR_SHA256; integrated=OFF ;;
+              native)     tree=$NATIVE_TREE; expected=$NATIVE_SHA256; integrated=ON ;;
+              translator) tree=$TRANSLATOR_TREE; expected=$TRANSLATOR_SHA256; integrated=OFF ;;
             esac
             digest=$(sha256sum "$archive")
             if [[ ${digest%% *} != "$expected" ]]; then
               echo "Invalid $variant stage checksum" >&2
               exit 1
             fi
-            stage="$HOME/ci-stage/$RUN_TREE-$variant"
-            mkdir -m 700 "$stage"
+            stage="$HOME/ci-stage/$tree"
+            if ! mkdir -m 700 "$stage"; then
+              if [[ -e "$stage" || -L "$stage" ]]; then
+                echo "::error::Mali stage $stage already exists, possibly from an interrupted attempt." \
+                  "Choose Re-run all jobs to rebuild both Mali artifacts with new staging paths."
+              fi
+              exit 1
+            fi
             echo "$variant=$stage" >> "$GITHUB_OUTPUT"
             python3 -I - "$archive" "$stage" <<'PY'
           import pathlib, sys, tarfile
@@ -297,11 +370,17 @@ jobs:
         if: failure() && steps.prepare.outcome == 'success'
         env:
           INBOX: ${{ steps.inbox.outputs.dir }}
+          NATIVE: ${{ steps.prepare.outputs.native }}
+          TRANSLATOR: ${{ steps.prepare.outputs.translator }}
         run: |
           set -euo pipefail
           for variant in native translator; do
+            case "$variant" in
+              native)     stage=$NATIVE ;;
+              translator) stage=$TRANSLATOR ;;
+            esac
             rsync -rm --include='*/' --include='checkpy_*.txt' --include='LastTest.log' --exclude='*' \
-              "$HOME/ci-stage/$RUN_TREE-$variant/" "$INBOX/logs-$variant/" \
+              "$stage/" "$INBOX/logs-$variant/" \
               || echo "Could not collect all $variant logs" >&2
           done
 
