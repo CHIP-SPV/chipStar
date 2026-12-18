@@ -436,6 +436,13 @@ public:
   /// ze_events while GPU operations on this queue still reference them.
   std::vector<std::shared_ptr<chipstar::Event>> PendingCrossQueueDeps_;
 
+  bool sharesInOrderList(chipstar::Queue *Other) override {
+    auto *O = dynamic_cast<CHIPQueueLevel0 *>(Other);
+    return O && O->ZeCmdListImm_ == ZeCmdListImm_ &&
+           O->ZeCmdListImmCopy_ == ZeCmdListImmCopy_ &&
+           ZeCmdListImmCopy_ == ZeCmdListImm_;
+  }
+
   // this returns whether or not a queue is empty.
   // if the per-queue atomic tracking isEmpty is true, return
   // true since it is only true at initial state or after we've confirmed via L0 call.
@@ -450,6 +457,9 @@ public:
   // if we get the lock, check if it's really busy with zeCommandListHostSynchronize.
   // if it's true (not busy), update IsEmptyQueue_ and return true. else, return false.
   bool isEmptyQueue() override {
+    // The app may have appended work chipStar never saw; ask Level Zero.
+    if (NativeHandlesEscaped_)
+      return zeCommandListHostSynchronize(ZeCmdListImm_, 0) == ZE_RESULT_SUCCESS;
 #ifdef CHIP_LZ_API_QUERY_QUEUE_EMPTY
     // Fast path: an idle queue (IsEmptyQueue_ == true) is definitively empty,
     // so return without a Level Zero round-trip. This keeps a null-stream launch
