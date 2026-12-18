@@ -1019,6 +1019,19 @@ CHIPQueueLevel0::~CHIPQueueLevel0() {
     zeEventPoolDestroy(QueryEventPool_);
   }
 
+  // Queued commands may still wait on these markers.
+  if (!PendingCrossQueueDeps_.empty()) {
+    LOCK(OrphanedDeps_->Mtx);
+    // Never block here: finish() holds this mutex for a whole GPU wait.
+    std::unique_lock<std::mutex> ListLock(*CmdListMtx_, std::try_to_lock);
+    if (ListLock.owns_lock() && ChipCtxLz_->ownsZeContext &&
+        zeCommandListHostSynchronize(ZeCmdListImm_, 0) == ZE_RESULT_SUCCESS)
+      OrphanedDeps_->Events.clear();
+    else
+      std::move(PendingCrossQueueDeps_.begin(), PendingCrossQueueDeps_.end(),
+                std::back_inserter(OrphanedDeps_->Events));
+  }
+
   // The immediate CL is shared across all streams that map to the same hardware
   // queue. It is owned by CHIPDeviceLevel0::SharedImmCLs_ and must not be
   // destroyed per-stream.
@@ -1364,8 +1377,8 @@ void CHIPQueueLevel0::initializeCmdListImm() {
   // different immediate CL handles on Intel Arc (driver dispatches each CL to
   // the hardware command processor independently, whereas consecutive appends
   // to the same CL handle are batched and take ~0.013ms each).
-  ZeCmdListImm_ = ChipDevLz_->getOrCreateSharedImmCL(ZeCtx_, QueueDescriptor_,
-                                                      CmdListMtx_);
+  ZeCmdListImm_ = ChipDevLz_->getOrCreateSharedImmCL(
+      ZeCtx_, QueueDescriptor_, CmdListMtx_, OrphanedDeps_);
 
   // TODO: Using separate copy command lists requires fixing inter-queue
   // synchronization. For now, always reuse the compute command list.
@@ -1497,7 +1510,8 @@ ze_command_queue_desc_t CHIPDeviceLevel0::getNextCopyQueueDesc(int Priority) {
 
 ze_command_list_handle_t CHIPDeviceLevel0::getOrCreateSharedImmCL(
     ze_context_handle_t ZeCtx, const ze_command_queue_desc_t &QDesc,
-    std::shared_ptr<std::mutex> &OutMtx) {
+    std::shared_ptr<std::mutex> &OutMtx,
+    std::shared_ptr<OrphanedMarkers> &OutDeps) {
   // Key encodes both ordinal and index so streams on different hardware queues
   // (multi-queue devices) each get their own shared CL.
   uint64_t Key = ((uint64_t)QDesc.ordinal << 32) | (uint64_t)QDesc.index;
@@ -1505,10 +1519,12 @@ ze_command_list_handle_t CHIPDeviceLevel0::getOrCreateSharedImmCL(
   auto &Entry = SharedImmCLs_[Key];
   if (!Entry.Handle) {
     Entry.Mutex = std::make_shared<std::mutex>();
+    Entry.OrphanedDeps = std::make_shared<OrphanedMarkers>();
     zeStatus = zeCommandListCreateImmediate(ZeCtx, ZeDev_, &QDesc, &Entry.Handle);
     CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeCommandListCreateImmediate);
   }
   OutMtx = Entry.Mutex;
+  OutDeps = Entry.OrphanedDeps;
   return Entry.Handle;
 }
 
@@ -2154,6 +2170,10 @@ void CHIPQueueLevel0::finish() {
   // All GPU work on this queue has completed. Release cross-queue dependency
   // marker events so their ze_events can be recycled by the event pool.
   PendingCrossQueueDeps_.clear();
+  {
+    LOCK(OrphanedDeps_->Mtx);
+    OrphanedDeps_->Events.clear();
+  }
   IsEmptyQueue_.store(true);
   CmdListInitialized_.store(true);
   return;
@@ -2614,9 +2634,9 @@ CHIPContextLevel0::~CHIPContextLevel0() {
   // Queues hold shared_ptr<Event> in PendingCrossQueueDeps_ whose custom
   // deleter (LZEventPool::returnEvent) pushes the raw event back onto the
   // owning pool. At shutdown finish() may be skipped or throw before clearing
-  // those refs, so they are released only when ~CHIPQueueLevel0 destroys its
-  // event vector. If the pools were freed first, returnEvent would push onto
-  // freed memory, corrupting the heap (issue #1311).
+  // those refs, so they are released only when the queues and the device's
+  // OrphanedMarkers are destroyed. If the pools were freed first, returnEvent
+  // would push onto freed memory, corrupting the heap (issue #1311).
   delete static_cast<CHIPDeviceLevel0 *>(ChipDevice_);
 
   // Now that all queues are gone and have returned their events, the pools
