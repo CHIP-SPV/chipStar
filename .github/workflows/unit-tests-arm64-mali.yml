@@ -77,14 +77,17 @@ jobs:
           submodules: 'recursive'
           persist-credentials: false
 
-      - name: Download pinned cross image
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: '49746134607'
-          name: mali-toolchain-76e6e35814ca
-          path: ${{ runner.temp }}/toolchain
+      # Newest unexpired copy from this repository; mali-toolchain-keepalive.yml renews it, IMAGE_SHA256 pins the bytes.
+      - name: Download cross image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: mali-toolchain-76e6e35814ca
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq \
+            '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .workflow_run.id')
+          [[ $run =~ ^[0-9]+$ ]] || { echo "::error::No unexpired $NAME artifact in this repository" >&2; exit 1; }
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$NAME" -D "$RUNNER_TEMP/toolchain"
 
       - name: Verify and load cross image
         env:
