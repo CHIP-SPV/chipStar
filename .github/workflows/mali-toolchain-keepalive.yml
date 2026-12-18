@@ -1,0 +1,46 @@
+name: Mali toolchain keepalive
+
+# unit-tests-arm64-mali.yml downloads the newest copy of its cross image artifact; re-upload it before it expires.
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  reupload:
+    if: github.repository == 'CHIP-SPV/chipStar'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/workflows/unit-tests-arm64-mali.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download and verify the newest copy
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          wf=.github/workflows/unit-tests-arm64-mali.yml
+          name=$(grep -oE 'mali-toolchain-[0-9a-f]{12}' "$wf" | sort -u)
+          sha=$(grep -oE 'IMAGE_SHA256: [0-9a-f]{64}' "$wf" | cut -d' ' -f2)
+          [[ $name =~ ^mali-toolchain-[0-9a-f]{12}$ && $sha =~ ^[0-9a-f]{64}$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" --jq \
+            '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .workflow_run.id')
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "$RUNNER_TEMP/toolchain"
+          echo "$sha  $RUNNER_TEMP/toolchain/image.tar.zst" | sha256sum --check -
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.image.outputs.name }}
+          path: ${{ runner.temp }}/toolchain/image.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
