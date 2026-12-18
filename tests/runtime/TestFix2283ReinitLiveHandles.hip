@@ -6,7 +6,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <string>
 #include <vector>
 
 // Weak so this also links on a build without the OpenCL backend.
@@ -54,10 +53,8 @@ int main() {
         "reinit with a live graph exec");
   CHECK(hipGraphExecDestroy(Exec) == hipSuccess, "hipGraphExecDestroy");
 
-  std::string Path = __FILE__;
-  Path = Path.substr(0, Path.rfind('/') + 1) + "inputs/Module.bin";
   hipModule_t Module;
-  CHECK(hipModuleLoad(&Module, Path.c_str()) == hipSuccess, "hipModuleLoad");
+  CHECK(hipModuleLoad(&Module, "Module.bin") == hipSuccess, "hipModuleLoad");
   CHECK(hipInitFromNativeHandles(&H[1], 4) == hipErrorIllegalState,
         "reinit with a live module");
   hipFunction_t Fn;
