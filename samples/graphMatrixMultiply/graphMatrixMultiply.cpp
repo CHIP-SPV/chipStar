@@ -54,7 +54,8 @@ void verifyResults(float *cpuRes, float *gpuRes) {
       float cpu = cpuRes[i * WIDTH + j];
       float gpu = gpuRes[i * WIDTH + j];
       float diff = std::fabs(gpu - cpu);
-      if (diff > std::max(std::fabs(cpu), std::fabs(gpu)) * eps) {
+      if (!std::isfinite(gpu) ||
+          diff > std::max(std::fabs(cpu), std::fabs(gpu)) * eps) {
         errors++;
         // if (errors < 10)
         //   std::cout << "E[" << i << "][" << j << "]: M1 "
@@ -67,6 +68,7 @@ void verifyResults(float *cpuRes, float *gpuRes) {
 
   if (errors != 0) {
     std::cout << "Verification FAILED: " << errors << "  errors\n";
+    exit(EXIT_FAILURE);
   } else {
     std::cout << "Verification PASSED!\n";
   }
