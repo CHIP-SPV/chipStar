@@ -418,7 +418,6 @@ ANY:
     Unit_hipEventElapsedTime_NullCheck_EventTest: 'Timeout'
     Unit_hipEvent_EventTest: 'Timeout'
     Unit_hipEventIpc_EventTest: 'Timeout'
-    Unit_hipEventQuery_DifferentDevice_EventTest: 'Timeout'
     Unit_hipEventRecord_Negative_EventTest: 'Timeout'
     Unit_hipFuncSetCacheConfig_Positive_Basic_ExecutionControlTest: 'Timeout'
     Unit_hipGetLastError_with_hipMemsetAsync_ErrorHandlingTest: 'Timeout'
@@ -807,7 +806,6 @@ chipstar-rusticl: # AMD Radeon Pro W6400 via rusticl/radeonsi (self-hosted runne
   OPENCL_CPU:
   OPENCL_GPU:
     Unit_hipStreamAddCallback_WithDefaultStream: 'timeout'
-    Unit_hipEventQuery_DifferentDevice_EventTest: 'Timeout'
     syncthreadsExitedThreads: 'Timeout'
   OPENCL_POCL:
 'x1921.*b0n0': # sunspot
