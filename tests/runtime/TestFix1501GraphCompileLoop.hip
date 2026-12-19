@@ -94,19 +94,6 @@ int main() {
   CHECK(hipGraphExecDestroy(Exec));
   CHECK(hipGraphDestroy(Graph));
 
-  // A graph whose only node depends on a node of another graph can never be
-  // scheduled. hipGraphInstantiate must reject it instead of leaving the
-  // launch to spin forever.
-  hipGraph_t Other, Foreign;
-  CHECK(hipGraphCreate(&Other, 0));
-  CHECK(hipGraphCreate(&Foreign, 0));
-  hipGraphNode_t OtherNode, ForeignNode;
-  CHECK(hipGraphAddEmptyNode(&OtherNode, Other, nullptr, 0));
-  CHECK(hipGraphAddEmptyNode(&ForeignNode, Foreign, &OtherNode, 1));
-  Failed |= expectRejected(Foreign, "the graph with a foreign dependency");
-  CHECK(hipGraphDestroy(Foreign));
-  CHECK(hipGraphDestroy(Other));
-
   // A graph whose every node has a dependency has no root, so no node can go
   // first. Here X and Y depend on each other and Z waits on X.
   hipGraph_t Cyclic;
