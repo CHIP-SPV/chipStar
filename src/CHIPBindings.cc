@@ -1899,6 +1899,21 @@ hipError_t hipGraphExecMemcpyNodeSetParams(hipGraphExec_t hGraphExec,
   CHIP_CATCH
 }
 
+// True if Ptr is in a tracked allocation that Count bytes would overrun.
+static bool overrunsAllocation(const void *Ptr, size_t Count) {
+  for (auto *Dev : Backend->getDevices())
+    if (auto *Info = Dev->AllocTracker->getAllocInfo(Ptr)) {
+      auto P = reinterpret_cast<uintptr_t>(Ptr);
+      for (void *Base : {Info->DevPtr, Info->HostPtr}) {
+        auto B = reinterpret_cast<uintptr_t>(Base);
+        if (B && P >= B && P - B < Info->Size)
+          return Count > Info->Size - (P - B);
+      }
+      return false;
+    }
+  return false;
+}
+
 hipError_t hipGraphAddMemcpyNode1D(hipGraphNode_t *pGraphNode, hipGraph_t graph,
                                    const hipGraphNode_t *pDependencies,
                                    size_t numDependencies, void *dst,
@@ -1923,9 +1938,7 @@ hipError_t hipGraphAddMemcpyNode1D(hipGraphNode_t *pGraphNode, hipGraph_t graph,
   if (!src)
     RETURN(hipErrorInvalidValue);
 
-  constexpr size_t Nbytes = 1024 * sizeof(int);
-
-  if (count > Nbytes)
+  if (overrunsAllocation(dst, count) || overrunsAllocation(src, count))
     RETURN(hipErrorInvalidValue);
 
   CHIPGraphNodeMemcpy *Node = new CHIPGraphNodeMemcpy(dst, src, count, kind);
@@ -1976,9 +1989,7 @@ hipError_t hipGraphExecMemcpyNodeSetParams1D(hipGraphExec_t hGraphExec,
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  constexpr size_t Nbytes = 1024 * sizeof(int);
-
-  if (count > Nbytes)
+  if (overrunsAllocation(dst, count) || overrunsAllocation(src, count))
     RETURN(hipErrorInvalidValue);
 
   if (kind != hipMemcpyHostToHost && kind != hipMemcpyHostToDevice &&
