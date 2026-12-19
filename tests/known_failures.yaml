@@ -1501,3 +1501,6 @@ pastrami: # macOS on Apple silicon, PoCL 7.2
     Unit_Device_y1_Accuracy_Limited_Positive_MathsTest: 'double Bessel j0/j1/jn/y0/y1/yn return NaN for large arguments, native_rsqrt is float only (#1814)'
     Unit_Device_yn_Accuracy_Limited_Positive_MathsTest: 'double Bessel j0/j1/jn/y0/y1/yn return NaN for large arguments, native_rsqrt is float only (#1814)'
   OPENCL_POCL:
+'^salami$': # Mali-G52 (ODROID-N2Plus, kbase r40p0), OpenCL; cross-built, so cross-chipstar.sh sets CHIP_KNOWN_FAILURES_HOST
+  OPENCL_GPU:
+    syncthreadsExitedThreads: 'Exited threads calling __syncthreads: INSTR_BARRIER_FAULT, after which kbase can deadlock and wedge the board (#2179)'
