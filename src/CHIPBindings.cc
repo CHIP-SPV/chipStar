@@ -77,7 +77,7 @@
 /// True if Graph is non-null and every entry is a distinct node of it.
 static bool validDependencies(hipGraph_t Graph, const hipGraphNode_t *Deps,
                               size_t Num) {
-  if (!Graph || (Num && !Deps))
+  if (!Graph || (Num && !Deps) || Num > GRAPH(Graph)->getNodes().size())
     return false;
   for (size_t i = 0; i < Num; i++)
     if (!GRAPH(Graph)->findNode(NODE(Deps[i])) ||
