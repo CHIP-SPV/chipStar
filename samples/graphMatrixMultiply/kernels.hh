@@ -176,6 +176,9 @@ float matrixMultiplyGraphBasic(float *gpuMatrix1, float *gpuMatrix2,
   err = hipGraphLaunch(instance, 0);
   ERR_CHECK;
 
+  err = hipStreamSynchronize(0);
+  ERR_CHECK;
+
   auto timeGPU2 = std::chrono::high_resolution_clock::now();
   std::chrono::duration<float, std::milli> gpu_fp_ms = timeGPU2 - timeGPU1;
   free(kernelNodes);
