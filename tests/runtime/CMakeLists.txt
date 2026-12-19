@@ -132,6 +132,8 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestDeviceVirtualDispatch.hip TestFix1691SharedAddrLocalInit.hip
     TestSubwordAtomics.hip TestAlignAttrRuntime.hip
     TestNegativeHasNoIGBAs2.hip TestFixRuntimeWarpSize.hip)
+  # Vulkan stays at compute capability 2.0: no texture objects.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2692ComputeCapability.hip)
 endif()
 # The interposers rely on ELF symbol interposition, so native Vulkan on ELF only.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV OR APPLE)
