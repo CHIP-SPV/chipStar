@@ -303,6 +303,14 @@ static bool spillKernelArgs(Function *F) {
     if (NewArg->hasByValAttr())
       NewArg->removeAttr(Attribute::ByVal);
 
+    // The host aligns spill slots to 32 (CHIPBackend.cc).
+    const Align SpillSlotAlign(32);
+    if (NewArg->getParamAlign() && *NewArg->getParamAlign() > SpillSlotAlign) {
+      NewArg->removeAttr(Attribute::Alignment);
+      NewArg->addAttr(
+          Attribute::getWithAlignment(F->getContext(), SpillSlotAlign));
+    }
+
     // TODO: optimization. Skip local copy emission if a byval argument is never
     //       modified (has readonly attribute).
 
@@ -312,7 +320,7 @@ static bool spillKernelArgs(Function *F) {
     auto *AllocaTy = OrigArg.hasByValAttr() ? OrigArg.getParamByValType()
                                             : OrigArg.getType();
 #endif
-    auto SrcAlign = DL.getABITypeAlign(AllocaTy);
+    auto SrcAlign = std::min(DL.getABITypeAlign(AllocaTy), SpillSlotAlign);
     auto *LocalCopy = createEntryAlloca(B, AllocaTy);
     auto ParamAlign = F->getParamAlign(OrigArg.getArgNo()).valueOrOne();
     LocalCopy->setAlignment(std::max(LocalCopy->getAlign(), ParamAlign));
@@ -325,8 +333,8 @@ static bool spillKernelArgs(Function *F) {
 #endif
     assert(AllocSizeInBits % 8u == 0);
     size_t AllocSize = AllocSizeInBits / 8u;
-    B.CreateMemCpy(LocalCopy, LocalCopy->getAlign(), NewArg, SrcAlign,
-                   AllocSize);
+    B.CreateMemCpy(LocalCopy, std::min(LocalCopy->getAlign(), SpillSlotAlign),
+                   NewArg, SrcAlign, AllocSize);
     CallArgs.push_back(LocalCopy);
   }
 
