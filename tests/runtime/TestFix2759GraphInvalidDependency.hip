@@ -9,8 +9,9 @@ int main() {
       hipGraphCreate(&other, 0) != hipSuccess)
     return 1;
 
-  hipGraphNode_t a, f, n;
+  hipGraphNode_t a, b, f, n;
   if (hipGraphAddEmptyNode(&a, g, nullptr, 0) != hipSuccess ||
+      hipGraphAddEmptyNode(&b, g, nullptr, 0) != hipSuccess ||
       hipGraphAddEmptyNode(&f, other, nullptr, 0) != hipSuccess)
     return 2;
 
