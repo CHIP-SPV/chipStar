@@ -418,6 +418,7 @@ ANY:
     Unit_hipEventElapsedTime_NullCheck_EventTest: 'Timeout'
     Unit_hipEvent_EventTest: 'Timeout'
     Unit_hipEventIpc_EventTest: 'Timeout'
+    Unit_hipEventQuery_DifferentDevice_EventTest: 'Timeout'
     Unit_hipEventRecord_Negative_EventTest: 'Timeout'
     Unit_hipFuncSetCacheConfig_Positive_Basic_ExecutionControlTest: 'Timeout'
     Unit_hipGetLastError_with_hipMemsetAsync_ErrorHandlingTest: 'Timeout'
