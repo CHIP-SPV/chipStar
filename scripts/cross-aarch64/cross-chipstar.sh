@@ -92,7 +92,7 @@ if [[ ${MALI_CACHE:-} == true ]]; then
 fi
 # Reused build dir: the stamp above wipes it when a fresh configure is needed.
 rm -rf "$WORK_DIR/stage"
-cmake -S "$SRC" -B "$CROSS" -G Ninja \
+CHIP_KNOWN_FAILURES_HOST=salami cmake -S "$SRC" -B "$CROSS" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$HERE/chipstar-aarch64-toolchain.cmake" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$STAGE_PREFIX" \
