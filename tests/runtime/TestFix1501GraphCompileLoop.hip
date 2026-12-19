@@ -1,7 +1,6 @@
 // Reproduces: CHIPGraphExec::compile() spins forever, growing its execution
-// queue, when no schedule pass can place a node (the only node of a graph
-// depends on a node of another graph, or the graph has a cycle and thus no
-// root), and pruneGraph_() removes the redundant edges of the caller's graph
+// queue, when no schedule pass can place a node (the graph has a cycle and thus
+// no root), and pruneGraph_() removes the redundant edges of the caller's graph
 // on every hipGraphLaunch, so hipGraphGetEdges under reports after a launch.
 #include <hip/hip_runtime_api.h>
 #include <csignal>
