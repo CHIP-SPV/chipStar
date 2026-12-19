@@ -71,6 +71,8 @@ float matrixMultiplyBasic(float *gpuMatrix1, float *gpuMatrix2, float *Matrix1,
         dim3(WIDTH / THREADS_PER_BLOCK, WIDTH / THREADS_PER_BLOCK),
         dim3(THREADS_PER_BLOCK, THREADS_PER_BLOCK), 0, 0, gpuMatrix1,
         gpuMatrix2, gpuMultiplyMatrix, WIDTH, WIDTH, WIDTH);
+    err = hipGetLastError();
+    ERR_CHECK;
     err = hipEventRecord(events[i * 2 + 1], NULL);
     ERR_CHECK;
   }
