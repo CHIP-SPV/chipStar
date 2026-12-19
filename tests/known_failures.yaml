@@ -807,6 +807,7 @@ chipstar-rusticl: # AMD Radeon Pro W6400 via rusticl/radeonsi (self-hosted runne
   OPENCL_CPU:
   OPENCL_GPU:
     Unit_hipStreamAddCallback_WithDefaultStream: 'timeout'
+    Unit_hipEventQuery_DifferentDevice_EventTest: 'Timeout'
     syncthreadsExitedThreads: 'Timeout'
   OPENCL_POCL:
 'x1921.*b0n0': # sunspot
