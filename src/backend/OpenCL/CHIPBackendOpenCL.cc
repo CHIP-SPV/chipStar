@@ -334,7 +334,10 @@ struct KernelEventCallbackData {
 static void CL_CALLBACK kernelEventCallback(cl_event Event,
                                             cl_int CommandExecStatus,
                                             void *UserData) {
-  delete static_cast<KernelEventCallbackData *>(UserData);
+  // Exit waits for a callback already running; a later one leaks.
+  ApiCall InFlight;
+  if (!ChipExiting)
+    delete static_cast<KernelEventCallbackData *>(UserData);
 }
 
 // CHIPCallbackDataLevel0
