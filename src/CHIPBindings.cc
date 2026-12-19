@@ -74,6 +74,18 @@
 #define DECONST_NODES(x)                                                       \
   reinterpret_cast<CHIPGraphNode **>(const_cast<hipGraphNode_t *>(x))
 
+/// True if Graph is non-null and every entry is a distinct node of it.
+static bool validDependencies(hipGraph_t Graph, const hipGraphNode_t *Deps,
+                              size_t Num) {
+  if (!Graph || (Num && !Deps))
+    return false;
+  for (size_t i = 0; i < Num; i++)
+    if (!GRAPH(Graph)->findNode(NODE(Deps[i])) ||
+        std::find(Deps, Deps + i, Deps[i]) != Deps + i)
+      return false;
+  return true;
+}
+
 /// Check 'Kind' is valid for the target device. Throw an exception if not.
 static void checkMemcpyKind(chipstar::Device &Dev, hipMemcpyKind Kind) {
   if (Kind == hipMemcpyDefault && !Dev.canInferMemcpyDirection())
@@ -1745,6 +1757,8 @@ hipError_t hipGraphAddKernelNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
   if (!pNodeParams->kernelParams)
     RETURN(hipErrorInvalidValue);
 
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeKernel *Node = new CHIPGraphNodeKernel{pNodeParams};
   Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
   *pGraphNode = Node;
@@ -1848,6 +1862,8 @@ hipError_t hipGraphAddMemcpyNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
         "Passing different element size for hipMemcpy3DParms::srcArray and "
         "hipMemcpy3DParms::dstArray",
         hipErrorInvalidValue);
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeMemcpy *Node = new CHIPGraphNodeMemcpy(pCopyParams);
   Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
   *pGraphNode = Node;
@@ -1928,6 +1944,8 @@ hipError_t hipGraphAddMemcpyNode1D(hipGraphNode_t *pGraphNode, hipGraph_t graph,
   if (count > Nbytes)
     RETURN(hipErrorInvalidValue);
 
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeMemcpy *Node = new CHIPGraphNodeMemcpy(dst, src, count, kind);
   *pGraphNode = Node;
   Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
@@ -2013,6 +2031,8 @@ hipError_t hipGraphAddMemcpyNodeFromSymbol(hipGraphNode_t *pGraphNode,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeMemcpyFromSymbol *Node =
       new CHIPGraphNodeMemcpyFromSymbol(dst, symbol, count, offset, kind);
   *pGraphNode = Node;
@@ -2059,6 +2079,8 @@ hipError_t hipGraphAddMemcpyNodeToSymbol(hipGraphNode_t *pGraphNode,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeMemcpyToSymbol *Node = new CHIPGraphNodeMemcpyToSymbol(
       const_cast<void *>(src), symbol, count, offset, kind);
   *pGraphNode = Node;
@@ -2126,6 +2148,8 @@ hipError_t hipGraphAddMemsetNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
   if (pMemsetParams->height <= 0)
     RETURN(hipErrorInvalidValue);
 
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeMemset *Node = new CHIPGraphNodeMemset(pMemsetParams);
   Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
   GRAPH(graph)->addNode(Node);
@@ -2197,6 +2221,8 @@ hipError_t hipGraphAddHostNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
   if (!pNodeParams->fn)
     RETURN(hipErrorInvalidValue);
 
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeHost *Node = new CHIPGraphNodeHost(pNodeParams);
   Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
   GRAPH(graph)->addNode(Node);
@@ -2286,6 +2312,8 @@ hipError_t hipGraphAddChildGraphNode(hipGraphNode_t *pGraphNode,
   if (!pDependencies && numDependencies != 0)
     RETURN(hipErrorInvalidValue);
 
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeGraph *Node = new CHIPGraphNodeGraph(GRAPH(childGraph));
 
   if (!Node)
@@ -2360,6 +2388,8 @@ hipError_t hipGraphAddEmptyNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
     RETURN(hipErrorInvalidValue);
   if (!graph)
     RETURN(hipErrorInvalidValue);
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeEmpty *Node = new CHIPGraphNodeEmpty();
   Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
   *pGraphNode = Node;
@@ -2389,6 +2419,8 @@ hipError_t hipGraphAddEventRecordNode(hipGraphNode_t *pGraphNode,
   if (!event)
     RETURN(hipErrorInvalidValue);
 
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeEventRecord *Node =
       new CHIPGraphNodeEventRecord(static_cast<chipstar::Event *>(event));
   Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
@@ -2498,6 +2530,8 @@ hipError_t hipGraphAddEventWaitNode(hipGraphNode_t *pGraphNode,
   if (!event)
     RETURN(hipErrorInvalidValue);
 
+  if (!validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
   CHIPGraphNodeWaitEvent *Node =
       new CHIPGraphNodeWaitEvent(static_cast<chipstar::Event *>(event));
   *pGraphNode = Node;
