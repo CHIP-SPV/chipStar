@@ -27,6 +27,7 @@
 #include <random>
 #include <functional>
 #include <cassert>
+#include <algorithm>
 
 #include <cmath>
 #include <cfloat>
@@ -149,6 +150,14 @@ int main(int argc, char **argv) {
   std::cout << "GPU real time taken(ms): " << tMatrixMultiplyBasic << "\n";
   // verify the results
   verifyResults(cpuMultiplyMatrix, MultiplyMatrix);
+
+  std::fill(MultiplyMatrix, MultiplyMatrix + NUM, 0.0f);
+  err = hipMemset(gpuMultiplyMatrix, 0, NUM * sizeof(float));
+  ERR_CHECK;
+  err = hipMemset(gpuMatrix1, 0, NUM * sizeof(float));
+  ERR_CHECK;
+  err = hipMemset(gpuMatrix2, 0, NUM * sizeof(float));
+  ERR_CHECK;
 
   std::cout << "\nRunning " << ITERS
             << " iterations of graph basic matrix multiply\n";
