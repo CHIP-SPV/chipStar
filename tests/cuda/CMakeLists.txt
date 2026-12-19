@@ -85,6 +85,13 @@ set_tests_properties(cucc-accidental-nvidia-header-inclusion PROPERTIES
 add_compile_test(NAME cucc-include-cuda-runtime-twice
   COMPILE_OPTIONS "-E include-twice.cu -o /dev/null")
 
+# cudaCreateChannelDesc<T>() reports bits; the test needs a device.
+add_test(NAME TestFix2693CreateChannelDesc
+  COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc TestFix2693CreateChannelDesc.cu -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix2693CreateChannelDesc && ${CMAKE_CURRENT_BINARY_DIR}/TestFix2693CreateChannelDesc"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+set_tests_properties(TestFix2693CreateChannelDesc PROPERTIES
+  SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST")
+
 # Match nvcc's -x behavior. It applies globally unlike in other compilers.
 # DISABLED: hipcc does not currently process '-x hip cuda-inside.cpp
 #           cuda-inside.c' line correctly.
