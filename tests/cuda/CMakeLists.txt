@@ -39,6 +39,14 @@ add_legacy_compile_test(NAME activemask SOURCES activemask.cu
 set_tests_properties(activemask PROPERTIES
   PASS_REGULAR_EXPRESSION "error: '__activemask' is unavailable: unsupported in chipStar")
 
+add_compile_test(NAME TestFix2634SyncwarpMask
+  COMPILE_OPTIONS "-fsyntax-only -c syncwarp-mask.cu")
+
+add_compile_test(NAME TestFix2634SyncwarpPartialMask
+  COMPILE_OPTIONS "-fsyntax-only -c -DPARTIAL_MASK syncwarp-mask.cu")
+set_tests_properties(TestFix2634SyncwarpPartialMask PROPERTIES
+  PASS_REGULAR_EXPRESSION "error: __syncwarp: only a full warp mask is supported in chipStar")
+
 add_compile_test(NAME cucc-hello COMPILE_OPTIONS "hello.cu -o /dev/null")
 
 # nvcc allows and ignores '-std=c++##' for C inputs.
