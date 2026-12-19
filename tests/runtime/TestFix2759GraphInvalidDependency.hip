@@ -30,18 +30,15 @@ int main() {
   if (hipGraphAddEmptyNode(&n, g, bogus, 1) != hipErrorInvalidValue)
     return 6;
 
-  void *buf;
-  if (hipMalloc(&buf, 64) != hipSuccess)
+  char src[64] = {}, dst[64] = {};
+  if (hipGraphAddMemcpyNode1D(&n, g, foreign, 1, dst, src, sizeof(src),
+                              hipMemcpyHostToHost) != hipErrorInvalidValue)
     return 7;
-  if (hipGraphAddMemcpyNode1D(&n, g, foreign, 1, buf, buf, 64,
-                              hipMemcpyDeviceToDevice) != hipErrorInvalidValue)
-    return 8;
 
   hipGraphNode_t ok[] = {a};
   if (hipGraphAddEmptyNode(&n, g, ok, 1) != hipSuccess)
-    return 9;
+    return 8;
 
-  (void)hipFree(buf);
   std::cout << "PASSED\n";
   return 0;
 }
