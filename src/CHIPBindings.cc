@@ -1273,6 +1273,10 @@ hipError_t hipGraphAddDependencies(hipGraph_t graph, const hipGraphNode_t *from,
     CHIPGraphNode *FromNode = GRAPH(graph)->findNode(NODE(from[i]));
     if (!FromNode)
       RETURN(hipErrorInvalidValue);
+    auto Deps = ToNode->getDependencies();
+    if (FromNode == ToNode ||
+        std::find(Deps.begin(), Deps.end(), FromNode) != Deps.end())
+      RETURN(hipErrorInvalidValue);
     ToNode->addDependency(FromNode);
   }
   RETURN(hipSuccess);
