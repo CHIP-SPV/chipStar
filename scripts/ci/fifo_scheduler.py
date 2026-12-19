@@ -3,6 +3,7 @@
 
 Runs as a systemd service with the GitHub App credentials in
 $CREDENTIALS_DIRECTORY/app.json. State is read from GitHub on every poll.
+--pause MACHINE and --unpause MACHINE (run as root) stop and restart new jobs on one machine.
 """
 
 import argparse
@@ -85,6 +86,7 @@ LLVM_GROUPS = {  # matrix placeholder name -> expanded job names; all run on mea
     },
 }
 MACHINES = sorted({m for _, m in WORKFLOWS.values()})
+PAUSE_FILE = "/var/lib/ci-dispatcher/paused"  # machines that get no new jobs
 
 token = {"value": None, "time": 0.0}
 rate = {"remaining": "?"}  # last X-RateLimit-Remaining seen
@@ -96,6 +98,7 @@ tracked = {}  # head sha -> {"id": check id, "shown": (status, title, summary)}
 budget = [0]  # check API calls left in this poll
 pending = set()  # open PR heads whose old Check is not looked up yet
 first = [True]  # no poll has completed yet in this process
+held = [set()]  # paused machines as last logged
 wake = threading.Event()
 
 
@@ -435,8 +438,22 @@ def wanted(run, prs):
     )
 
 
+def paused():
+    try:
+        with open(PAUSE_FILE) as f:
+            return set(f.read().split())
+    except FileNotFoundError:
+        return set()
+
+
 def poll(dry):
     why, active = busy_machines()
+    now = paused()
+    if now != held[0]:
+        print(f"paused machines: {sorted(now)}", flush=True)
+        held[0] = now
+    for m in now:
+        why.setdefault(m, "paused")
     for rid in [k for k, t in failed.items() if time.time() - t >= RETRY_SECONDS]:
         del failed[rid]
     prs = {}  # head sha -> open, non-draft PR from this repository
@@ -573,7 +590,21 @@ def main():
         action="store_true",
         help="poll once, approve nothing, report what would be approved, and exit",
     )
+    ap.add_argument(
+        "--pause", metavar="MACHINE", choices=MACHINES, help="give MACHINE no new jobs; running jobs finish"
+    )
+    ap.add_argument(
+        "--unpause", metavar="MACHINE", choices=MACHINES, help="let MACHINE take new jobs again"
+    )
     args = ap.parse_args()
+    if args.pause or args.unpause:
+        now = (paused() | {args.pause}) - {args.unpause, None}
+        with open(PAUSE_FILE + ".new", "w") as f:
+            f.write("".join(m + "\n" for m in sorted(now)))
+        os.chmod(PAUSE_FILE + ".new", 0o644)
+        os.replace(PAUSE_FILE + ".new", PAUSE_FILE)
+        print(f"paused machines: {sorted(now)}")
+        return
     if not args.dry_run:
         server = HTTPServer(("127.0.0.1", PORT), Hook)
         threading.Thread(target=server.serve_forever, daemon=True).start()
