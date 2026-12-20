@@ -72,7 +72,6 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           submodules: 'recursive'
           persist-credentials: false
@@ -124,7 +123,7 @@ jobs:
         if: github.event_name == 'pull_request'
         with:
           path: ${{ runner.temp }}/mali-objects
-          key: ${{ env.CACHE_PREFIX }}${{ github.event.pull_request.head.sha }}
+          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}
           restore-keys: ${{ env.CACHE_PREFIX }}
 
       - name: Cross-compile chipStar + tests (${{ matrix.variant }})
@@ -202,7 +201,7 @@ jobs:
           steps.compile.outputs.changed == 'true'
         with:
           path: ${{ runner.temp }}/mali-objects
-          key: ${{ env.CACHE_PREFIX }}${{ github.event.pull_request.head.sha }}
+          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}
 
   mali:
     name: Mali GPU on salami
@@ -218,7 +217,7 @@ jobs:
       - name: Resolve the two successful cross builds
         id: builds
         env:
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_SHA: ${{ github.sha }}
           NATIVE: ${{ needs.cross-compile.outputs.native }}
           TRANSLATOR: ${{ needs.cross-compile.outputs.translator }}
         run: |
