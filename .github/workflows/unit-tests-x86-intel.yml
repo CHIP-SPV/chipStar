@@ -253,8 +253,11 @@ jobs:
           dest=$root/ci-${GITHUB_SHA::12}
           # A re-run of an older merge must not roll main back.
           cur=$(readlink $root/main)
-          case $cur in ci-*)
-            git merge-base --is-ancestor ${cur#ci-} $GITHUB_SHA || { echo "installed $cur is newer, skipping"; exit 0; } ;;
+          case $cur in
+            $(basename $dest)) echo "$cur is already installed, skipping"; exit 0 ;;
+            ci-*)
+              git rev-parse -q --verify ${cur#ci-}^{commit} >/dev/null
+              git merge-base --is-ancestor ${cur#ci-} $GITHUB_SHA || { echo "installed $cur is newer, skipping"; exit 0; } ;;
           esac
           cmake --install $BUILD_ROOT/native --prefix $dest
           rm -rf $dest/share/hip/catch_tests
