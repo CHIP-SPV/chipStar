@@ -11,6 +11,9 @@ run-name: ${{ inputs.math_tests && 'Math tests' || '' }}
 # every consumer of that tree. One job cannot be split across hosts.
 
 on:
+  push:
+    branches: [main]
+    paths-ignore: "docs/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: "docs/**"
@@ -118,6 +121,7 @@ jobs:
           # --hip-path points at, which ccache does not see on the command line.
           export CCACHE_EXTRAFILES=$B/lib/libLLVMHipSpvPasses.so:$B/lib/hip-device-lib/hipspv-spirv64v1.3-unknown-chipstar.bc
           cmake -S . -B $B -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/home/pvelesko/install/HIP/chipStar/main \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_LINK_DEPENDS_NO_SHARED=ON \
             -DCHIP_LLVM_USE_INTERGRATED_SPIRV=ON \
@@ -238,6 +242,20 @@ jobs:
           module load oneapi/2025.0.4 llvm/23.0 level-zero/dgpu
           nt=$(cat /opt/actions-runner/num-threads.txt 2>/dev/null || nproc)
           cd $BUILD_ROOT/translator && $GITHUB_WORKSPACE/scripts/check.py ./ dgpu level0 --num-threads=$nt --timeout=1800 ${{ inputs.math_tests && '--math-tests' || '' }}
+
+      # Merges to main refresh the HIP/chipStar/main module that downstream CI on this host loads.
+      - name: Install native build as HIP/chipStar/main
+        if: ${{ success() && github.event_name == 'push' }}
+        shell: bash
+        run: |
+          set -e
+          root=/home/pvelesko/install/HIP/chipStar
+          dest=$root/ci-${GITHUB_SHA::12}
+          cmake --install $BUILD_ROOT/native --prefix $dest
+          rm -rf $dest/share/hip/catch_tests
+          ln -sfn $(basename $dest) $root/main.new
+          mv -T $root/main.new $root/main
+          ls -dt $root/ci-* | tail -n +4 | xargs -r rm -rf
 
       - uses: actions/upload-artifact@v4
         if: failure()
