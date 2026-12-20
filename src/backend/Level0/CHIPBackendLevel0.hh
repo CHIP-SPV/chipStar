@@ -437,7 +437,7 @@ public:
   std::vector<std::shared_ptr<chipstar::Event>> PendingCrossQueueDeps_;
 
   bool sharesInOrderList(chipstar::Queue *Other) override {
-    auto *O = dynamic_cast<CHIPQueueLevel0 *>(Other);
+    auto *O = static_cast<CHIPQueueLevel0 *>(Other);
     return O && O->ZeCmdListImm_ == ZeCmdListImm_ &&
            O->ZeCmdListImmCopy_ == ZeCmdListImmCopy_ &&
            ZeCmdListImmCopy_ == ZeCmdListImm_;
