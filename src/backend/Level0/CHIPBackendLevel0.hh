@@ -386,7 +386,7 @@ protected:
   bool QueryArmed_ = false;
   uint64_t QuerySubmitCount_ = 0;
   // The command list was handed to the application; SubmitCount_ cannot see its appends.
-  std::atomic<bool> NativeHandlesEscaped_{false};
+  std::atomic<bool> NativeHandlesSharedWithExternal_{false};
 
   // In case of interop queue may or may not be owned by chipStar
   // Ownership indicator helps during teardown
@@ -458,7 +458,7 @@ public:
   // if it's true (not busy), update IsEmptyQueue_ and return true. else, return false.
   bool isEmptyQueue() override {
     // The app may have appended work chipStar never saw; ask Level Zero.
-    if (NativeHandlesEscaped_)
+    if (NativeHandlesSharedWithExternal_)
       return zeCommandListHostSynchronize(ZeCmdListImm_, 0) == ZE_RESULT_SUCCESS;
 #ifdef CHIP_LZ_API_QUERY_QUEUE_EMPTY
     // Fast path: an idle queue (IsEmptyQueue_ == true) is definitively empty,

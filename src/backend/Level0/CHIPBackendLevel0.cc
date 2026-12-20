@@ -1933,7 +1933,7 @@ hipError_t CHIPQueueLevel0::getBackendHandles(uintptr_t *NativeInfo,
     *NumHandles = 6;
     return hipSuccess;
   }
-  NativeHandlesEscaped_ = true;
+  NativeHandlesSharedWithExternal_ = true;
 
   // get the immediate command list handle
   NativeInfo[5] = (uintptr_t)ZeCmdListImm_;
@@ -2132,7 +2132,9 @@ void CHIPQueueLevel0::finish() {
   // on each command list to transition it to "idle" state — a prerequisite for
   // parallel kernel execution across multiple command lists. Skip the blocking
   // wait only after the first sync has already been performed.
-  if (IsEmptyQueue_.load() && CmdListInitialized_.load() && !NativeHandlesEscaped_) return;
+  if (IsEmptyQueue_.load() && CmdListInitialized_.load() &&
+      !NativeHandlesSharedWithExternal_)
+    return;
 
   if (zeCmdQOwnership_) {
     zeStatus = zeCommandQueueSynchronize(ZeCmdQ_, ChipEnvVars.getL0EventTimeout() * 1e9);
@@ -2179,7 +2181,7 @@ void CHIPQueueLevel0::finishNoLock() {
 }
 
 bool CHIPQueueLevel0::query() {
-  if (NativeHandlesEscaped_) {
+  if (NativeHandlesSharedWithExternal_) {
     zeStatus = zeCommandListHostSynchronize(ZeCmdListImm_, 0);
     if (zeStatus == ZE_RESULT_NOT_READY)
       return false;
