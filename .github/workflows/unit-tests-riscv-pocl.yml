@@ -54,12 +54,10 @@ jobs:
         id: checkout
         continue-on-error: true
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: 'recursive'
       - uses: actions/checkout@v4
         if: steps.checkout.outcome == 'failure'
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: 'recursive'
 
       # ninja cannot see a rebuilt toolchain, a new file shadowing an included one, nor a
