@@ -251,8 +251,14 @@ jobs:
           set -e
           root=/home/pvelesko/install/HIP/chipStar
           dest=$root/ci-${GITHUB_SHA::12}
+          # A re-run of an older merge must not roll main back.
+          cur=$(readlink $root/main)
+          case $cur in ci-*)
+            git merge-base --is-ancestor ${cur#ci-} $GITHUB_SHA || { echo "installed $cur is newer, skipping"; exit 0; } ;;
+          esac
           cmake --install $BUILD_ROOT/native --prefix $dest
           rm -rf $dest/share/hip/catch_tests
+          touch $dest
           ln -sfn $(basename $dest) $root/main.new
           mv -T $root/main.new $root/main
           ls -dt $root/ci-* | tail -n +4 | xargs -r rm -rf
