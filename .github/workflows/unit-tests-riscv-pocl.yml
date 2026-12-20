@@ -49,7 +49,15 @@ jobs:
       # Build dirs persist across jobs so ninja rebuilds only what changed.
       BUILD_ROOT: /home/bianbu/ci-build
     steps:
+      # WORKAROUND(CHIP-SPV/chipStar#2771): Node 24 on k3 can segfault in checkout. Remove continue-on-error and the retry once fixed.
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          submodules: 'recursive'
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome == 'failure'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: 'recursive'
