@@ -257,6 +257,8 @@ jobs:
           fi
           mkdir -p "$HOME/ci-stage"
           [[ $(realpath "$HOME/ci-stage") == "$HOME/ci-stage" ]] || exit 1
+          # Trees of other runs belong to jobs that died; salami runs one chipStar job at a time.
+          find "$HOME/ci-stage" -mindepth 1 -maxdepth 1 -name 'mali-*' ! -name "mali-$GITHUB_RUN_ID-*" -exec rm -rf -- {} +
           dir=$(mktemp -d "$RUNNER_TEMP/mali-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.XXXXXXXX")
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
