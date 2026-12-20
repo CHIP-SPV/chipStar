@@ -50,7 +50,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     env:
       TREE: mali-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
       # Only the disposable container paths stay constant across builds.
@@ -76,17 +75,11 @@ jobs:
           submodules: 'recursive'
           persist-credentials: false
 
-      # Newest unexpired copy from this repository; mali-toolchain-keepalive.yml renews it, IMAGE_SHA256 pins the bytes.
+      # Kept on a pre-release because artifacts expire; IMAGE_SHA256 pins the bytes.
       - name: Download cross image
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: mali-toolchain-76e6e35814ca
-        run: |
-          set -euo pipefail
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq \
-            '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .workflow_run.id')
-          [[ $run =~ ^[0-9]+$ ]] || { echo "::error::No unexpired $NAME artifact in this repository" >&2; exit 1; }
-          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$NAME" -D "$RUNNER_TEMP/toolchain"
+        run: gh release download mali-toolchain-76e6e35814ca -R "$GITHUB_REPOSITORY" -p image.tar.zst -D "$RUNNER_TEMP/toolchain"
 
       - name: Verify and load cross image
         env:
