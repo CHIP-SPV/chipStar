@@ -167,9 +167,11 @@ endif()
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2567ByvalTextureFields.hip)
 endif()
-# Warp votes link the device library, and Mali's clLinkProgram fails (-59).
+# Warp votes and block atomics link the device library, and Mali's
+# clLinkProgram fails (-59, chipStar#1368).
 if(CHIP_MALI_GPU_WORKAROUNDS)
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestWarpVotePartialWarp.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestWarpVotePartialWarp.hip
+    TestFix2797BlockAtomics.hip)
 endif()
 # Need what rusticl/radeonsi, the target of program-scope globals OFF, lacks:
 # a generic address space (a run-time __shared__-or-global pointer faults,
