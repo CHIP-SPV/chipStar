@@ -208,6 +208,11 @@ atomicMin(unsigned long long *address, unsigned long long val) {
   return __chip_atomic_min_l(address, val);
 }
 
+extern "C" __device__ long long __chip_atomic_min_ll(long long *address, long long val);
+extern "C++" inline __device__ long long atomicMin(long long *address, long long val) {
+  return __chip_atomic_min_ll(address, val);
+}
+
 extern "C" __device__ unsigned long __chip_atomic_min_ul(unsigned long *address, unsigned long val);
 extern "C++" inline __device__ unsigned long atomicMin(unsigned long *address, unsigned long val) {
   return __chip_atomic_min_ul(address, val);
@@ -223,6 +228,11 @@ __chip_atomic_min_system_u(unsigned int *address, unsigned int val);
 extern "C++" inline __device__ unsigned int
 atomicMin_system(unsigned int *address, unsigned int val) {
   return __chip_atomic_min_system_u(address, val);
+}
+
+extern "C" __device__ long long __chip_atomic_min_system_ll(long long *address, long long val);
+extern "C++" inline __device__ long long atomicMin_system(long long *address, long long val) {
+  return __chip_atomic_min_system_ll(address, val);
 }
 
 extern "C" __device__ unsigned long __chip_atomic_min_system_ul(unsigned long *address, unsigned long val);
@@ -249,6 +259,11 @@ atomicMax(unsigned long long *address, unsigned long long val) {
   return __chip_atomic_max_l(address, val);
 }
 
+extern "C" __device__ long long __chip_atomic_max_ll(long long *address, long long val);
+extern "C++" inline __device__ long long atomicMax(long long *address, long long val) {
+  return __chip_atomic_max_ll(address, val);
+}
+
 extern "C" __device__ unsigned long __chip_atomic_max_ul(unsigned long *address, unsigned long val);
 extern "C++" inline __device__ unsigned long atomicMax(unsigned long *address, unsigned long val) {
   return __chip_atomic_max_ul(address, val);
@@ -270,6 +285,11 @@ __chip_atomic_max_system_u(unsigned int *address, unsigned int val);
 extern "C++" inline __device__ unsigned int
 atomicMax_system(unsigned int *address, unsigned int val) {
   return __chip_atomic_max_system_u(address, val);
+}
+
+extern "C" __device__ long long __chip_atomic_max_system_ll(long long *address, long long val);
+extern "C++" inline __device__ long long atomicMax_system(long long *address, long long val) {
+  return __chip_atomic_max_system_ll(address, val);
 }
 
 extern "C" __device__ unsigned long __chip_atomic_max_system_ul(unsigned long *address, unsigned long val);
