@@ -69,6 +69,17 @@ chipStar has so far been tested using the following applications:
 - [HeCBench](https://github.com/zjin-lcf/HeCBench) CUDA Benchmarks. 
 - [OpenMM](https://github.com/openmm/openmm) HIP platform.
 
+The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B570, AMD Radeon W6400), running each application's own validation:
+- [BabelStream](https://github.com/UoB-HPC/BabelStream) HIP. All backends.
+- [miniBUDE](https://github.com/UoB-HPC/miniBUDE) HIP. All backends.
+- [XSBench](https://github.com/ANL-CESAR/XSBench) HIP. All backends (on Vulkan the large problem exceeds the 4 GB buffer limit).
+- [RSBench](https://github.com/ANL-CESAR/RSBench) HIP. All backends.
+- [CloverLeaf](https://github.com/UoB-HPC/CloverLeaf) HIP. All backends.
+- [TeaLeaf](https://github.com/UoB-HPC/TeaLeaf) HIP. All backends.
+- [Cholla](https://github.com/cholla-hydro/cholla) HIP. All backends (all system tests pass).
+- [miniWeather](https://github.com/mrnorman/miniWeather) HIP via YAKL. Level Zero and OpenCL.
+- [Gpufit](https://github.com/gpufit/Gpufit) CUDA. Level Zero and OpenCL.
+
 ## Getting Started
 
 Quickest way to get started is by using a prebuilt Docker container. Please refer to [Docker README](docker/docker.md)
