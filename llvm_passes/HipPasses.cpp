@@ -2542,22 +2542,106 @@ public:
       }
       unsigned Extra = F->arg_size();
       IRBuilder<> B(&*NF->getEntryBlock().getFirstInsertionPt());
+      SmallVector<LoadInst *, 4> Dead;
       for (auto &[ArgNo, Offs, NewT] : Split) {
         Argument *A = NF->getArg(ArgNo);
         Type *T = A->getParamByValType();
-        AllocaInst *Copy = B.CreateAlloca(T, DL.getAllocaAddrSpace());
+        // Pointer fields only read whole are forwarded, not copied.
+        SmallVector<std::pair<LoadInst *, int64_t>, 4> Fwd;
+        bool Forward = true;
+        // Accesses start somewhere in [first, first + second].
+        using Span = std::pair<int64_t, int64_t>;
+        uint64_t AllocSize = DL.getTypeAllocSize(T);
+        Forward = AllocSize <= INT64_MAX;
+        int64_t Size = Forward ? AllocSize : 0;
+        auto Overlaps = [&](std::optional<Span> R, Type *Ty) {
+          if (!R || DL.getTypeStoreSize(Ty).isScalable() ||
+              DL.getTypeStoreSize(Ty).getFixedValue() > (uint64_t)Size)
+            return true;
+          // Each term is at most Size <= INT64_MAX, so End cannot wrap.
+          uint64_t End = (uint64_t)R->first + R->second +
+                         DL.getTypeStoreSize(Ty).getFixedValue();
+          return any_of(Offs, [&](auto &P) {
+            return P.first < End &&
+                   (uint64_t)R->first < P.first + DL.getTypeStoreSize(P.second);
+          });
+        };
+        std::function<bool(Type *)> HasPtr = [&](Type *Ty) {
+          return Ty->isPtrOrPtrVectorTy() ||
+                 any_of(Ty->subtypes(), [&](Type *E) { return HasPtr(E); });
+        };
+        std::function<void(Value *, std::optional<Span>)> Walk =
+            [&](Value *V, std::optional<Span> R) {
+              for (User *U : V->users()) {
+                if (auto *G = dyn_cast<GetElementPtrInst>(U)) {
+                  // Only inbounds GEPs retain object bounds.
+                  std::optional<Span> N;
+                  APInt O(DL.getIndexTypeSizeInBits(G->getType()), 0);
+                  if (R && G->isInBounds()) {
+                    int64_t Sum;
+                    if (G->accumulateConstantOffset(DL, O)) {
+                      if (O.trySExtValue() &&
+                          !AddOverflow(R->first, *O.trySExtValue(), Sum))
+                        N = Span{Sum, R->second};
+                    } else {
+                      // A variable index stays inside the argument.
+                      int64_t Lo = G->hasNoUnsignedWrap() ? R->first : 0;
+                      N = Span{Lo, Size - Lo};
+                    }
+                    if (N && (N->first < 0 || N->first > Size))
+                      N.reset();
+                    else if (N)
+                      N->second = std::min(N->second, Size - N->first);
+                  }
+                  Walk(G, N);
+                } else if (auto *L = dyn_cast<LoadInst>(U)) {
+                  auto Field = [&](auto &P) {
+                    return R && !R->second && (int64_t)P.first == R->first &&
+                           P.second == L->getType();
+                  };
+                  if (L->isSimple() && any_of(Offs, Field))
+                    Fwd.emplace_back(L, R->first);
+                  else
+                    Forward &= !Overlaps(R, L->getType());
+                } else if (auto *St = dyn_cast<StoreInst>(U)) {
+                  Type *VT = St->getValueOperand()->getType();
+                  Forward &= St->getPointerOperand() == V && !HasPtr(VT) &&
+                             !Overlaps(R, VT);
+                } else if (auto *II = dyn_cast<IntrinsicInst>(U)) {
+                  Forward &= II->isLifetimeStartOrEnd();
+                } else if (isa<AddrSpaceCastInst>(U))
+                  Walk(U, R);
+                else
+                  Forward = false;
+              }
+            };
+        Walk(A, Span{0, 0});
+        AllocaInst *Copy =
+            B.CreateAlloca(Forward ? NewT : T, DL.getAllocaAddrSpace());
         Copy->setAlignment(A->getParamAlign().valueOrOne());
         A->replaceAllUsesWith(Copy);
         B.CreateStore(B.CreateLoad(NewT, A), Copy);
         for (auto [Off, PtrTy] : Offs) {
           Argument *P = NF->getArg(Extra++);
           P->setName(Names[P->getArgNo() - F->arg_size()]);
+          if (Forward) {
+            for (auto &[L, LOff] : Fwd)
+              if (LOff == (int64_t)Off) {
+                IRBuilder<> LB(L);
+                L->replaceAllUsesWith(
+                    LB.CreatePointerBitCastOrAddrSpaceCast(P, L->getType()));
+                Dead.push_back(L);
+              }
+            continue;
+          }
           Value *Field = B.CreateConstInBoundsGEP1_64(B.getInt8Ty(), Copy, Off);
           B.CreateStore(B.CreatePointerBitCastOrAddrSpaceCast(P, PtrTy), Field);
         }
         NF->removeParamAttr(ArgNo, Attribute::ByVal);
         NF->addParamAttr(ArgNo, Attribute::getWithByValType(C, NewT));
       }
+      for (LoadInst *L : Dead)
+        L->eraseFromParent();
       F->replaceAllUsesWith(NF);
       F->eraseFromParent();
     }
