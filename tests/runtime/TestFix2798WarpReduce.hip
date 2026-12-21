@@ -28,7 +28,9 @@ __host__ __device__ unsigned aval(int Tid) {
   return (Tid % 7 == 3) ? ~(1u << (Tid % 32)) : ~0u;
 }
 
-__global__ void kernel(unsigned *Out) {
+// One instantiation per part: PoCL's barrier tail replication is exponential in
+// the number of shuffle loops per kernel.
+template <int Part> __global__ void kernel(unsigned *Out) {
   int Tid = threadIdx.x;
   int I = ival(Tid);
   unsigned U = uval(Tid), A = aval(Tid);
@@ -37,22 +39,28 @@ __global__ void kernel(unsigned *Out) {
   unsigned Low = (1u << (G / 2)) - 1;
   unsigned M = Full;
   unsigned *R = Out + Tid * NumRes;
-  R[0] = __reduce_add_sync(M, U);
-  R[1] = (unsigned)__reduce_add_sync(M, I);
-  R[2] = __reduce_min_sync(M, U);
-  R[3] = (unsigned)__reduce_min_sync(M, I);
-  R[4] = __reduce_max_sync(M, U);
-  R[5] = (unsigned)__reduce_max_sync(M, I);
-  R[6] = __reduce_and_sync(M, A);
-  R[7] = __reduce_or_sync(M, U);
-  R[8] = __reduce_xor_sync(M, U);
-  R[9] = __reduce_add_sync(Tid % G < G / 2 ? Low : Full ^ Low, U);
+  if constexpr (Part == 0) {
+    R[0] = __reduce_add_sync(M, U);
+    R[1] = (unsigned)__reduce_add_sync(M, I);
+    R[2] = __reduce_min_sync(M, U);
+    R[3] = (unsigned)__reduce_min_sync(M, I);
+  } else if constexpr (Part == 1) {
+    R[4] = __reduce_max_sync(M, U);
+    R[5] = (unsigned)__reduce_max_sync(M, I);
+    R[6] = __reduce_and_sync(M, A);
+    R[7] = __reduce_or_sync(M, U);
+  } else {
+    R[8] = __reduce_xor_sync(M, U);
+    R[9] = __reduce_add_sync(Tid % G < G / 2 ? Low : Full ^ Low, U);
+  }
 }
 
 int main() {
   unsigned *D;
   CHECK(hipMalloc(&D, N * NumRes * sizeof(unsigned)));
-  hipLaunchKernelGGL(kernel, dim3(1), dim3(N), 0, 0, D);
+  hipLaunchKernelGGL(kernel<0>, dim3(1), dim3(N), 0, 0, D);
+  hipLaunchKernelGGL(kernel<1>, dim3(1), dim3(N), 0, 0, D);
+  hipLaunchKernelGGL(kernel<2>, dim3(1), dim3(N), 0, 0, D);
   unsigned H[N * NumRes];
   CHECK(hipMemcpy(H, D, sizeof(H), hipMemcpyDeviceToHost));
   hipDeviceProp_t P;
