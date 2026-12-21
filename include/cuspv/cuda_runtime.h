@@ -287,6 +287,8 @@
   hipDeviceAttributeMaxSharedMemoryPerBlock
 #define cudaDevAttrSharedMemPerBlockOptin                                      \
   hipDeviceAttributeSharedMemPerBlockOptin
+#define cudaDevAttrMaxSharedMemoryPerBlockOptin                                \
+  hipDeviceAttributeSharedMemPerBlockOptin
 #define cudaDevAttrSharedMemPerMultiprocessor                                  \
   hipDeviceAttributeSharedMemPerMultiprocessor
 #define cudaDevAttrSingleToDoublePrecisionPerfRatio                            \
@@ -381,6 +383,11 @@ using cudaMemPool_t = hipMemPool_t;
 using cudaError = hipError_t;
 using cudaError_t = hipError_t;
 using cudaEvent_t = hipEvent_t;
+using cudaFuncAttribute = hipFuncAttribute;
+#define cudaFuncAttributeMaxDynamicSharedMemorySize                            \
+  hipFuncAttributeMaxDynamicSharedMemorySize
+#define cudaFuncAttributePreferredSharedMemoryCarveout                         \
+  hipFuncAttributePreferredSharedMemoryCarveout
 using cudaFuncAttributes = hipFuncAttributes;
 using cudaFuncCache = hipFuncCache_t;
 #define cudaFuncCachePreferNone hipFuncCachePreferNone
@@ -1145,6 +1152,18 @@ template <typename T>
 static inline cudaError_t cudaFuncGetAttributes(cudaFuncAttributes *Attr,
                                                 T *HostFunction) {
   return hipFuncGetAttributes(Attr, (void *)HostFunction);
+}
+
+template <typename T>
+static inline cudaError_t cudaFuncSetAttribute(T *Func, cudaFuncAttribute Attr,
+                                               int Value) {
+  return hipFuncSetAttribute((const void *)Func, Attr, Value);
+}
+
+static inline cudaError_t cudaFuncSetAttribute(const void *Func,
+                                               cudaFuncAttribute Attr,
+                                               int Value) {
+  return hipFuncSetAttribute(Func, Attr, Value);
 }
 
 // new launch API
