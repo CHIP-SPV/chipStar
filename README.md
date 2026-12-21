@@ -83,6 +83,8 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [cuSZ](https://github.com/szcompressor/cuSZ) CUDA. Level Zero and OpenCL for the Lorenzo, spline and Huffman codecs; the LC codecs decode wrong data.
 - [Quicksilver](https://github.com/LLNL/Quicksilver) HIP. Level Zero and OpenCL.
 - [GPUMD](https://github.com/brucefan1983/GPUMD) CUDA, built as HIP. Level Zero and OpenCL.
+- [LAMMPS](https://github.com/lammps/lammps) HIP, GPU package. Level Zero and OpenCL.
+- [SPECFEM3D](https://github.com/SPECFEM/specfem3d) HIP. Native Vulkan (W6400, GTX 1650).
 
 ## Getting Started
 
