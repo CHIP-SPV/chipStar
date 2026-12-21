@@ -3583,6 +3583,21 @@ public:
     bool Changed = false;
     for (GlobalVariable &GV : make_early_inc_range(M.globals())) {
       Type *VT = GV.getValueType();
+      // A struct wrapping an array of numbers is that array (rocPRIM).
+      auto Unwrap = [](Type *T) {
+        auto *AT = dyn_cast<ArrayType>(T);
+        if (!AT)
+          return isa<StructType>(T);
+        Type *E = AT;
+        while (auto *A = dyn_cast<ArrayType>(E))
+          E = A->getElementType();
+        return E->isIntOrIntVectorTy() || E->isFPOrFPVectorTy();
+      };
+      for (auto *ST = dyn_cast<StructType>(VT);
+           ST && ST->getNumElements() == 1 && Unwrap(ST->getElementType(0)) &&
+           !ST->getElementType(0)->isEmptyTy();
+           ST = dyn_cast<StructType>(VT))
+        VT = ST->getElementType(0);
       if (GV.getAddressSpace() != SPIRV_WORKGROUP_AS || GV.isDeclaration() ||
           !(isa<ArrayType>(VT) || VT->isIntOrIntVectorTy() ||
             VT->isFPOrFPVectorTy()))
@@ -3618,7 +3633,7 @@ public:
             PoisonValue::get(NewTy), GV.getName() + "." + F->getName(), &GV,
             GlobalValue::NotThreadLocal, SPIRV_WORKGROUP_AS);
         NewGV->setAlignment(
-            std::max(GV.getAlign().valueOrOne(), DL.getABITypeAlign(T)));
+            std::max(GV.getPointerAlignment(DL), DL.getABITypeAlign(T)));
         rewrite(&GV, NewGV, ArrTy, Is, DL, Memo);
       }
       rewriteCompares(&GV, Derived, DL, Memo);
