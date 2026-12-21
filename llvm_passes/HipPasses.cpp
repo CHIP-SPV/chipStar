@@ -4067,6 +4067,9 @@ public:
       char Param;
       if (!demangle(F.getName(), Name, Param))
         continue;
+      // IPO can drop constant arguments while keeping the mangled name.
+      if ((Name == "fma" || Name == "__clc_fma") && F.arg_size() != 3)
+        continue;
       // chipStar's warp ballot, defined through sub-group builtins, and
       // libclc's software fma, whose control flow the backend cannot
       // structure.
