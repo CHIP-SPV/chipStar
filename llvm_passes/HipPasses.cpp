@@ -66,6 +66,7 @@
 #include "llvm/Analysis/Loads.h"
 #include "llvm/Analysis/Utils/Local.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
+#include "llvm/Analysis/CaptureTracking.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
 #include "llvm/Transforms/Scalar/DCE.h"
@@ -2415,6 +2416,31 @@ public:
           Changed = true;
         }
       }
+    // No other object is at the address of a local nothing else can point to.
+    SmallVector<ICmpInst *, 4> LocalCmps;
+    for (Instruction &I : instructions(F)) {
+      auto *Cmp = dyn_cast<ICmpInst>(&I);
+      if (!Cmp || !Cmp->isEquality() ||
+          !Cmp->getOperand(0)->getType()->isPointerTy())
+        continue;
+      const Value *A = getUnderlyingObject(Cmp->getOperand(0));
+      const Value *B = getUnderlyingObject(Cmp->getOperand(1));
+      if (isa<AllocaInst>(B))
+        std::swap(A, B);
+      if (isa<AllocaInst>(A) && isa<LoadInst, Argument, GlobalVariable>(B) &&
+          !capturesAnything(
+              PointerMayBeCaptured(A, CaptureComponents::Provenance).WithRet))
+        LocalCmps.push_back(Cmp);
+    }
+    SmallVector<WeakTrackingVH, 8> CmpOps;
+    for (ICmpInst *Cmp : LocalCmps) {
+      CmpOps.append(Cmp->op_begin(), Cmp->op_end());
+      Cmp->replaceAllUsesWith(ConstantInt::getBool(
+          Cmp->getType(), Cmp->getPredicate() == CmpInst::ICMP_NE));
+      Cmp->eraseFromParent();
+      Changed = true;
+    }
+    RecursivelyDeleteTriviallyDeadInstructionsPermissive(CmpOps);
     for (Instruction &I : instructions(F))
       for (Use &U : I.operands())
         if (U->getType()->isPointerTy() && isNullCast(U)) {
