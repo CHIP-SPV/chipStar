@@ -625,9 +625,10 @@ void EventMonitorVulkan::monitor() {
           Backend->CallbackQueue.pop();
           if (!Cb)
             continue;
-          if (!CbData && gpuReadyDone(Cb))
+          if (!CbData && gpuReadyDone(Cb)) {
             CbData = Cb;
-          else
+            CallbackRunning = true;
+          } else
             Backend->CallbackQueue.push(Cb);
         }
       }
@@ -637,7 +638,6 @@ void EventMonitorVulkan::monitor() {
       auto *V = static_cast<CHIPCallbackDataVulkan *>(CbData);
       InCallbackThread = true;
       RunningCallback = V;
-      CallbackRunning = true;
       CbData->execute(hipSuccess);
       CallbackRunning = false;
       InCallbackThread = false;
@@ -1333,6 +1333,141 @@ lowerUnsupportedBufferFAdds(std::vector<uint32_t> &W,
   W = std::move(R);
 }
 
+// Passes every address a kernel reads through to a function that looks it up
+// in the device's sorted host range table, so host-visible memory, whose HIP
+// pointer is its host mapping, is read at its device address. Root is the
+// device address of the table's device address.
+static void translateHostAddresses(std::vector<uint32_t> &W, uint64_t Root) {
+  uint32_t ULong = 0, Bool = 0, FnTy = 0, Cur = 0;
+  size_t FirstFn = 0;
+  std::set<uint32_t> Users; // functions with an OpConvertUToPtr
+  for (size_t I = 5; I < W.size() && (W[I] >> 16); I += W[I] >> 16) {
+    uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
+    if (Op == 21 && N == 4 && W[I + 2] == 64 && W[I + 3] == 0)
+      ULong = W[I + 1];
+    else if (Op == 20)
+      Bool = W[I + 1];
+    else if (Op == 33 && N == 7 && ULong &&
+             std::all_of(&W[I + 2], &W[I + 7],
+                         [&](uint32_t T) { return T == ULong; }))
+      FnTy = W[I + 1];
+    else if (Op == 54) {
+      Cur = W[I + 2];
+      if (!FirstFn)
+        FirstFn = I;
+    } else if (Op == 120 /*OpConvertUToPtr*/ && N == 4)
+      Users.insert(Cur);
+  }
+  if (Users.empty() || !ULong)
+    return;
+  uint32_t Next = W[3];
+  std::vector<uint32_t> Out(W.begin(), W.begin() + FirstFn);
+  auto Emit = [&](uint32_t Op, std::initializer_list<uint32_t> Args) {
+    Out.push_back((uint32_t(Args.size() + 1) << 16) | Op);
+    Out.insert(Out.end(), Args);
+  };
+  auto Id = [&] { return Next++; };
+  auto Const = [&](uint64_t V) {
+    Emit(43, {ULong, Next, uint32_t(V), uint32_t(V >> 32)});
+    return Next++;
+  };
+  if (!Bool)
+    Emit(20, {Bool = Id()});
+  if (!FnTy)
+    Emit(33, {FnTy = Id(), ULong, ULong, ULong, ULong, ULong});
+  const uint32_t Ptr = Id(), Fn = Id();
+  Emit(32, {Ptr, 5349 /*PhysicalStorageBuffer*/, ULong});
+  const uint32_t CRoot = Const(Root), C0 = Const(0), C1 = Const(1),
+                 C8 = Const(8), C16 = Const(16), C24 = Const(24);
+  auto Load = [&](uint32_t Addr) {
+    uint32_t P = Id(), V = Id();
+    Emit(120, {Ptr, P, Addr});
+    Emit(61, {ULong, V, P, 2 /*Aligned*/, 8});
+    return V;
+  };
+  auto Bin = [&](uint32_t Op, uint32_t Ty, uint32_t A, uint32_t B) {
+    uint32_t R = Id();
+    Emit(Op, {Ty, R, A, B});
+    return R;
+  };
+  // A using function reads the table's address and bounds once, on entry.
+  uint32_t Tab = 0, Low = 0, Span = 0;
+  bool AtEntry = false;
+  for (size_t I = FirstFn; I < W.size() && (W[I] >> 16); I += W[I] >> 16) {
+    uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
+    if (AtEntry && Op != 59 /*OpVariable*/ && Op != 8 /*OpLine*/ &&
+        Op != 317 /*OpNoLine*/) {
+      Tab = Load(CRoot);
+      Low = Load(Tab);
+      Span = Load(Bin(128 /*OpIAdd*/, ULong, Tab, C8));
+      AtEntry = false;
+    }
+    if (Op == 120 && N == 4) {
+      Emit(57 /*OpFunctionCall*/,
+           {ULong, Next, Fn, W[I + 3], Low, Span, Tab});
+      Emit(120, {W[I + 1], W[I + 2], Next++});
+      continue;
+    }
+    Out.insert(Out.end(), W.begin() + I, W.begin() + I + N);
+    if (Op == 54)
+      Cur = W[I + 2];
+    else if (Op == 248 /*OpLabel*/ && Users.count(Cur)) {
+      AtEntry = true;
+      Users.erase(Cur);
+    }
+  }
+  const uint32_t Addr = Id(), PLow = Id(), PSpan = Id(), PTab = Id(),
+                 Entry = Id(),
+                 Slow = Id(), Head = Id(), Body = Id(), Merge = Id(),
+                 Join = Id(), Lo = Id(), Lo1 = Id(), Hi = Id(), Hi1 = Id();
+  Emit(54, {ULong, Fn, 0, FnTy});
+  Emit(55, {ULong, Addr});
+  Emit(55, {ULong, PLow});
+  Emit(55, {ULong, PSpan});
+  Emit(55, {ULong, PTab});
+  Emit(248, {Entry});
+  uint32_t Outside = Bin(174 /*OpUGreaterThanEqual*/, Bool,
+                         Bin(130 /*OpISub*/, ULong, Addr, PLow), PSpan);
+  Emit(247 /*OpSelectionMerge*/, {Join, 0});
+  Emit(250, {Outside, Join, Slow});
+  Emit(248, {Slow});
+  uint32_t Count = Load(Bin(128, ULong, PTab, C16));
+  uint32_t First = Bin(128, ULong, PTab, C24);
+  Emit(249, {Head});
+  // Lo ends as the number of entries that start at or below the address.
+  Emit(248, {Head});
+  Emit(245, {ULong, Lo, C0, Slow, Lo1, Body});
+  Emit(245, {ULong, Hi, Count, Slow, Hi1, Body});
+  uint32_t More = Bin(176 /*OpULessThan*/, Bool, Lo, Hi);
+  Emit(246, {Merge, Body, 0});
+  Emit(250, {More, Body, Merge});
+  Emit(248, {Body});
+  uint32_t Mid = Bin(194 /*OpShiftRightLogical*/, ULong,
+                     Bin(128, ULong, Lo, Hi), C1);
+  uint32_t Below = Bin(
+      178 /*OpULessThanEqual*/, Bool,
+      Load(Bin(128, ULong, First, Bin(132, ULong, Mid, C24))), Addr);
+  Emit(169, {ULong, Lo1, Below, Bin(128, ULong, Mid, C1), Lo});
+  Emit(169, {ULong, Hi1, Below, Hi, Mid});
+  Emit(249, {Head});
+  // Inside the span Lo is at least 1.
+  Emit(248, {Merge});
+  uint32_t At = Bin(128, ULong, First,
+                    Bin(132, ULong, Bin(130, ULong, Lo, C1), C24));
+  uint32_t Base = Load(At), Size = Load(Bin(128, ULong, At, C8)),
+           Delta = Load(Bin(128, ULong, At, C16));
+  uint32_t Inside = Bin(176, Bool, Bin(130, ULong, Addr, Base), Size);
+  uint32_t Moved = Id(), Res = Id();
+  Emit(169, {ULong, Moved, Inside, Bin(128, ULong, Addr, Delta), Addr});
+  Emit(249, {Join});
+  Emit(248, {Join});
+  Emit(245, {ULong, Res, Addr, Entry, Moved, Merge});
+  Emit(254, {Res});
+  Emit(56, {});
+  Out[3] = Next;
+  W = std::move(Out);
+}
+
 // Vulkan has no Linkage capability; the SPIR-V backend still exports helpers it
 // emits (spirv.llvm_bswap_i32), and nothing links against a loaded module.
 static void dropExportLinkage(std::vector<uint32_t> &W) {
@@ -1473,8 +1608,8 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     }
   }
 
-  // The kernels that read through device addresses.
-  std::set<std::string> PhysicalKernels;
+  // Some function of the module reads through addresses.
+  bool PhysicalPointers = false;
   // One shader module for every entry point.
   {
     std::vector<uint32_t> Words(SizeBytes / sizeof(uint32_t));
@@ -1484,18 +1619,10 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     dropUnsupportedFloatModes(Words, ChipDevice_->getFloatControls());
     dropExportLinkage(Words);
     lowerUnsupportedBufferFAdds(Words, *ChipDevice_);
-    std::map<uint32_t, std::string> EntryNames;
-    uint32_t Fn = 0;
     for (size_t I = 5; I < Words.size() && (Words[I] >> 16);
-         I += Words[I] >> 16) {
-      uint32_t Op = Words[I] & 0xffff;
-      if (Op == 15 /*OpEntryPoint*/ && (Words[I] >> 16) >= 4)
-        EntryNames[Words[I + 2]] = reinterpret_cast<const char *>(&Words[I + 3]);
-      else if (Op == 54 /*OpFunction*/)
-        Fn = Words[I + 2];
-      else if (Op == 120 /*OpConvertUToPtr*/ && EntryNames.count(Fn))
-        PhysicalKernels.insert(EntryNames[Fn]);
-    }
+         I += Words[I] >> 16)
+      PhysicalPointers |= (Words[I] & 0xffff) == 120 /*OpConvertUToPtr*/;
+    translateHostAddresses(Words, ChipDevice_->getHostRangesAddress());
     addNoContraction(Words);
     decorateStorageBuffersCoherent(Words);
     if (ChipDevice_->hasDeviceClock())
@@ -1538,7 +1665,7 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     // Position in Args_[]; device global arguments are hidden and take none.
     int32_t HipSrcIdx = 0;
     Refl.PodBufferBinding = FInfo->ArgsBinding;
-    Refl.PhysicalPointers = PhysicalKernels.count(Name) != 0;
+    Refl.PhysicalPointers = PhysicalPointers;
     if (FInfo->ArgsBinding >= 0)
       Refl.MaxDescriptorBinding = FInfo->ArgsBinding;
     FInfo->visitKernelArgs([&](const SPVFuncInfo::KernelArg &A) {
@@ -1970,14 +2097,6 @@ void CHIPExecItemVulkan::setupAllArgs() {
                         std::to_string(Buf.Ordinal);
       CHIPERR_LOG_AND_THROW(Msg, hipErrorInvalidDevicePointer);
     }
-    // Host and managed memory is used through its host address, which is not
-    // the address the device reads it at.
-    if (Refl->PhysicalPointers && Buf.HasAddr &&
-        Entry->MemType != hipMemoryTypeDevice)
-      CHIPERR_LOG_AND_THROW(
-          "a kernel that loads pointers from memory cannot take the host or "
-          "managed memory pointer at argument " + std::to_string(Buf.Ordinal),
-          hipErrorNotSupported);
     // Bind the whole allocation; the kernel adds the pointer's offset.
     BufferBindings_[Buf.Binding] = Entry->Buffer;
     BufferRanges_[Buf.Binding] = Entry->Size;
@@ -2130,6 +2249,8 @@ void *CHIPContextVulkan::allocateImpl(size_t Size, size_t Alignment,
   Entry.MemType = MemType;
   Entry.Flags = Flags;
   DevPtrToEntry_.emplace(static_cast<const void *>(RetPtr), Entry);
+  if (MemType != hipMemoryTypeDevice)
+    Dev->addHostRange(RetPtr, Size, Buffer);
   return RetPtr;
 }
 
@@ -2160,6 +2281,8 @@ void CHIPContextVulkan::freeImpl(void *Ptr) {
 
   CHIPDeviceVulkan *Dev = getVulkanDevice();
   VmaAllocator Allocator = Dev ? Dev->getAllocator() : VK_NULL_HANDLE;
+  if (Dev && It->second.MemType != hipMemoryTypeDevice)
+    Dev->removeHostRange(Ptr);
   if (Allocator != VK_NULL_HANDLE)
     vmaDestroyBuffer(Allocator, It->second.Buffer, It->second.Allocation);
   DevPtrToEntry_.erase(It);
@@ -2253,6 +2376,11 @@ CHIPDeviceVulkan::~CHIPDeviceVulkan() {
       vkDestroyPipelineCache(LogicalDevice_, PipelineCache_, nullptr);
       PipelineCache_ = VK_NULL_HANDLE;
     }
+    RetiredHostRangeTables_.insert(RetiredHostRangeTables_.end(),
+                                   {HostRangeRoot_, HostRangeTable_});
+    for (MappedBuffer &B : RetiredHostRangeTables_)
+      if (B.Buffer != VK_NULL_HANDLE)
+        vmaDestroyBuffer(Allocator_, B.Buffer, B.Allocation);
     if (Allocator_ != VK_NULL_HANDLE) {
       vmaDestroyAllocator(Allocator_);
       Allocator_ = VK_NULL_HANDLE;
@@ -2526,6 +2654,7 @@ CHIPDeviceVulkan *CHIPDeviceVulkan::create(CHIPContextVulkan *ChipContext,
     Fail(std::string("vmaCreateAllocator failed: ") +
          std::to_string(static_cast<int>(R)));
   }
+  Dev->HostRangeRoot_ = Dev->createMappedBuffer(1);
 
   VkPipelineCacheCreateInfo PCInfo{};
   PCInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
@@ -2572,6 +2701,94 @@ CHIPDeviceVulkan *CHIPDeviceVulkan::create(CHIPContextVulkan *ChipContext,
 chipstar::Context *CHIPDeviceVulkan::createContext() {
   // Backend::initializeImpl() creates the context.
   return nullptr;
+}
+
+CHIPDeviceVulkan::MappedBuffer
+CHIPDeviceVulkan::createMappedBuffer(uint64_t Words) {
+  VkBufferCreateInfo BI{};
+  BI.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  BI.size = Words * 8;
+  BI.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+             VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+  VmaAllocationCreateInfo AI{};
+  AI.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+  AI.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+             VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+  AI.requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  VmaAllocationInfo Info{};
+  MappedBuffer B;
+  if (vmaCreateBuffer(Allocator_, &BI, &AI, &B.Buffer, &B.Allocation, &Info) !=
+          VK_SUCCESS ||
+      !Info.pMappedData)
+    CHIPERR_LOG_AND_THROW("cannot allocate the host range table",
+                          hipErrorOutOfMemory);
+  B.Data = static_cast<uint64_t *>(Info.pMappedData);
+  B.Words = Words;
+  VkBufferDeviceAddressInfo Bdai{};
+  Bdai.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+  Bdai.buffer = B.Buffer;
+  B.Address = vkGetBufferDeviceAddress(LogicalDevice_, &Bdai);
+  return B;
+}
+
+void CHIPDeviceVulkan::addHostRange(const void *Host, size_t Size,
+                                    VkBuffer Buffer) {
+  VkBufferDeviceAddressInfo Bdai{};
+  Bdai.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+  Bdai.buffer = Buffer;
+  uint64_t Base = reinterpret_cast<uint64_t>(Host);
+  uint64_t Delta = vkGetBufferDeviceAddress(LogicalDevice_, &Bdai) - Base;
+  std::lock_guard<std::mutex> Lock(HostRangeMtx_);
+  HostRanges_[Base] = {Size, Delta};
+  HostRangesDirty_ = true;
+}
+
+void CHIPDeviceVulkan::removeHostRange(const void *Host) {
+  std::lock_guard<std::mutex> Lock(HostRangeMtx_);
+  HostRangesDirty_ |= HostRanges_.erase(reinterpret_cast<uint64_t>(Host)) != 0;
+}
+
+void CHIPDeviceVulkan::syncHostRanges() {
+  std::lock_guard<std::mutex> Lock(HostRangeMtx_);
+  if (!HostRangesDirty_)
+    return;
+  // Running kernels read their table. Work behind a stream callback finishes
+  // only after the callback, which may need the API lock held here.
+  bool Idle = !InCallbackThread;
+  if (Idle) {
+    LOCK(Backend->CallbackQueueMtx);
+    Idle = !CallbackRunning && Backend->CallbackQueue.empty();
+  }
+  std::unique_lock<std::mutex> SubmitLock(SubmitMtx_, std::defer_lock);
+  if (Idle) {
+    SubmitLock.lock();
+    (void)vkQueueWaitIdle(ComputeQueue_);
+    for (MappedBuffer &B : RetiredHostRangeTables_)
+      vmaDestroyBuffer(Allocator_, B.Buffer, B.Allocation);
+    RetiredHostRangeTables_.clear();
+  }
+  uint64_t Count = HostRanges_.size();
+  if (!Idle || HostRangeTable_.Words < 3 + Count * 3) {
+    MappedBuffer New = createMappedBuffer(3 + Count * 6);
+    if (HostRangeTable_.Buffer != VK_NULL_HANDLE)
+      RetiredHostRangeTables_.push_back(HostRangeTable_);
+    HostRangeTable_ = New;
+  }
+  uint64_t *T = HostRangeTable_.Data + 2, End = 0;
+  *T = Count;
+  for (const auto &[Base, SizeDelta] : HostRanges_) {
+    *++T = Base;
+    *++T = SizeDelta.first;
+    *++T = SizeDelta.second;
+    End = std::max(End, Base + SizeDelta.first);
+  }
+  uint64_t Low = Count ? HostRanges_.begin()->first : 0;
+  HostRangeTable_.Data[0] = Low;
+  HostRangeTable_.Data[1] = End - Low;
+  // Running kernels must not see the new table before its contents.
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  HostRangeRoot_.Data[0] = HostRangeTable_.Address;
+  HostRangesDirty_ = false;
 }
 
 void CHIPDeviceVulkan::populateDevicePropertiesImpl() {
@@ -3692,6 +3909,8 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     CHIPERR_LOG_AND_THROW(
         "CHIPQueueVulkan::launchImpl: no reflection record for kernel",
         hipErrorInvalidValue);
+  if (Refl->PhysicalPointers)
+    static_cast<CHIPDeviceVulkan *>(ChipDevice_)->syncHostRanges();
 
   dim3 Grid = VkExecItem->getGrid();
   dim3 Block = VkExecItem->getBlock();

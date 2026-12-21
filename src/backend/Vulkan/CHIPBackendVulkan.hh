@@ -99,7 +99,7 @@ struct VulkanKernelReflection {
   /// Binding of the storage buffer the POD arguments are read from instead of
   /// push constants, or -1.
   int32_t PodBufferBinding = -1;
-  bool PhysicalPointers = false; ///< The kernel reads through device addresses.
+  bool PhysicalPointers = false; ///< The module reads through device addresses.
   /// Bytes of private arrays per invocation, and the binding of their buffer.
   uint32_t LocalMemBytes = 0;
   int32_t LocalMemBinding = -1;
@@ -393,6 +393,23 @@ class CHIPDeviceVulkan : public chipstar::Device {
 
   VmaAllocator Allocator_ = VK_NULL_HANDLE;
 
+  /// Host-visible allocations: host address to {size, device minus host
+  /// address}. Kernels look the addresses they read through up in a sorted
+  /// copy on the device, whose address HostRangeRoot_ holds.
+  std::map<uint64_t, std::pair<uint64_t, uint64_t>> HostRanges_;
+  bool HostRangesDirty_ = true;
+  struct MappedBuffer {
+    VkBuffer Buffer = VK_NULL_HANDLE;
+    VmaAllocation Allocation = VK_NULL_HANDLE;
+    uint64_t *Data = nullptr;
+    uint64_t Address = 0;
+    uint64_t Words = 0;
+  };
+  MappedBuffer HostRangeRoot_, HostRangeTable_;
+  std::vector<MappedBuffer> RetiredHostRangeTables_;
+  std::mutex HostRangeMtx_;
+  MappedBuffer createMappedBuffer(uint64_t Words);
+
   /// Pipeline cache for modules without their own.
   VkPipelineCache PipelineCache_ = VK_NULL_HANDLE;
 
@@ -469,6 +486,11 @@ public:
   }
   uint32_t getRequiredSubgroupSize() const { return RequiredSubgroupSize_; }
   VmaAllocator getAllocator() const { return Allocator_; }
+  uint64_t getHostRangesAddress() const { return HostRangeRoot_.Address; }
+  /// Brings the device's copy of the host ranges up to date.
+  void syncHostRanges();
+  void addHostRange(const void *Host, size_t Size, VkBuffer Buffer);
+  void removeHostRange(const void *Host);
   std::mutex &getSubmitMtx() const { return SubmitMtx_; }
   VkPipelineCache getPipelineCache() const { return PipelineCache_; }
   VkQueryPool getTimestampQueryPool() const { return TimestampQueryPool_; }
