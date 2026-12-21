@@ -150,6 +150,8 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanSmallMemmove.bash)
   # native_* builtins must skip the precise fdiv/sqrt expansion (#2779).
   add_shell_test(TestVulkanNativeMathFast.bash)
+  # A specialised __clc_fma with fewer arguments must not crash the lowering (#2789).
+  add_shell_test(TestVulkanClcFmaArity.bash)
 endif()
 
 add_hipcc_test(TestHipccAcceptCcFiles.cc HIPCC_OPTIONS)
