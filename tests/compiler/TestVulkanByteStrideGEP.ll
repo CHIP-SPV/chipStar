@@ -1,6 +1,6 @@
-; A GEP stepping through 24 byte rows of a by-value argument's field, read as
-; floats (flame-hip), must step in [6 x float]: the SPIR-V backend misorders
-; a byte stride GEP (#2398).
+; flame-hip: a GEP stepping through 24 byte rows of a by-value argument's field,
+; read as floats, must compile; the SPIR-V backend once misordered a byte
+; stride GEP (#2398).
 target datalayout = "e-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-n8:16:32:64-G1"
 target triple = "spirv64-unknown-chipstar-shadervulkan"
 
