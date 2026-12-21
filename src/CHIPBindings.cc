@@ -2688,7 +2688,6 @@ hipError_t hipPointerGetAttributes(hipPointerAttribute_t *attributes,
       attributes->allocationFlags = AllocInfo->Flags.getRaw();
       attributes->device = AllocInfo->Device;
       attributes->devicePointer = const_cast<void *>(ptr);
-      attributes->hostPointer = AllocInfo->HostPtr;
       attributes->isManaged = AllocInfo->Managed;
       attributes->type = AllocInfo->MemoryType;
 
@@ -2696,7 +2695,8 @@ hipError_t hipPointerGetAttributes(hipPointerAttribute_t *attributes,
       // hipPointerGetAttributes gets called with an offset host pointer, the
       // returned attributes should display the offset pointer as the host
       // pointer (as opposed to the base pointer of the allocation)
-      attributes->hostPointer = const_cast<void *>(ptr);
+      attributes->hostPointer =
+          AllocInfo->HostPtr ? const_cast<void *>(ptr) : nullptr;
       RETURN(hipSuccess);
     }
   }
