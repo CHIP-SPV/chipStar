@@ -4131,6 +4131,11 @@ public:
             {"log", Intrinsic::log},   {"log2", Intrinsic::log2},
             {"sqrt", Intrinsic::sqrt}};
         Lower([&](IRBuilder<> &B, CallInst *CI) -> Value * {
+          // arcp/afn keep HipVulkanPreciseDivPass from expanding these.
+          FastMathFlags FMF;
+          FMF.setAllowReciprocal();
+          FMF.setApproxFunc();
+          B.setFastMathFlags(FMF);
           Value *X = Arg(CI, 0);
           Type *T = X->getType();
           auto U = [&](Intrinsic::ID ID, Value *V) {
