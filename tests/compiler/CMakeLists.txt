@@ -148,6 +148,8 @@ endif()
 # A small Vulkan memmove must not compare pointers (#2394).
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanSmallMemmove.bash)
+  # native_* builtins must skip the precise fdiv/sqrt expansion (#2779).
+  add_shell_test(TestVulkanNativeMathFast.bash)
 endif()
 
 add_hipcc_test(TestHipccAcceptCcFiles.cc HIPCC_OPTIONS)
