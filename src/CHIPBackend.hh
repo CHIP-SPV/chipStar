@@ -1793,6 +1793,8 @@ public:
   virtual bool hostAllocUsesGlobalMem() const {
     return getAttr(hipDeviceAttributeIntegrated);
   }
+  /// False if generic pointers can only point to global memory.
+  virtual bool hasGenericAddressSpace() { return true; }
 
 protected:
   /**
