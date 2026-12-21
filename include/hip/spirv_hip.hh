@@ -181,6 +181,8 @@ extern "C" __device__ int printf(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)));
 extern "C" __device__ void abort();
 
+static inline __device__ void __trap() { abort(); }
+
 static inline __device__ void __chipspv_abort_msg_append(unsigned &Pos,
                                                          const char *S) {
   while (*S && Pos < sizeof(__chipspv_abort_msg.Text) - 1)
