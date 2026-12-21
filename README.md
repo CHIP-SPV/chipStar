@@ -80,6 +80,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [miniWeather](https://github.com/mrnorman/miniWeather) HIP via YAKL. Level Zero and OpenCL.
 - [Gpufit](https://github.com/gpufit/Gpufit) CUDA. Level Zero and OpenCL.
 - [AutoDock-GPU](https://github.com/ccsb-scripps/AutoDock-GPU) CUDA. Level Zero and OpenCL.
+- [cuSZ](https://github.com/szcompressor/cuSZ) CUDA. Level Zero and OpenCL for the Lorenzo, spline and Huffman codecs; the LC codecs decode wrong data.
 
 ## Getting Started
 
