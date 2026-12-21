@@ -253,6 +253,30 @@ DECL_LONGLONG_SHFL_SYNC(__shfl_xor_sync, int);
 DECL_LONGLONG_SHFL_SYNC(__shfl_up_sync, unsigned int);
 DECL_LONGLONG_SHFL_SYNC(__shfl_down_sync, unsigned int);
 
+// Reduce over the lanes in mask of one warp, at most 32 lanes.
+#define DEF_REDUCE_SYNC(NAME_, T_, INIT_, OP_)                                 \
+  inline __device__ T_ NAME_(unsigned mask, T_ value) {                        \
+    int w = warpSize < 32 ? warpSize : 32;                                     \
+    T_ acc = INIT_;                                                            \
+    for (int i = 0; i < w; ++i) {                                              \
+      T_ x = __shfl_sync(mask, value, i, w);                                   \
+      if (mask >> i & 1)                                                       \
+        acc = OP_;                                                             \
+    }                                                                          \
+    return acc;                                                                \
+  }
+
+DEF_REDUCE_SYNC(__reduce_add_sync, unsigned, 0u, acc + x)
+DEF_REDUCE_SYNC(__reduce_add_sync, int, 0, (int)((unsigned)acc + (unsigned)x))
+DEF_REDUCE_SYNC(__reduce_min_sync, unsigned, ~0u, x < acc ? x : acc)
+DEF_REDUCE_SYNC(__reduce_min_sync, int, 0x7fffffff, x < acc ? x : acc)
+DEF_REDUCE_SYNC(__reduce_max_sync, unsigned, 0u, x > acc ? x : acc)
+DEF_REDUCE_SYNC(__reduce_max_sync, int, -0x7fffffff - 1, x > acc ? x : acc)
+DEF_REDUCE_SYNC(__reduce_and_sync, unsigned, ~0u, acc & x)
+DEF_REDUCE_SYNC(__reduce_or_sync, unsigned, 0u, acc | x)
+DEF_REDUCE_SYNC(__reduce_xor_sync, unsigned, 0u, acc ^ x)
+#undef DEF_REDUCE_SYNC
+
 }
 
 #endif // include guard
