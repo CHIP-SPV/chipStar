@@ -2801,6 +2801,11 @@ hipError_t hipMemcpyPeer(void *Dst, int DstDeviceId, const void *Src,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  ERROR_CHECK_DEVNUM(DstDeviceId);
+  ERROR_CHECK_DEVNUM(SrcDeviceId);
+  if (DstDeviceId == SrcDeviceId &&
+      Backend->getDevices()[DstDeviceId] == Backend->getActiveDevice())
+    RETURN(hipMemcpyInternal(Dst, Src, SizeBytes, hipMemcpyDeviceToDevice));
   UNIMPLEMENTED(hipErrorNotSupported);
   CHIP_CATCH
 };
@@ -2901,12 +2906,25 @@ hipError_t hipMemRangeGetAttribute(void *Data, size_t DataSize,
   CHIP_CATCH
 };
 
+static inline hipError_t hipMemcpyAsyncInternal(void *Dst, const void *Src,
+                                                size_t SizeBytes,
+                                                hipMemcpyKind Kind,
+                                                hipStream_t Stream);
+
 hipError_t hipMemcpyPeerAsync(void *Dst, int DstDeviceId, const void *Src,
                               int SrcDevice, size_t SizeBytes,
                               hipStream_t Stream) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  ERROR_CHECK_DEVNUM(DstDeviceId);
+  ERROR_CHECK_DEVNUM(SrcDevice);
+  if (DstDeviceId == SrcDevice &&
+      Backend->getDevices()[DstDeviceId] == Backend->getActiveDevice() &&
+      Backend->findQueue(static_cast<chipstar::Queue *>(Stream))->getDevice() ==
+          Backend->getActiveDevice())
+    RETURN(hipMemcpyAsyncInternal(Dst, Src, SizeBytes,
+                                  hipMemcpyDeviceToDevice, Stream));
   UNIMPLEMENTED(hipErrorNotSupported);
   CHIP_CATCH
 };
