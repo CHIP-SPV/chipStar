@@ -147,7 +147,6 @@ extern "C++" inline __device__ float __fdiv_rz(float x, float y) {
 #endif
 
 extern "C++" __device__ float native_divide(float x, float y); // OpenCL
-extern "C++" __device__ float divide(float x, float y);        // OpenCL
 extern "C++" inline __device__ float __fdividef(float x, float y) {
 #ifdef CHIP_FAST_MATH
   return native_divide(x, y);
