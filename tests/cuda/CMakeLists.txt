@@ -92,6 +92,10 @@ set_tests_properties(cucc-accidental-nvidia-header-inclusion PROPERTIES
 add_compile_test(NAME cucc-include-cuda-runtime-twice
   COMPILE_OPTIONS "-E include-twice.cu -o /dev/null")
 
+# Host code calls modf(float, float *) without including a math header.
+add_compile_test(NAME cucc-host-modf
+  COMPILE_OPTIONS "host-modf.cu -c -o /dev/null")
+
 # Match nvcc's -x behavior. It applies globally unlike in other compilers.
 # DISABLED: hipcc does not currently process '-x hip cuda-inside.cpp
 #           cuda-inside.c' line correctly.
