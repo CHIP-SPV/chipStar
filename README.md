@@ -89,6 +89,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [zfp](https://github.com/LLNL/zfp) CUDA. Native Vulkan (GTX 1650; the W6400 also passes once zfp stops shifting a 64-bit word by 64).
 - [miniFE](https://github.com/Mantevo/miniFE) CUDA. Native Vulkan (W6400; the GTX 1650 needs `__syncwarp()` in the dot product reduction, see https://github.com/CHIP-SPV/chipStar/issues/2544).
 - [Kripke](https://github.com/LLNL/Kripke) HIP through RAJA. Native Vulkan (W6400, GTX 1650; CMake 4.3 adds `-nogpulib` to chipStar HIP compiles, which must be removed on Vulkan).
+- [PENNANT](https://github.com/lanl/PENNANT) CUDA (`cuda` branch). Native Vulkan (W6400, GTX 1650; its Thrust sort runs on the host, see https://github.com/CHIP-SPV/chipStar/issues/1429, and its own `atomicMin(double*)` needs https://github.com/CHIP-SPV/chipStar/pull/2824).
 
 ## Getting Started
 
