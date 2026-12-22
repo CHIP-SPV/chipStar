@@ -41,6 +41,10 @@ set_tests_properties(activemask PROPERTIES
 
 add_compile_test(NAME cucc-hello COMPILE_OPTIONS "hello.cu -o /dev/null")
 
+# CUDA lacks float/double atomicMin/atomicMax; users may define their own.
+add_compile_test(NAME cucc-user-atomic-minmax
+  COMPILE_OPTIONS "user-atomic-minmax.cu -c -o /dev/null")
+
 # nvcc allows and ignores '-std=c++##' for C inputs.
 add_compile_test(NAME cucc-std-plus-c-input
   COMPILE_OPTIONS "-std=c++17 some.c -E -o /dev/null")
