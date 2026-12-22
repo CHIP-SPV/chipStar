@@ -81,6 +81,7 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
   std::vector<EntryPoint> EntryPoints;
   bool Logical = false;
   bool Physical = false;
+  bool ArgFields = false;
 
   for (size_t I = 5; I < NumWords;) {
     const InstWord *W = &Stream[I];
@@ -262,6 +263,7 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
         // Bound like a device global, from a pointer the client passes.
         Args[ArgNo].Kind = SPVTypeKind::DeviceGlobal;
         Args[ArgNo].DevGlobalName = N.substr(P + 1);
+        ArgFields = true;
       } else
         Args[ArgNo].Kind = SPVTypeKind::Pointer;
       Args[ArgNo].StorageClass = SPVStorageClass::CrossWorkgroup;
@@ -272,7 +274,7 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
     FInfo->ArgsBinding = ArgsBinding;
     Output.FuncInfoMap.emplace(EP.Name, FInfo);
   }
-  // A kernel with physical pointers may reach memory it was not passed.
-  Output.HasNoIGBAs = !Physical;
+  // Physical pointers and pointer fields reach memory that is no argument.
+  Output.HasNoIGBAs = !Physical && !ArgFields;
   return !Output.FuncInfoMap.empty();
 }
