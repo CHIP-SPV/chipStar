@@ -622,7 +622,6 @@ ANY:
     syncthreadsExitedThreads: 'Exited threads calling __syncthreads'
     'Unit_hipFreeImplicitSyncArray.*': 'https://github.com/CHIP-SPV/chipStar/issues/1966'
   VULKAN_GPU:
-    TestFixManagedIndirectAccess: 'https://github.com/CHIP-SPV/chipStar/issues/2175'
     Unit_hipManagedKeyword_SingleGpu_TypeQualifiers: 'https://github.com/CHIP-SPV/chipStar/issues/2138'
     Unit_hipStreamPerThread_ChildProc_StreamPerThreadTest: 'https://github.com/CHIP-SPV/chipStar/issues/2144'
     Unit_hipStreamPerThread_DeviceReset_1_StreamPerThreadTest: 'https://github.com/CHIP-SPV/chipStar/issues/2607'

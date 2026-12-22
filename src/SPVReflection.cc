@@ -80,6 +80,7 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
   };
   std::vector<EntryPoint> EntryPoints;
   bool Logical = false;
+  bool Physical = false;
 
   for (size_t I = 5; I < NumWords;) {
     const InstWord *W = &Stream[I];
@@ -90,6 +91,7 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
     case 14: // OpMemoryModel
       // Logical, or PhysicalStorageBuffer64 in a module with physical pointers.
       Logical = WC >= 3 && (W[1] == 0 || W[1] == 5348);
+      Physical = Logical && W[1] == 5348;
       break;
     case 15: // OpEntryPoint
       if (WC >= 4 && W[1] == 5 /*GLCompute*/) {
@@ -270,6 +272,7 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
     FInfo->ArgsBinding = ArgsBinding;
     Output.FuncInfoMap.emplace(EP.Name, FInfo);
   }
-  Output.HasNoIGBAs = true;
+  // A kernel with physical pointers may reach memory it was not passed.
+  Output.HasNoIGBAs = !Physical;
   return !Output.FuncInfoMap.empty();
 }
