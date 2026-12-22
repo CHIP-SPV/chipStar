@@ -60,6 +60,8 @@
 // for memset
 #ifdef __cplusplus
 #include <cstring>
+// Host float math overloads (e.g. modf(float, float *)), as CUDA's headers.
+#include <math.h>
 #else
 #warning "cuda_runtime.h is not C compatible"
 #endif
