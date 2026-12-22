@@ -4196,7 +4196,8 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
       VkBufferCreateInfo BufInfo{};
       BufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
       BufInfo.size = Need;
-      BufInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+      BufInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                      VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
       BufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
       VmaAllocationCreateInfo AI{};
       AI.usage = VMA_MEMORY_USAGE_GPU_ONLY;
@@ -4329,6 +4330,17 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     W.pBufferInfo = &BI;
   }
   std::vector<uint8_t> PCBlob = VkExecItem->getPushConstantBlob();
+  // A pointer loaded from memory reaches the buffer by its address.
+  if (Refl->LocalMemBytes > 0)
+    for (const auto &Buf : Refl->Buffers)
+      if (Buf.LocalMem && Buf.HasAddr && Buf.PCOffset >= 0 &&
+          Buf.PCOffset + 16 <= static_cast<int32_t>(PCBlob.size())) {
+        VkBufferDeviceAddressInfo Bdai{};
+        Bdai.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+        Bdai.buffer = LocalMem_.Buffer;
+        VkDeviceAddress Addr = vkGetBufferDeviceAddress(Device, &Bdai);
+        std::memcpy(PCBlob.data() + Buf.PCOffset + 8, &Addr, sizeof(Addr));
+      }
   VkBuffer PodBuf = VK_NULL_HANDLE;
   if (Refl->PodBufferBinding >= 0) {
     auto *Ctx = static_cast<CHIPContextVulkan *>(ChipDevice_->getContext());
