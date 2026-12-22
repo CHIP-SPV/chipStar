@@ -256,9 +256,12 @@ extern "C++" inline __device__ unsigned long atomicMax(unsigned long *address, u
 
 extern "C" __device__ double 
 __chip_atomic_max_f64(__chip_obfuscated_ptr_t address, double val);
+// CUDA has no float/double atomicMin/atomicMax; leave them for user code.
+#ifndef __CHIP_CUDA_COMPATIBILITY__
 extern "C++" inline __device__ double atomicMax(double *address, double val) {
   return __chip_atomic_max_f64(__chip_obfuscate_ptr(address), val);
 }
+#endif
 
 extern "C" __device__ int __chip_atomic_max_system_i(int *address, int val);
 extern "C++" inline __device__ int atomicMax_system(int *address, int val) {
@@ -508,6 +511,8 @@ extern "C++" inline __device__ void atomicAddNoRet(float *address, float val) {
   (void)__chip_atomic_add_f32(__chip_obfuscate_ptr(address), val);
 }
 
+// CUDA has no float/double atomicMin/atomicMax; leave them for user code.
+#ifndef __CHIP_CUDA_COMPATIBILITY__
 extern "C" __device__ float __chip_atomic_min_f32(__chip_obfuscated_ptr_t address, float val);
 extern "C" __device__ double __chip_atomic_min_f64(__chip_obfuscated_ptr_t address, double val);
 extern "C" __device__ float __chip_atomic_max_f32(__chip_obfuscated_ptr_t address, float val);
@@ -544,6 +549,7 @@ extern "C++" inline __device__ float atomicMax_system(float *address, float val)
 extern "C++" inline __device__ double atomicMax_system(double *address, double val) {
   return __chip_atomic_max_system_f64(__chip_obfuscate_ptr(address), val);
 }
+#endif
 
 extern "C" __device__ unsigned long __chip_atomic_cmpxchg_ul(unsigned long *address, unsigned long compare, unsigned long val);
 extern "C++" inline __device__ unsigned long atomicCAS(unsigned long *address, unsigned long compare, unsigned long val) {
