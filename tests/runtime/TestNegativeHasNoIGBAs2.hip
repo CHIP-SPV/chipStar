@@ -19,6 +19,7 @@ int main() {
   auto *ChipKernel = Backend->getActiveDevice()->findKernel(
       HostPtr(reinterpret_cast<const void *>(k)));
   // HasNoIGBAs should be false here.
-  std::cout << "PASSED\n";
-  return ChipKernel->getModule()->getInfo().HasNoIGBAs;
+  bool HasNoIGBAs = ChipKernel->getModule()->getInfo().HasNoIGBAs;
+  std::cout << (HasNoIGBAs ? "FAILED\n" : "PASSED\n");
+  return HasNoIGBAs;
 }
