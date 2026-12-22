@@ -122,6 +122,10 @@ add_compile_test(NAME cucc-include-cuda-runtime-twice
 add_compile_test(NAME cucc-host-modf
   COMPILE_OPTIONS "host-modf.cu -c -o /dev/null")
 
+# Deprecated cudaThread* runtime calls must still be declared.
+add_compile_test(NAME cucc-cuda-thread-apis
+  COMPILE_OPTIONS "-c cuda-thread-apis.cu -o /dev/null")
+
 # Match nvcc's -x behavior. It applies globally unlike in other compilers.
 # DISABLED: hipcc does not currently process '-x hip cuda-inside.cpp
 #           cuda-inside.c' line correctly.
