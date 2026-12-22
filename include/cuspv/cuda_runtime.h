@@ -633,6 +633,29 @@ static inline cudaError_t cudaDeviceSetCacheConfig(cudaFuncCache CacheCfg) {
 static inline cudaError_t cudaDeviceGetCacheConfig(cudaFuncCache *CacheCfg) {
   return hipDeviceGetCacheConfig(CacheCfg);
 }
+// Deprecated aliases, still declared by CUDA 12.
+DEPRECATED
+static inline cudaError_t cudaThreadSynchronize(void) {
+  return hipDeviceSynchronize();
+}
+DEPRECATED
+static inline cudaError_t cudaThreadExit(void) { return hipDeviceReset(); }
+DEPRECATED
+static inline cudaError_t cudaThreadSetLimit(cudaLimit Limit, size_t Value) {
+  return hipDeviceSetLimit(Limit, Value);
+}
+DEPRECATED
+static inline cudaError_t cudaThreadGetLimit(size_t *PValue, cudaLimit Limit) {
+  return hipDeviceGetLimit(PValue, Limit);
+}
+DEPRECATED
+static inline cudaError_t cudaThreadSetCacheConfig(cudaFuncCache CacheCfg) {
+  return hipDeviceSetCacheConfig(CacheCfg);
+}
+DEPRECATED
+static inline cudaError_t cudaThreadGetCacheConfig(cudaFuncCache *CacheCfg) {
+  return hipDeviceGetCacheConfig(CacheCfg);
+}
 static inline cudaError_t
 cudaDeviceGetSharedMemConfig(cudaSharedMemConfig *Cfg) {
   return hipDeviceGetSharedMemConfig(Cfg);
