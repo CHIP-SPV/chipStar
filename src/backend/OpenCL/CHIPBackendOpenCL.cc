@@ -2282,6 +2282,8 @@ void CHIPQueueOpenCL::finish() {
   {
     auto *Dev = static_cast<CHIPDeviceOpenCL *>(ChipDevice_);
     for (auto &Q : Dev->getQueuesNoLockCopy()) {
+      if (Q->isEmptyQueue())
+        continue;
       auto *OclQueue = static_cast<CHIPQueueOpenCL *>(Q);
       if (OclQueue->ClRegularQueue_.get()) {
         cl_int FlushStatus = clFlush(OclQueue->ClRegularQueue_.get());
