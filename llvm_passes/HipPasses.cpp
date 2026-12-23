@@ -1015,6 +1015,8 @@ public:
       if (auto *BO = dyn_cast<BinaryOperator>(&I);
           BO && BO->getOpcode() == Instruction::FDiv &&
           !BO->hasAllowReciprocal() &&
+          // OpFDiv's own bound is enough for a division allowed 2.5 ulp.
+          cast<FPMathOperator>(BO)->getFPAccuracy() < 2.5f &&
           (BO->getType()->getScalarType()->isFloatTy() ||
            BO->getType()->getScalarType()->isDoubleTy()))
         Divs.push_back(BO);
