@@ -181,6 +181,9 @@ add_shell_test(TestFix1409WarpsPin.bash)
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanFloatAtomicLockElect.bash)
 endif()
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanRetypeWideLane.bash)
+endif()
 
 add_test(NAME "TestHipccNeedsDashO"
   COMMAND ${CMAKE_BINARY_DIR}/bin/hipcc
