@@ -241,6 +241,8 @@ add_shell_test(TestFix1673DynMemCallConv.bash)
 # A load or store behind a phi of pointers moves into the branches (#2496).
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanPhiAccess.bash)
+  # Nor may the moved access run on a path that never reached it (#2848).
+  add_shell_test(TestVulkanPhiAccessSwitch.bash)
 endif()
 
 add_hipcc_test(TestZeroLenArrayTypes.hip TEST_NAME TestZeroLenArrayTypes-O0
