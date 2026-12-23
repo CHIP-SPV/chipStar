@@ -2311,11 +2311,18 @@ class HipVulkanSplitPhiAccessesPass
       auto *J = dyn_cast<Instruction>(V);
       return J && J->getParent() == BB;
     };
+    // An index computed in the block must be a phi or a cast of one, which
+    // each predecessor has a value for.
+    auto Movable = [&](Value *V) {
+      if (auto *C = dyn_cast<CastInst>(V); C && InBB(C))
+        V = C->getOperand(0);
+      return !InBB(V) || isa<PHINode>(V);
+    };
     Value *Ptr = getLoadStorePointerOperand(&I);
     auto *G = dyn_cast<GetElementPtrInst>(Ptr);
     auto *P = dyn_cast<PHINode>(G ? G->getPointerOperand() : Ptr);
     if (!P || P->getParent() != BB ||
-        (G && (G->getParent() != BB || any_of(G->indices(), InBB))) ||
+        (G && (G->getParent() != BB || !all_of(G->indices(), Movable))) ||
         (St && InBB(St->getValueOperand()) &&
          !isa<PHINode>(St->getValueOperand())) ||
         any_of(make_range(BB->getFirstNonPHIIt(), I.getIterator()),
@@ -2349,10 +2356,21 @@ public:
           if (!R) {
             IRBuilder<> B(Pred->getTerminator());
             Value *Ptr = V;
-            if (G)
-              Ptr = B.CreateGEP(G->getSourceElementType(), V,
-                                SmallVector<Value *, 4>(G->indices()), "",
+            if (G) {
+              SmallVector<Value *, 4> Idx;
+              for (Value *X : G->indices()) {
+                auto *C = dyn_cast<CastInst>(X);
+                C = C && C->getParent() == &BB ? C : nullptr;
+                Value *Src = C ? C->getOperand(0) : X;
+                if (auto *XP = dyn_cast<PHINode>(Src);
+                    XP && XP->getParent() == &BB)
+                  Src = XP->getIncomingValueForBlock(Pred);
+                Idx.push_back(
+                    C ? B.CreateCast(C->getOpcode(), Src, C->getType()) : Src);
+              }
+              Ptr = B.CreateGEP(G->getSourceElementType(), V, Idx, "",
                                 G->getNoWrapFlags());
+            }
             if (L) {
               R = B.CreateAlignedLoad(L->getType(), Ptr, L->getAlign());
             } else {
