@@ -181,6 +181,10 @@ add_shell_test(TestFix1678SpillerCallConv.bash)
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanConstTableCopy.bash)
 endif()
+# An integer the client passed is used as a buffer address (#2850).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanIntToPtr.bash)
+endif()
 
 # Kernels whose lanes exchange data are pinned to the warp size (#1409).
 add_shell_test(TestFix1409WarpsPin.bash)
