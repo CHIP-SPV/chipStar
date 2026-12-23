@@ -92,6 +92,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [PENNANT](https://github.com/lanl/PENNANT) CUDA (`cuda` branch). Native Vulkan (W6400, GTX 1650; its Thrust sort runs on the host, see https://github.com/CHIP-SPV/chipStar/issues/1429, and its own `atomicMin(double*)` needs https://github.com/CHIP-SPV/chipStar/pull/2824).
 - [SIMULATeQCD](https://github.com/LatticeQCD/SIMULATeQCD) HIP. Native Vulkan (W6400, GTX 1650) builds and passes `simpleFunctorTest`; the reference tests need #2781, #2832, #2833 and https://github.com/CHIP-SPV/rocPRIM/pull/9.
 - [SPH-EXA](https://github.com/sphexa-org/sphexa) HIP. Native Vulkan does not compile yet: rocThrust kernels need #2850, and the system thrust headers must not shadow rocThrust (#1429).
+- [CoMD-CUDA](https://github.com/NVIDIA/CoMD-CUDA) CUDA. Native Vulkan (W6400, GTX 1650) matches the CPU reference for LJ and EAM with app patches (inline PTX, the cub scan) and `-D__CUDA_ARCH__=750` (#2692); the EAM `cta_cell` kernel needs #1741.
 
 ## Getting Started
 
