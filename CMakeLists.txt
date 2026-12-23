@@ -1294,8 +1294,9 @@ install(TARGETS CHIP
   INCLUDES DESTINATION ${CHIP_CMAKE_INSTALL_INCLUDEDIR}
 )
 
-# libcuda and libcudart symlink to libCHIP; libcudadevrt.so and
-# libcudart_static.a are empty placeholders for find_package(CUDAToolkit).
+# libcuda, libcudart and libcudart_static.a symlink to libCHIP; libcudadevrt.so
+# is an empty placeholder for find_package(CUDAToolkit).
+file(REMOVE "${CMAKE_BINARY_DIR}/libcudart_static.a")
 if(CHIP_BUILD_SHARED_LIBS)
   set(CHIP_SO "${CMAKE_SHARED_LIBRARY_PREFIX}CHIP${CMAKE_SHARED_LIBRARY_SUFFIX}")
   foreach(cuda_lib cuda cudart)
@@ -1304,9 +1305,12 @@ if(CHIP_BUILD_SHARED_LIBS)
     file(CREATE_LINK "${CHIP_SO}" "${cuda_link}" SYMBOLIC)
     install(FILES "${cuda_link}" DESTINATION ${CHIP_CMAKE_INSTALL_LIBDIR})
   endforeach()
+  # FindCUDA links this archive by full path; ld accepts a shared object under any name.
+  file(CREATE_LINK "${CHIP_SO}" "${CMAKE_BINARY_DIR}/libcudart_static.a" SYMBOLIC)
+else()
+  file(WRITE "${CMAKE_BINARY_DIR}/libcudart_static.a" "")
 endif()
 file(WRITE "${CMAKE_BINARY_DIR}/libcudadevrt.so" "")
-file(WRITE "${CMAKE_BINARY_DIR}/libcudart_static.a" "")
 
 install(FILES
   "${CMAKE_BINARY_DIR}/libcudadevrt.so"
