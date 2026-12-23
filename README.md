@@ -90,6 +90,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [miniFE](https://github.com/Mantevo/miniFE) CUDA. Native Vulkan (W6400; the GTX 1650 needs `__syncwarp()` in the dot product reduction, see https://github.com/CHIP-SPV/chipStar/issues/2544).
 - [Kripke](https://github.com/LLNL/Kripke) HIP through RAJA. Native Vulkan (W6400, GTX 1650; CMake 4.3 adds `-nogpulib` to chipStar HIP compiles, which must be removed on Vulkan).
 - [PENNANT](https://github.com/lanl/PENNANT) CUDA (`cuda` branch). Native Vulkan (W6400, GTX 1650; its Thrust sort runs on the host, see https://github.com/CHIP-SPV/chipStar/issues/1429, and its own `atomicMin(double*)` needs https://github.com/CHIP-SPV/chipStar/pull/2824).
+- [SIMULATeQCD](https://github.com/LatticeQCD/SIMULATeQCD) HIP. Native Vulkan (W6400, GTX 1650) builds and passes `simpleFunctorTest`; the reference tests need #2781, #2832, #2833 and https://github.com/CHIP-SPV/rocPRIM/pull/9.
 
 ## Getting Started
 
