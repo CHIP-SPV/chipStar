@@ -1,4 +1,4 @@
-// Legacy stream work and hipDeviceSynchronize wait for another thread's
+// Legacy stream work, hipStreamSynchronize(0) and hipDeviceSynchronize wait for another thread's
 // hipStreamPerThread.
 
 #include <hip/hip_runtime.h>
@@ -69,11 +69,27 @@ static bool deviceSync() {
   return Ok;
 }
 
+static bool streamSyncNull() {
+  int *H;
+  hipHostMalloc((void **)&H, sizeof(int) * N);
+  for (int I = 0; I < N; ++I)
+    H[I] = -1;
+  bool Ok = false;
+  withHelper(H, [&] {
+    hipStreamSynchronize(nullptr);
+    Ok = countBad(H) == 0;
+  });
+  hipHostFree(H);
+  return Ok;
+}
+
 int main() {
   bool Legacy = legacyStream();
   bool Dev = deviceSync();
+  bool Null = streamSyncNull();
   printf("legacy stream: %s\n", Legacy ? "ok" : "bad");
   printf("hipDeviceSynchronize: %s\n", Dev ? "ok" : "bad");
-  puts(Legacy && Dev ? "PASS" : "FAIL");
-  return Legacy && Dev ? 0 : 1;
+  printf("hipStreamSynchronize(0): %s\n", Null ? "ok" : "bad");
+  puts(Legacy && Dev && Null ? "PASS" : "FAIL");
+  return Legacy && Dev && Null ? 0 : 1;
 }
