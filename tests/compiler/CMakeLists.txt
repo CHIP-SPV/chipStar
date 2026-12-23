@@ -225,6 +225,10 @@ endif()
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanSharedNullPointer.bash)
 endif()
+# A by-value argument's pointer array indexed at run time (#2781).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanByvalPtrTable.bash)
+endif()
 
 # A local array initialized with shared memory addresses must compile (#1692).
 add_hipcc_test(TestFix1692DynSharedLocalInit.hip HIPCC_OPTIONS -O2 -c)
