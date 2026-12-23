@@ -3637,16 +3637,22 @@ public:
            !ST->getElementType(0)->isEmptyTy();
            ST = dyn_cast<StructType>(VT))
         VT = ST->getElementType(0);
+      // Any other struct of numbers is retyped by its accesses, as an array.
+      std::function<bool(Type *)> Numbers = [&](Type *T) {
+        if (isa<StructType, ArrayType>(T))
+          return !T->isEmptyTy() && all_of(T->subtypes(), Numbers);
+        return T->isIntOrIntVectorTy() || T->isFPOrFPVectorTy();
+      };
+      bool Agg = isa<ArrayType>(VT) || (isa<StructType>(VT) && Numbers(VT));
       if (GV.getAddressSpace() != SPIRV_WORKGROUP_AS || GV.isDeclaration() ||
-          !(isa<ArrayType>(VT) || VT->isIntOrIntVectorTy() ||
-            VT->isFPOrFPVectorTy()))
+          !(Agg || VT->isIntOrIntVectorTy() || VT->isFPOrFPVectorTy()))
         continue;
       SmallVector<Instruction *, 8> Accesses, Markers;
       SetVector<Value *> Derived;
       if (!collectAll(&GV, Accesses, Markers, Derived) || Accesses.empty())
         continue;
       // A scalar accessed only as its own type needs nothing.
-      if (!isa<ArrayType>(VT) &&
+      if (!Agg &&
           all_of(Accesses, [&](Instruction *I) { return accessType(I) == VT; }))
         continue;
       // Each function gets its own array: the kernels of a module may use
@@ -3664,7 +3670,7 @@ public:
         Type *T = uniformType(Is, Total, DL);
         auto *ArrTy = ArrayType::get(T, Total / DL.getTypeAllocSize(T));
         // A scalar stays one: its accesses' zero index folds to it.
-        Type *NewTy = isa<ArrayType>(VT) || ArrTy->getNumElements() != 1
+        Type *NewTy = Agg || ArrTy->getNumElements() != 1
                           ? ArrTy
                           : T;
         auto *NewGV = new GlobalVariable(
