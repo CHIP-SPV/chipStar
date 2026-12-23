@@ -3400,8 +3400,8 @@ class HipVulkanRetypeArraysPass
                    : emitGEPOffset(&B, DL, cast<User>(G));
     return Memo[P] = B.CreateAdd(Base, B.CreateSExtOrTrunc(O, I64));
   }
-  // The narrowest type Is access, if the others are plain loads and stores of
-  // a whole number of it (which are split) and Total bytes are too.
+  // The element type for Is: their narrowest type or a wider atomic's, if the
+  // others are plain loads and stores of a whole number or a part of it.
   static Type *uniformType(ArrayRef<Instruction *> Is, uint64_t Total,
                            const DataLayout &DL) {
     // The smallest access type; of equal ones an atomic's, which cannot change.
@@ -3412,21 +3412,32 @@ class HipVulkanRetypeArraysPass
           (S == DL.getTypeAllocSize(T) && !isa<LoadInst, StoreInst>(I)))
         T = accessType(I);
     }
+    // An atomic cannot be split: a wider one sets the type, and the narrower
+    // accesses take a part of an element.
+    for (Instruction *I : Is)
+      if (!isa<LoadInst, StoreInst>(I) &&
+          DL.getTypeAllocSize(accessType(I)) > DL.getTypeAllocSize(T))
+        T = accessType(I);
     uint64_t Size = DL.getTypeAllocSize(T);
     if (!isPowerOf2_64(Size) || Total % Size || T->isAggregateType())
       return nullptr;
     for (Instruction *I : Is) {
-      // The index drops the offset's low bits: each must be aligned to T.
-      if (isa<LoadInst, StoreInst>(I) && getLoadStoreAlignment(I).value() < Size)
-        return nullptr;
       Type *A = accessType(I);
       uint64_t ASize = DL.getTypeAllocSize(A);
+      // The index drops the offset's low bits: each must be aligned to T, or
+      // to itself inside an element.
+      if (isa<LoadInst, StoreInst>(I) &&
+          getLoadStoreAlignment(I).value() < std::min(Size, ASize))
+        return nullptr;
       auto *L = dyn_cast<LoadInst>(I);
       auto *S = dyn_cast<StoreInst>(I);
       if (A != T && (!(L ? L->isSimple() : S && S->isSimple()) ||
                      A->isAggregateType() ||
                      A->isPtrOrPtrVectorTy() || T->isPtrOrPtrVectorTy() ||
-                     ASize % Size || DL.getTypeSizeInBits(A) != ASize * 8 ||
+                     (ASize < Size ? !T->isIntegerTy() || A->isVectorTy() ||
+                                         !isPowerOf2_64(ASize)
+                                   : ASize % Size != 0) ||
+                     DL.getTypeSizeInBits(A) != ASize * 8 ||
                      DL.getTypeSizeInBits(T) != Size * 8))
         return nullptr;
     }
@@ -3449,6 +3460,33 @@ class HipVulkanRetypeArraysPass
       Type *A = accessType(I);
       if (A == T) {
         I->setOperand(pointerIndex(I), Elt(0));
+        continue;
+      }
+      // A part of an element: a load shifts it out, a store clears and sets it
+      // with atomics, which leave the writers of its neighbours alone.
+      if (uint64_t ASize = DL.getTypeAllocSize(A); ASize < Size) {
+        Type *PartTy = B.getIntNTy(ASize * 8);
+        Value *Sh = B.CreateShl(
+            B.CreateAnd(B.CreateZExtOrTrunc(Off, T), Size - 1), 3);
+        if (auto *Ld = dyn_cast<LoadInst>(I)) {
+          Value *W = B.CreateAlignedLoad(T, Elt(0), Align(Size));
+          Ld->replaceAllUsesWith(B.CreateBitCast(
+              B.CreateTrunc(B.CreateLShr(W, Sh), PartTy), A));
+        } else {
+          Value *V = B.CreateBitCast(cast<StoreInst>(I)->getValueOperand(),
+                                     PartTy);
+          Value *Mask = B.CreateShl(
+              ConstantInt::get(T, maskTrailingOnes<uint64_t>(ASize * 8)), Sh);
+          SyncScope::ID WG =
+              I->getContext().getOrInsertSyncScopeID("workgroup");
+          Value *P = Elt(0);
+          B.CreateAtomicRMW(AtomicRMWInst::And, P, B.CreateNot(Mask),
+                            Align(Size), AtomicOrdering::Monotonic, WG);
+          B.CreateAtomicRMW(AtomicRMWInst::Or, P,
+                            B.CreateShl(B.CreateZExt(V, T), Sh), Align(Size),
+                            AtomicOrdering::Monotonic, WG);
+        }
+        I->eraseFromParent();
         continue;
       }
       unsigned N = DL.getTypeAllocSize(A) / Size;
@@ -3642,7 +3680,11 @@ public:
           continue;
         uint64_t Total = DL.getTypeAllocSize(AI->getAllocatedType());
         Type *T = uniformType(Accesses, Total, DL);
-        if (!T)
+        // Private memory has no atomics to take a part of an element with.
+        if (!T || any_of(Accesses, [&](Instruction *I) {
+              return DL.getTypeAllocSize(accessType(I)) <
+                     DL.getTypeAllocSize(T);
+            }))
           continue;
         // WORKAROUND(CHIP-SPV/chipStar#2618, no Mesa report): ANV on Xe2 mixes
         // lanes on 64-bit private accesses; move them as two 32-bit halves.
