@@ -2815,6 +2815,10 @@ public:
         // Pointer fields only read whole are forwarded, not copied.
         SmallVector<std::pair<LoadInst *, int64_t>, 4> Fwd;
         bool Forward = true;
+        // A load at a run-time offset may read any pointer field, so none can
+        // be an argument: the copy holds the addresses the client passed.
+        bool InPlace = false, VarGEP = false, Unbounded = false;
+        SmallVector<GetElementPtrInst *, 8> GEPs;
         // Accesses start somewhere in [first, first + second].
         using Span = std::pair<int64_t, int64_t>;
         uint64_t AllocSize = DL.getTypeAllocSize(T);
@@ -2840,6 +2844,8 @@ public:
             [&](Value *V, std::optional<Span> R) {
               for (User *U : V->users()) {
                 if (auto *G = dyn_cast<GetElementPtrInst>(U)) {
+                  GEPs.push_back(G);
+                  VarGEP |= !G->hasAllConstantIndices();
                   // Only inbounds GEPs retain object bounds.
                   std::optional<Span> N;
                   APInt O(DL.getIndexTypeSizeInBits(G->getType()), 0);
@@ -2867,8 +2873,11 @@ public:
                   };
                   if (L->isSimple() && any_of(Offs, Field))
                     Fwd.emplace_back(L, R->first);
-                  else
-                    Forward &= !Overlaps(R, L->getType());
+                  else if (Overlaps(R, L->getType())) {
+                    Forward = false;
+                    InPlace |= R && R->second;
+                    Unbounded |= !R;
+                  }
                 } else if (auto *St = dyn_cast<StoreInst>(U)) {
                   Type *VT = St->getValueOperand()->getType();
                   Forward &= St->getPointerOperand() == V && !HasPtr(VT) &&
@@ -2882,8 +2891,17 @@ public:
               }
             };
         Walk(A, Span{0, 0});
-        AllocaInst *Copy =
-            B.CreateAlloca(Forward ? NewT : T, DL.getAllocaAddrSpace());
+        InPlace |= VarGEP && Unbounded;
+        SmallVector<std::pair<uint64_t, Type *>, 4> Ignored;
+        if (InPlace)
+          for (GetElementPtrInst *G : GEPs) {
+            Type *S = withoutPtrs(DL, G->getSourceElementType(), 0, Ignored);
+            G->setSourceElementType(S);
+            G->setResultElementType(GetElementPtrInst::getIndexedType(
+                S, SmallVector<Value *, 4>(G->indices())));
+          }
+        AllocaInst *Copy = B.CreateAlloca(Forward || InPlace ? NewT : T,
+                                          DL.getAllocaAddrSpace());
         Copy->setAlignment(A->getParamAlign().valueOrOne());
         A->replaceAllUsesWith(Copy);
         B.CreateStore(B.CreateLoad(NewT, A), Copy);
@@ -2900,6 +2918,8 @@ public:
               }
             continue;
           }
+          if (InPlace)
+            continue;
           Value *Field = B.CreateConstInBoundsGEP1_64(B.getInt8Ty(), Copy, Off);
           B.CreateStore(B.CreatePointerBitCastOrAddrSpaceCast(P, PtrTy), Field);
         }
