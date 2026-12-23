@@ -140,6 +140,14 @@ if(NOT CHIP_BUILD_SHARED_LIBS AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
       -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix2202StaticLibLinksWithoutLTO.o)
 endif()
 
+if(CHIP_BUILD_SHARED_LIBS AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
+  # Reproduce #2787: FindCUDA links libcudart_static.a by full path with the host compiler.
+  add_test(NAME TestFix2787CudartStatic
+    COMMAND ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2787CudartStatic.cc
+      ${CMAKE_BINARY_DIR}/libcudart_static.a -Wl,-rpath,${CMAKE_BINARY_DIR}
+      -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix2787CudartStatic)
+endif()
+
 if(CHIP_BUILD_SHARED_LIBS AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
 # Reproduce #2042: CMake's CUDA language and find_package(CUDAToolkit) must
 # work with the installed cucc, with or without the toolchain file.
