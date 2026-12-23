@@ -2344,7 +2344,7 @@ public:
         for (BasicBlock *Pred : SmallSetVector<BasicBlock *, 4>(
                  P->block_begin(), P->block_end()))
           if (Pred->getSingleSuccessor() != &BB)
-            SplitEdge(Pred, &BB);
+            SplitBlockPredecessors(&BB, {Pred}, ".phi");
         auto *G = dyn_cast<GetElementPtrInst>(getLoadStorePointerOperand(&I));
         auto *L = dyn_cast<LoadInst>(&I);
         PHINode *NP = L ? PHINode::Create(L->getType(), P->getNumIncomingValues(),
