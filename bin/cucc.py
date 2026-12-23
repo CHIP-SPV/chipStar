@@ -41,9 +41,10 @@ from typing import List, Set, Optional
 # CUDA code in CMake without find_package().
 # TODO: Add an option or env-var for controlling the value of this.
 MASQUERADE_AS_NVCC = True
-DEFAULT_VERSION_BANNER = """\
+NVCC_VERSION = "12.5.40"
+DEFAULT_VERSION_BANNER = f"""\
 nvcc: NVIDIA (R) Cuda compiler driver
- V12.5.40"""
+Cuda compilation tools, release {NVCC_VERSION.rsplit('.', 1)[0]}, V{NVCC_VERSION}"""
 DEFAULT_COMPUTE_CAPABILITY = 80
 
 def error_exit(msg : str):
