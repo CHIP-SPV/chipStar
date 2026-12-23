@@ -3489,6 +3489,45 @@ class HipVulkanRetypeArraysPass
         I->eraseFromParent();
         continue;
       }
+      // A vector whose lanes are M whole elements of T: each lane moves as an
+      // integer of its own width, so none is wider than 64 bits.
+      unsigned M = LaneSize > Size && LaneSize % Size == 0 ? LaneSize / Size : 0;
+      if (M && LaneSize <= 8 && DL.getTypeSizeInBits(LaneTy) == LaneSize * 8) {
+        Type *LaneInt = B.getIntNTy(LaneSize * 8), *EltInt = B.getIntNTy(Size * 8);
+        unsigned NL = VT->getNumElements();
+        if (auto *St = dyn_cast<StoreInst>(I)) {
+          for (unsigned J = 0; J < NL; ++J) {
+            Value *Lane = B.CreateBitCast(
+                B.CreateExtractElement(St->getValueOperand(), J), LaneInt);
+            for (unsigned K = 0; K < M; ++K)
+              B.CreateAlignedStore(
+                  B.CreateBitCast(
+                      B.CreateTrunc(B.CreateLShr(Lane, K * Size * 8), EltInt),
+                      T),
+                  Elt(J * M + K),
+                  commonAlignment(St->getAlign(), (J * M + K) * Size));
+          }
+        } else {
+          auto *Ld = cast<LoadInst>(I);
+          Value *V = PoisonValue::get(VT);
+          for (unsigned J = 0; J < NL; ++J) {
+            Value *Lane = ConstantInt::get(LaneInt, 0);
+            for (unsigned K = 0; K < M; ++K) {
+              Value *E = B.CreateAlignedLoad(
+                  T, Elt(J * M + K),
+                  commonAlignment(Ld->getAlign(), (J * M + K) * Size));
+              Lane = B.CreateOr(
+                  Lane, B.CreateShl(B.CreateZExt(B.CreateBitCast(E, EltInt),
+                                                 LaneInt),
+                                    K * Size * 8));
+            }
+            V = B.CreateInsertElement(V, B.CreateBitCast(Lane, LaneTy), J);
+          }
+          Ld->replaceAllUsesWith(V);
+        }
+        I->eraseFromParent();
+        continue;
+      }
       // Other wider accesses: one per element, through an integer of its width.
       // WORKAROUND(CHIP-SPV/chipStar#1742, no upstream report): GlobalISel
       // asserts on a scalar to vector bitcast wider than a shader vector.
