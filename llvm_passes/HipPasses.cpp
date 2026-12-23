@@ -976,6 +976,52 @@ static void addFullLinkTimePasses(ModulePassManager &MPM) {
 
 // The native Vulkan pipeline; it needs LLVM 24's SPIR-V shader intrinsics.
 #ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
+// An integer made into a buffer pointer is an address the client passed: it
+// goes through a local slot, since the backend takes addresses only from
+// pointers loaded from memory.
+class HipVulkanIntToPtrPass
+    : public HipRequiredPassInfoMixin<HipVulkanIntToPtrPass> {
+  // V is computed from the address of a local or shared variable.
+  static bool fromVariable(Value *V, SmallPtrSetImpl<Value *> &Seen) {
+    if (!Seen.insert(V).second)
+      return false;
+    if (auto *P = dyn_cast<PtrToIntOperator>(V)) {
+      const Value *O = getUnderlyingObject(P->getPointerOperand());
+      return isa<AllocaInst>(O) || isa<GlobalVariable>(O);
+    }
+    auto *I = dyn_cast<Instruction>(V);
+    return I && (isa<BinaryOperator, PHINode, SelectInst, CastInst>(I)) &&
+           any_of(I->operands(),
+                  [&](Value *Op) { return fromVariable(Op, Seen); });
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    const DataLayout &DL = F.getDataLayout();
+    AllocaInst *Slot = nullptr;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      auto *C = dyn_cast<IntToPtrInst>(&I);
+      SmallPtrSet<Value *, 8> Seen;
+      if (!C || isa<PtrToIntOperator>(C->getOperand(0)) ||
+          (C->getAddressSpace() != SPIRV_CROSSWORKGROUP_AS &&
+           C->getAddressSpace() != SPIRV_GENERIC_AS) ||
+          fromVariable(C->getOperand(0), Seen))
+        continue;
+      Type *IntTy = DL.getIntPtrType(C->getType());
+      if (!Slot)
+        Slot = new AllocaInst(IntTy, DL.getAllocaAddrSpace(), "",
+                              F.getEntryBlock().getFirstInsertionPt());
+      IRBuilder<> B(C);
+      B.CreateStore(B.CreateZExtOrTrunc(C->getOperand(0), IntTy), Slot);
+      C->replaceAllUsesWith(B.CreateLoad(C->getType(), Slot));
+      C->eraseFromParent();
+    }
+    return Slot ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+#endif
+
+#ifdef CHIP_USE_NATIVE_VULKAN_SPIRV
 // Erases globals nothing uses. chipStar's runtime globals are
 // externally_initialized, which keeps Internalize and GlobalDCE off them, and
 // Vulkan has no linking to resolve them.
@@ -4566,6 +4612,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(FixIrreduciblePass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(UnifyLoopExitsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(StructurizeCFGPass()));
+  // Last, so that nothing folds the slot away.
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanIntToPtrPass()));
 }
 #endif
 
