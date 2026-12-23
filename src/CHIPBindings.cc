@@ -3889,9 +3889,13 @@ static inline hipError_t hipStreamSynchronizeInternal(hipStream_t Stream) {
     for (auto Q : Dev->getQueuesNoLock())
       if (Q->getQueueFlags().isBlocking() && !Q->isEmptyQueue())
         Q->finish();
-    auto *PT = chipstar::Device::getLivePerThreadQueue();
-    if (PT && PT->getDevice() == Dev && !PT->isEmptyQueue())
-      PT->finish();
+    // Legacy first: its finish maps managed memory, so the walk's finishes
+    // don't re-enter the list lock.
+    ChipQueue->finish();
+    Dev->forEachPerThreadQueue([](chipstar::Queue *Q) {
+      if (!Q->isEmptyQueue())
+        Q->finish();
+    });
   }
 
   ChipQueue->finish();
