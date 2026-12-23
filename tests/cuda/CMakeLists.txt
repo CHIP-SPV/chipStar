@@ -45,6 +45,10 @@ add_compile_test(NAME cucc-hello COMPILE_OPTIONS "hello.cu -o /dev/null")
 add_compile_test(NAME cucc-user-atomic-minmax
   COMPILE_OPTIONS "user-atomic-minmax.cu -c -o /dev/null")
 
+# CUDA toolkit headers that CUDA sources include directly.
+add_compile_test(NAME cucc-device-headers
+  COMPILE_OPTIONS "-c device-headers.cu -o /dev/null")
+
 # nvcc allows and ignores '-std=c++##' for C inputs.
 add_compile_test(NAME cucc-std-plus-c-input
   COMPILE_OPTIONS "-std=c++17 some.c -E -o /dev/null")
