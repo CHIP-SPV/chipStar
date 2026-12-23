@@ -80,7 +80,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [miniWeather](https://github.com/mrnorman/miniWeather) HIP via YAKL. Level Zero and OpenCL.
 - [Gpufit](https://github.com/gpufit/Gpufit) CUDA. Level Zero and OpenCL; native Vulkan (W6400, GTX 1650) needs https://github.com/CHIP-SPV/chipStar/pull/2790.
 - [AutoDock-GPU](https://github.com/ccsb-scripps/AutoDock-GPU) CUDA. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650).
-- [cuSZ](https://github.com/szcompressor/cuSZ) CUDA. Level Zero and OpenCL for the Lorenzo, spline and Huffman codecs; the LC codecs decode wrong data.
+- [cuSZ](https://github.com/szcompressor/cuSZ) CUDA. Level Zero and OpenCL for the Lorenzo, spline and Huffman codecs; the LC codecs decode wrong data. Native Vulkan does not compile yet (#2834, #2835).
 - [Quicksilver](https://github.com/LLNL/Quicksilver) HIP. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan about 20x slower than the CPU on `small.inp`).
 - [GPUMD](https://github.com/brucefan1983/GPUMD) CUDA, built as HIP. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan the Tersoff potential works, NEP needs https://github.com/CHIP-SPV/chipStar/issues/2781).
 - [LAMMPS](https://github.com/lammps/lammps) HIP, GPU package. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan its kernels must be launched through `kernelParams` instead of a packed argument buffer, see https://github.com/CHIP-SPV/chipStar/issues/2714).
