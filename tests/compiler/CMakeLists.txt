@@ -301,6 +301,10 @@ add_shell_test(TestFix2567ByvalTextureLowering.bash)
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanSelectLoad.bash)
 endif()
+# Nor through a phi of two shared arrays indexed by another phi (#1740).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanPhiArraysPhiIndex.bash)
+endif()
 # A constant zero length copy must not reach SPIR-V emission.
 add_shell_test(TestFix1634ZeroLengthCopy.bash)
 add_shell_test(TestFix2110GlobalVarUsedList.bash)
