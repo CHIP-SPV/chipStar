@@ -294,6 +294,10 @@ if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
   add_shell_test(TestFix2115KernelInUsedList.bash)
 endif()
 add_shell_test(TestFix1640AggregateInitGlobalAddress.bash)
+# A float division allowed 2.5 ulp keeps its plain fdiv (#2778).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanRelaxedDivide.bash)
+endif()
 if(CHIP_LLVM_USE_INTERGRATED_SPIRV)
   add_shell_test(TestFix1654FPContract.bash)
   # Fails the day the backend stops forcing ContractionOff. Read its header.
