@@ -156,6 +156,7 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanClcFmaArity.bash)
   # Shared memory typed as a struct wrapping an array must be retyped (#2791).
   add_shell_test(TestVulkanRetypeStruct.bash)
+  add_shell_test(TestVulkanRetypeStructMembers.bash)
 endif()
 
 add_hipcc_test(TestHipccAcceptCcFiles.cc HIPCC_OPTIONS)
