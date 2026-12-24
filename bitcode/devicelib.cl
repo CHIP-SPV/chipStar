@@ -707,6 +707,22 @@ EXPORT unsigned long __chip_atomic_max_system_ul(DEFAULT_AS unsigned long *addre
   return (unsigned long)__chip_atomic_max_system_l((DEFAULT_AS ulong *)address, (ulong)val);
 }
 
+long OVLD atomic_fetch_min_explicit (volatile __generic atomic_long *, long,
+                                     memory_order order, memory_scope scope);
+long OVLD atomic_fetch_max_explicit (volatile __generic atomic_long *, long,
+                                     memory_order order, memory_scope scope);
+
+#define DEF_CHIP_ATOMIC_LL(NAME, OP, ORDER, SCOPE)                            \
+  EXPORT long __chip_atomic_##NAME##_ll(DEFAULT_AS long *address, long val) { \
+    return atomic_fetch_##OP##_explicit(                                      \
+        (volatile __generic atomic_long *)address, val,                       \
+        memory_order_##ORDER, memory_scope_##SCOPE);                          \
+  }
+DEF_CHIP_ATOMIC_LL(min, min, relaxed, device)
+DEF_CHIP_ATOMIC_LL(min_system, min, seq_cst, all_svm_devices)
+DEF_CHIP_ATOMIC_LL(max, max, relaxed, device)
+DEF_CHIP_ATOMIC_LL(max_system, max, seq_cst, all_svm_devices)
+
 EXPORT unsigned long __chip_atomic_cmpxchg_ul(DEFAULT_AS unsigned long *address, unsigned long compare, unsigned long val) {
   return (unsigned long)__chip_atomic_cmpxchg_l((DEFAULT_AS ulong *)address, (ulong)compare, (ulong)val);
 }
