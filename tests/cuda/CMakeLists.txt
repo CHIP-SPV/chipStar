@@ -72,6 +72,12 @@ set_tests_properties(cucc-alt-version-string PROPERTIES
   ENVIRONMENT CUCC_VERSION_STRING="My custom version string"
   PASS_REGULAR_EXPRESSION "My custom version string")
 
+# CMake's legacy FindCUDA parses "release X.Y" from the --version output.
+add_compile_test(NAME TestFix2785CuccNvccReleaseLine
+  COMPILE_OPTIONS "--version")
+set_tests_properties(TestFix2785CuccNvccReleaseLine PROPERTIES
+  PASS_REGULAR_EXPRESSION "release [0-9]+\\.[0-9]+, V[0-9]+\\.[0-9]+\\.[0-9]+")
+
 # -g must reach the compiler and not be taken as an abbreviation of -gencode.
 add_compile_test(NAME TestFix2677CuccDebug
   COMPILE_OPTIONS "-Xcompiler -g -Xcompiler=-Wall hello.cu -c -o /dev/null")
