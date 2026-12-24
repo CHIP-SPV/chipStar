@@ -151,6 +151,10 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   # native_* builtins must skip the precise fdiv/sqrt expansion (#2779).
   add_shell_test(TestVulkanNativeMathFast.bash)
 endif()
+# Empty inline assembly (#2873).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanEmptyAsm.bash)
+endif()
 
 add_hipcc_test(TestHipccAcceptCcFiles.cc HIPCC_OPTIONS)
 add_hipcc_test(TestHipccAcceptCppFiles.cpp HIPCC_OPTIONS)
