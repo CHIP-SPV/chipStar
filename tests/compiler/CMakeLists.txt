@@ -207,6 +207,10 @@ add_shell_test(TestFix1670DynMemCallArgs.bash)
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanLoopExits.bash)
 endif()
+# A shared pointer that may be null (#1740).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanSharedNullPointer.bash)
+endif()
 
 # A local array initialized with shared memory addresses must compile (#1692).
 add_hipcc_test(TestFix1692DynSharedLocalInit.hip HIPCC_OPTIONS -O2 -c)

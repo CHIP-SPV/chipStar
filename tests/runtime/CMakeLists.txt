@@ -155,6 +155,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestFix2286VulkanDestroyStreamInCallback.hip)
   # Native Vulkan only: that backend marks floating-point arithmetic exact.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFloatNoRearrange.hip)
+  # Native Vulkan only: its lowering of a null shared pointer.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedNullPointer.hip)
   # Native Vulkan only: its lowering of pointer parameters.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanVolatilePointerParam.hip
     TestVulkanPointerInMemory.hip TestVulkanManagedPointerInMemory.hip)
