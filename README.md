@@ -100,6 +100,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [MCX](https://github.com/fangq/mcx) CUDA. Native Vulkan does not run yet: its main kernel compiles to invalid SPIR-V (#1738), and its byte-offset shared memory needs an app patch (#1741).
 - [Laghos](https://github.com/CEED/Laghos) HIP through MFEM. Native Vulkan does not build yet: MFEM's kernels select between shared memory and `nullptr` (#1740), and MFEM needs a patch to build without hipSPARSE and hipBLAS.
 - [PIConGPU](https://github.com/ComputationalRadiationPhysics/picongpu) HIP through alpaka. The alpaka examples run on native Vulkan (W6400, GTX 1650) with a patch; PIConGPU does not build yet (#2858, #1741).
+- [AMReX](https://github.com/AMReX-Codes/amrex) HIP. Native Vulkan on the GTX 1650 runs HeatEquation to the CPU result, with a patch that drops `-fno-math-errno` (#2860); the W6400 aborts in the driver and the particle code does not compile yet (#2791, #1740).
 
 ## Getting Started
 
