@@ -844,6 +844,9 @@ bool CHIPEventOpenCL::updateFinishStatus(bool ThrowErrorIfNotReady) {
   clStatus = clGetEventInfo(ClEvent, CL_EVENT_COMMAND_EXECUTION_STATUS,
                             sizeof(int), &UpdatedStatus, NULL);
   CHIPERR_CHECK_LOG_AND_THROW_TABLE(clGetEventInfo);
+  if (ThrowErrorIfNotReady && UpdatedStatus > CL_COMPLETE)
+    throw CHIPNotReady();
+  // Negative: the command failed.
   if (ThrowErrorIfNotReady && UpdatedStatus != CL_COMPLETE) {
     CHIPERR_LOG_AND_THROW("chipstar::Event not yet ready", hipErrorNotReady);
   }

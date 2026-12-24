@@ -378,7 +378,7 @@ bool CHIPEventVulkan::updateFinishStatus(bool ThrowErrorIfNotReady) {
     bool Done = Value >= __atomic_load_n(IpcTarget_, __ATOMIC_ACQUIRE);
     EventStatus_ = Done ? EVENT_STATUS_RECORDED : EVENT_STATUS_RECORDING;
     if (!Done && ThrowErrorIfNotReady)
-      CHIPERR_LOG_AND_THROW("chipstar::Event Not Ready", hipErrorNotReady);
+      throw CHIPNotReady();
     return Done;
   }
 
@@ -407,7 +407,7 @@ bool CHIPEventVulkan::updateFinishStatus(bool ThrowErrorIfNotReady) {
   }
   if (Status == VK_NOT_READY) {
     if (ThrowErrorIfNotReady)
-      CHIPERR_LOG_AND_THROW("chipstar::Event Not Ready", hipErrorNotReady);
+      throw CHIPNotReady();
     return false;
   }
   if (ThrowErrorIfNotReady)

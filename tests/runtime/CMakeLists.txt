@@ -789,3 +789,7 @@ if(UNIX AND NOT APPLE)
     SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST"
     TIMEOUT 120)
 endif()
+
+# hipEventQuery on a pending event must not log an error (#2865).
+set_property(TEST TestFix2865EventQueryNoErrorLog APPEND PROPERTY
+  FAIL_REGULAR_EXPRESSION "CHIP error")
