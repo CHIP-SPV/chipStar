@@ -102,6 +102,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [PIConGPU](https://github.com/ComputationalRadiationPhysics/picongpu) HIP through alpaka. The alpaka examples run on native Vulkan (W6400, GTX 1650) with a patch; PIConGPU does not build yet (#2858, #1741).
 - [AMReX](https://github.com/AMReX-Codes/amrex) HIP. Native Vulkan on the GTX 1650 runs HeatEquation to the CPU result, with a patch that drops `-fno-math-errno` (#2860); the W6400 aborts in the driver and the particle code does not compile yet (#2791, #1740).
 - [SeisSol](https://github.com/SeisSol/SeisSol) HIP. Native Vulkan (W6400, GTX 1650) runs elastic and plasticity test cases to the CPU result (within 4e-13); the dynamic rupture kernels do not load yet (#2864).
+- [RAJAPerf](https://github.com/LLNL/RAJAPerf) HIP. Native Vulkan (W6400, GTX 1650) with pending Vulkan fixes and a patch: 65 of the 76 kernels that build match the CPU checksums; offset view kernels are wrong (#2871), and others hit #2781 and #1741.
 
 ## Getting Started
 
