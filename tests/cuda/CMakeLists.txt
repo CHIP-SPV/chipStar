@@ -41,6 +41,9 @@ set_tests_properties(activemask PROPERTIES
 
 add_compile_test(NAME cucc-hello COMPILE_OPTIONS "hello.cu -o /dev/null")
 
+add_compile_test(NAME TestFix2636ResourceType
+  COMPILE_OPTIONS "-c resource-type.cu -o /dev/null")
+
 # nvcc allows and ignores '-std=c++##' for C inputs.
 add_compile_test(NAME cucc-std-plus-c-input
   COMPILE_OPTIONS "-std=c++17 some.c -E -o /dev/null")
