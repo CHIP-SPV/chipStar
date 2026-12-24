@@ -45,6 +45,9 @@ set_tests_properties(TestProjectionBasisKernel PROPERTIES
     "All projection basis HIPRTC tests PASSED|HIP_SKIP_THIS_TEST")
 
 add_hip_test(TestFix1887HipFuncGetAttribute.cc)
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_hip_test(TestFix2705PackedArgs.cc)
+endif()
 
 add_executable(TestFix1335HiprtcCacheForcedInclude EXCLUDE_FROM_ALL
   TestFix1335HiprtcCacheForcedInclude.cc)
