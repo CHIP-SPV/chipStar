@@ -158,6 +158,10 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanRetypeStruct.bash)
   add_shell_test(TestVulkanRetypeStructMembers.bash)
 endif()
+# A packed struct in shared memory (#2863).
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanPackedSharedStruct.bash)
+endif()
 
 add_hipcc_test(TestHipccAcceptCcFiles.cc HIPCC_OPTIONS)
 add_hipcc_test(TestHipccAcceptCppFiles.cpp HIPCC_OPTIONS)
