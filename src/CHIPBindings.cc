@@ -3886,11 +3886,20 @@ static inline hipError_t hipStreamSynchronizeInternal(hipStream_t Stream) {
 
   // The null stream waits for all other blocking streams on the device.
   if (ChipQueue->isDefaultLegacyQueue()) {
+    std::vector<chipstar::Queue *> Blocking;
     auto Dev = Backend->getActiveDevice();
-    LOCK(Dev->QueueAddRemoveMtx);
-    for (auto Q : Dev->getQueuesNoLock())
-      if (Q->getQueueFlags().isBlocking() && !Q->isEmptyQueue())
+    {
+      LOCK(Dev->QueueAddRemoveMtx);
+      for (auto Q : Dev->getQueuesNoLock())
+        if (Q->getQueueFlags().isBlocking())
+          Blocking.push_back(Q);
+    }
+    // Pending callbacks keep a stream busy even when its queue looks empty.
+    for (auto Q : Blocking) {
+      Q->waitForCallbacks();
+      if (!Q->isEmptyQueue())
         Q->finish();
+    }
     auto *PT = chipstar::Device::getLivePerThreadQueue();
     if (PT && PT->getDevice() == Dev && !PT->isEmptyQueue())
       PT->finish();
