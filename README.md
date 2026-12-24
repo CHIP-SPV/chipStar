@@ -97,6 +97,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [rocHPCG](https://github.com/ROCm/rocHPCG) HIP. Native Vulkan on the GTX 1650 gives a VALID result, with `hipMallocManaged` for the arrays the host reads directly; on the W6400 its rocPRIM radix sort comes back wrong (#2853).
 - [hipBone](https://github.com/paranumal/hipBone) HIP through OCCA, with OCCA's unknown architecture check removed. Native Vulkan (W6400, GTX 1650) gives the same CG residual on both GPUs; on the GTX 1650 the process can segfault at exit after the results.
 - [HOOMD-blue](https://github.com/glotzerlab/hoomd-blue) HIP. Native Vulkan does not run yet: its rocPRIM and rocThrust kernels compile to invalid SPIR-V or abort the compiler (#2791 family).
+- [MCX](https://github.com/fangq/mcx) CUDA. Native Vulkan does not run yet: its main kernel compiles to invalid SPIR-V (#1738), and its byte-offset shared memory needs an app patch (#1741).
 
 ## Getting Started
 
