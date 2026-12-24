@@ -56,6 +56,11 @@ public:
   std::string getErrStr() { return std::string(hipGetErrorNameInternal(Err_)); }
 };
 
+// An expected answer to a poll, so thrown without logging.
+struct CHIPNotReady : CHIPError {
+  CHIPNotReady() : CHIPError("chipstar::Event Not Ready", hipErrorNotReady) {}
+};
+
 #define CHIPERR_LOG_AND_THROW(msg, errtype)                                    \
   do {                                                                         \
     logError("{} ({}) in {}:{}:{}\n", CHIPError(msg, errtype).getErrStr(),     \

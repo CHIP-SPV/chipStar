@@ -4231,7 +4231,11 @@ hipError_t hipEventQuery(hipEvent_t Event) {
   NULLCHECK(Event);
   chipstar::Event *ChipEvent = static_cast<chipstar::Event *>(Event);
 
-  ChipEvent->updateFinishStatus();
+  try {
+    ChipEvent->updateFinishStatus();
+  } catch (CHIPNotReady &) {
+    RETURN(hipErrorNotReady);
+  }
   if (ChipEvent->isFinished())
     RETURN(hipSuccess);
 
