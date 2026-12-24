@@ -1,11 +1,11 @@
-; A phi of a shared array element and null, compared with null and read
-; (#1740).
+; Shared and private pointers that may be null (#1740, #2870).
 target datalayout = "e-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-n8:16:32:64-G1"
 target triple = "spirv64-unknown-chipstar-shadervulkan"
 @s = internal addrspace(3) global [100 x i32] poison, align 4
 declare spir_func i64 @_Z12get_local_idj(i32)
 define spir_kernel void @_Z1kPii(ptr addrspace(1) %o, i32 %n) {
 entry:
+  %local = alloca [4 x i32], align 4
   %call = call spir_func i64 @_Z12get_local_idj(i32 0)
   %t = trunc i64 %call to i32
   %c = icmp ult i32 %t, %n
@@ -37,6 +37,11 @@ end:
   %g2 = getelementptr inbounds i32, ptr addrspace(3) %sel, i64 %call
   %v2 = load i32, ptr addrspace(3) %g2, align 4
   store i32 %v2, ptr addrspace(1) %o, align 4
+  store i32 %t, ptr %local, align 4
+  %priv = select i1 %c, ptr null, ptr %local
+  %pg = getelementptr inbounds [4 x i8], ptr %priv, i64 %call
+  %v3 = load i32, ptr %pg, align 4
+  store i32 %v3, ptr addrspace(1) %o, align 4
   %whole = icmp ne ptr addrspace(3) @s, null
   %w = zext i1 %whole to i32
   store i32 %w, ptr addrspace(1) %o, align 4

@@ -2414,17 +2414,19 @@ class HipVulkanSharedNullPointerPass
     });
   }
 
-  // I picks between null and one fixed shared address.
-  static Constant *onlyAddress(Instruction &I) {
-    Constant *Addr = nullptr;
+  // I picks between null and one fixed address: shared, or a local array.
+  static Value *onlyAddress(Instruction &I) {
+    Value *Addr = nullptr;
     for (Value *V : drop_begin(I.operands(), isa<SelectInst>(I) ? 1 : 0)) {
       if (isa<ConstantPointerNull>(V))
         continue;
-      auto *C = dyn_cast<Constant>(V);
-      if (!C || (Addr && C != Addr) ||
-          !isa<GlobalVariable>(C->stripInBoundsOffsets()))
+      auto *A = dyn_cast<AllocaInst>(V);
+      bool Fixed = (A && A->isStaticAlloca()) ||
+                   (isa<Constant>(V) && isSharedPtr(V) &&
+                    isa<GlobalVariable>(V->stripInBoundsOffsets()));
+      if (!Fixed || (Addr && V != Addr))
         return nullptr;
-      Addr = C;
+      Addr = V;
     }
     return Addr;
   }
@@ -2520,13 +2522,13 @@ public:
           Changed = true;
         } else
           Roots.push_back(Cmp->getOperand(0));
-      } else if (isa<PHINode, SelectInst>(I) && isSharedPtr(&I) &&
+      } else if (isa<PHINode, SelectInst>(I) && I.getType()->isPointerTy() &&
                  any_of(I.operands(), IsaPred<ConstantPointerNull>)) {
-        Constant *Addr = onlyAddress(I);
+        Value *Addr = onlyAddress(I);
         if (Addr && onlyDereferenced(&I)) {
           I.replaceAllUsesWith(Addr);
           Changed = true;
-        } else
+        } else if (isSharedPtr(&I))
           Roots.push_back(&I);
       }
     for (WeakTrackingVH &Root : Roots) {
