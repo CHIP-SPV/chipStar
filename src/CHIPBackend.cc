@@ -200,7 +200,10 @@ void chipstar::CallbackData::execute(hipError_t ResultFromDependency) {
 
 // DeviceVar
 // ************************************************************************
-chipstar::DeviceVar::~DeviceVar() { assert(!DevAddr_ && "Memory leak?"); }
+// Reinitialization leaves device variables to the backend teardown.
+chipstar::DeviceVar::~DeviceVar() {
+  assert((!DevAddr_ || ::Backend->getReinitializeFlag()) && "Memory leak?");
+}
 
 // chipstar::AllocTracker
 // ************************************************************************
