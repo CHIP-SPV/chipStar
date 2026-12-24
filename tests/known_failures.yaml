@@ -445,7 +445,6 @@ ANY:
     Unit_hipEventElapsedTime_NullCheck_EventTest: 'Timeout'
     Unit_hipEvent_EventTest: 'Timeout'
     Unit_hipEventIpc_EventTest: 'Timeout'
-    Unit_hipEventQuery_DifferentDevice_EventTest: 'Timeout'
     Unit_hipEventRecord_Negative_EventTest: 'Timeout'
     Unit_hipFuncSetCacheConfig_Positive_Basic_ExecutionControlTest: 'Timeout'
     Unit_hipGetLastError_with_hipMemsetAsync_ErrorHandlingTest: 'Timeout'
@@ -1533,7 +1532,6 @@ pastrami: # macOS on Apple silicon, PoCL 7.2
   OPENCL_CPU:
   OPENCL_GPU:
     TestTypeCastIntrinsics: 'iGPU failure'
-    Unit_hipEventQuery_DifferentDevice_EventTest: 'calling hipEventGetElapsed time on (start, start) and (stop, stop) causes subsequent call to be ready instread of hipErrorNotReady'
     syncthreadsExitedThreads: 'Exited threads calling __syncthreads'
     Unit_Device_j0_Accuracy_Limited_Positive_MathsTest: 'double Bessel j0/j1/jn/y0/y1/yn return NaN for large arguments, native_rsqrt is float only (#1814)'
     Unit_Device_jn_Accuracy_Limited_Positive_MathsTest: 'double Bessel j0/j1/jn/y0/y1/yn return NaN for large arguments, native_rsqrt is float only (#1814)'

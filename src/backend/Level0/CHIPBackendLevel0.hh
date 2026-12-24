@@ -95,8 +95,8 @@ public:
   using ActionFn = std::function<void()>;
 
 private:
-  /// Device timestamp gets ultimately stored here
-  uint64_t Timestamp_ = 0;
+  /// Host USM slot the device writes its timestamp into; allocated on first use
+  uint64_t *Timestamp_ = nullptr;
   /// Since device counters can overflow resulting in a negative time between
   /// two events, we store host timestamp as well to correct for this
   uint64_t HostTimestamp_ = 0, DeviceTimestamp_ = 0;
@@ -117,7 +117,7 @@ private:
 
 public:
   ze_event_handle_t &get() { return Event_; }
-  uint64_t &getTimestamp() { return Timestamp_; }
+  uint64_t *getTimestampSlot();
   uint64_t &getDeviceTimestamp() { return DeviceTimestamp_; }
   uint64_t &getHostTimestamp() { return HostTimestamp_; }
   uint32_t getValidTimestampBits();
@@ -368,9 +368,6 @@ protected:
   CHIPContextLevel0 *ChipCtxLz_;
   ze_fence_handle_t ZeFenceLast_ = nullptr;
 
-  // The shared memory buffer
-  void *SharedBuf_;
-  
   // Lazy-allocated pattern buffer for 3D memset operations
   void *PatternBuffer3D_;
   static constexpr size_t PATTERN_BUFFER_SIZE = 4096; // 4KB pattern buffer
@@ -555,7 +552,6 @@ public:
                           std::shared_ptr<chipstar::Event> Event);
 
   ze_command_queue_handle_t &getCmdQueue() { return ZeCmdQ_; }
-  void *getSharedBufffer() { return SharedBuf_; };
 
   virtual std::shared_ptr<chipstar::Event>
   memFillAsyncImpl(void *Dst, size_t Size, const void *Pattern,
