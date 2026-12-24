@@ -185,6 +185,10 @@ endif()
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanIntToPtr.bash)
 endif()
+# A local array of buffer pointers read at a run-time index.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanPointerArrayIndex.bash)
+endif()
 
 # Kernels whose lanes exchange data are pinned to the warp size (#1409).
 add_shell_test(TestFix1409WarpsPin.bash)

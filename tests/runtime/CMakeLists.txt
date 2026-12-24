@@ -164,6 +164,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanLocalAddressCompare.hip)
   # Native Vulkan only: its lowering of an integer used as a pointer.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanIntToPtr.hip)
+  # Native Vulkan only: its lowering of a local array of pointers.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPointerArrayIndex.hip)
   # Native Vulkan only: its atomic helper lowering.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2412VulkanSharedScalarAtomic.hip
     TestVulkanLocalMemory.hip)
