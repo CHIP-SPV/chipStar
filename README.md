@@ -93,6 +93,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [SIMULATeQCD](https://github.com/LatticeQCD/SIMULATeQCD) HIP. Native Vulkan (W6400, GTX 1650) builds and passes `simpleFunctorTest`; the reference tests need #2781, #2832, #2833 and https://github.com/CHIP-SPV/rocPRIM/pull/9.
 - [SPH-EXA](https://github.com/sphexa-org/sphexa) HIP. Native Vulkan does not compile yet: rocThrust kernels need #2850, and the system thrust headers must not shadow rocThrust (#1429).
 - [CoMD-CUDA](https://github.com/NVIDIA/CoMD-CUDA) CUDA. Native Vulkan (W6400, GTX 1650) matches the CPU reference for LJ and EAM with app patches (inline PTX, the cub scan) and `-D__CUDA_ARCH__=750` (#2692); the EAM `cta_cell` kernel needs #1741.
+- [SU2](https://github.com/su2code/SU2) CUDA linear solver, built as HIP with a meson patch. Native Vulkan (W6400, GTX 1650) matches the single-thread CPU run of NACA0012 to every printed digit with the pending Vulkan fixes (#2781, #2832); Level Zero aborts on #1867.
 
 ## Getting Started
 
