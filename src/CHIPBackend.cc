@@ -27,16 +27,9 @@
 #include <utility>
 
 // Definition of thread_local static member (required when not using 'inline')
-thread_local std::unique_ptr<chipstar::Queue, chipstar::Device::ThreadQueueDeleter>
+thread_local std::unique_ptr<chipstar::Queue,
+                             chipstar::Device::PerThreadQueueDeleter>
     chipstar::Device::PerThreadDefaultQueue;
-
-// A thread ending at exit must not race the driver's own exit handlers: exit
-// waits for a destructor already running and later ones leak.
-void chipstar::Device::ThreadQueueDeleter::operator()(chipstar::Queue *Q) const {
-  ApiCall InFlight;
-  if (!ChipExiting)
-    delete Q;
-}
 
 // Trivially destructible, so it stays readable after PerThreadDefaultQueue's TLS
 // destructor ran. Destroyed keeps the getter from recreating the queue at exit
@@ -809,14 +802,31 @@ chipstar::Queue *chipstar::Device::getPerThreadDefaultQueue() {
   return getPerThreadDefaultQueueNoLock();
 }
 
+// A thread ending at exit must not race the driver's own exit handlers: exit
+// waits for a destructor already running and later ones leak.
+void chipstar::Device::PerThreadQueueDeleter::operator()(
+    chipstar::Queue *Q) const {
+  ApiCall InFlight;
+  {
+    std::lock_guard<std::mutex> Lock(List->Mtx);
+    auto &V = List->Queues;
+    V.erase(std::remove(V.begin(), V.end(), Q), V.end());
+  }
+  if (!ChipExiting)
+    delete Q;
+}
+
 chipstar::Queue *chipstar::Device::getPerThreadDefaultQueueNoLock() {
   if (PerThreadState == PerThreadQueueState::NotCreated) {
     logDebug("PerThreadDefaultQueue is null.. Creating a new queue.");
-    PerThreadDefaultQueue.reset(::Backend->createCHIPQueue(this));
+    PerThreadDefaultQueue = std::unique_ptr<chipstar::Queue, PerThreadQueueDeleter>(
+        ::Backend->createCHIPQueue(this), PerThreadQueueDeleter{PerThreadQueues_});
     PerThreadDefaultQueue->setDefaultPerThreadQueue(true);
     PerThreadStreamUsed_ = true;
     PerThreadDefaultQueue.get()->PerThreadQueueForDevice = this;
     PerThreadState = PerThreadQueueState::Live;
+    std::lock_guard<std::mutex> Lock(PerThreadQueues_->Mtx);
+    PerThreadQueues_->Queues.push_back(PerThreadDefaultQueue.get());
   }
 
   return getLivePerThreadQueue();
