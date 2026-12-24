@@ -52,6 +52,10 @@ add_compile_test(NAME cucc-nvcc-specific-options
   -fmad true -maxrregcount=32 --generate-code arch=compute_50,code=sm_50 \
   -expt-relaxed-constexpr --keep some.cu --keep-dir some-dir -c -o /dev/null")
 
+# cub/ headers forward to hipCUB (a stand-in header replaces the library).
+add_compile_test(NAME TestFix2687CubHeaders
+  COMPILE_OPTIONS "-I cub-standin -c cub-forward.cu -o /dev/null")
+
 add_compile_test(NAME cucc-cucc-debug-env
   COMPILE_OPTIONS "some.cu -E -o /dev/null")
 set_tests_properties(cucc-cucc-debug-env PROPERTIES
