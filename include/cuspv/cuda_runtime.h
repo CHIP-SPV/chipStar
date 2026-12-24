@@ -763,6 +763,9 @@ static inline cudaError_t cuMemGetAddressRange(CUdeviceptr *Base, size_t *Size,
 static inline cudaError_t cudaEventCreate(cudaEvent_t *Event) {
   return hipEventCreate(Event);
 }
+static inline cudaError_t cudaEventCreate(cudaEvent_t *Event, unsigned Flags) {
+  return hipEventCreateWithFlags(Event, Flags);
+}
 static inline cudaError_t cudaEventCreateWithFlags(cudaEvent_t *Event,
                                                    unsigned Flags) {
   return hipEventCreateWithFlags(Event, Flags);
