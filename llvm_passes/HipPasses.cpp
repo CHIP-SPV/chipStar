@@ -995,10 +995,113 @@ class HipVulkanIntToPtrPass
                   [&](Value *Op) { return fromVariable(Op, Seen); });
   }
 
+  // Loads and stores of buffer pointers in a local, each with the GEPs from the
+  // local to it. False on any other use.
+  struct Access {
+    Instruction *I;
+    SmallVector<GEPOperator *, 4> Path;
+  };
+  static bool isBufferArg(const Value *V) {
+    auto *A = dyn_cast<Argument>(V);
+    if (!A || A->hasByValAttr())
+      return false;
+    unsigned AS = cast<PointerType>(A->getType())->getAddressSpace();
+    return AS == SPIRV_CROSSWORKGROUP_AS || AS == SPIRV_GENERIC_AS;
+  }
+
+  static bool accesses(Value *V, Type *&PT, SmallVectorImpl<GEPOperator *> &Path,
+                       SmallVectorImpl<Access> &Out,
+                       SmallVectorImpl<Instruction *> &Dead) {
+    for (User *U : V->users()) {
+      auto *I = dyn_cast<Instruction>(U);
+      if (!I)
+        return false;
+      if (auto *G = dyn_cast<GetElementPtrInst>(I)) {
+        Path.push_back(cast<GEPOperator>(G));
+        bool OK = accesses(G, PT, Path, Out, Dead);
+        Path.pop_back();
+        if (!OK)
+          return false;
+        Dead.push_back(G);
+      } else if (isa<AddrSpaceCastInst>(I)) {
+        if (!accesses(I, PT, Path, Out, Dead))
+          return false;
+        Dead.push_back(I);
+      } else if (I->isLifetimeStartOrEnd()) {
+        Dead.push_back(I);
+      } else {
+        auto *St = dyn_cast<StoreInst>(I);
+        if (!isa<LoadInst>(I) && !(St && St->getValueOperand() != V))
+          return false;
+        auto *T = dyn_cast<PointerType>(getLoadStoreType(I));
+        if (!T || (PT && T != PT) ||
+            (T->getAddressSpace() != SPIRV_CROSSWORKGROUP_AS &&
+             T->getAddressSpace() != SPIRV_GENERIC_AS))
+          return false;
+        // Only buffers the kernel was given have an address.
+        if (St && !isBufferArg(getUnderlyingObject(St->getValueOperand())))
+          return false;
+        PT = T;
+        Out.push_back({I, {Path.begin(), Path.end()}});
+      }
+    }
+    return true;
+  }
+
+  // A local holding buffer pointers, read at a run-time offset (rocPRIM's
+  // lookback prefix arrays), has no Vulkan form: keep the addresses as integers.
+  static bool intTable(AllocaInst &A, const DataLayout &DL) {
+    Type *PT = nullptr;
+    SmallVector<GEPOperator *, 4> Path;
+    SmallVector<Access, 8> Accs;
+    SmallVector<Instruction *, 8> Dead;
+    if (A.isArrayAllocation() || !A.getAllocatedType()->isAggregateType() ||
+        !accesses(&A, PT, Path, Accs, Dead) || !PT ||
+        none_of(Accs, [](const Access &X) {
+          return any_of(X.Path, [](GEPOperator *G) {
+            return !G->hasAllConstantIndices();
+          });
+        }))
+      return false;
+    Type *IntTy = DL.getIntPtrType(PT);
+    unsigned Size = DL.getTypeStoreSize(IntTy);
+    auto *NT = ArrayType::get(
+        IntTy, divideCeil(DL.getTypeAllocSize(A.getAllocatedType()), Size));
+    auto *NA = new AllocaInst(NT, A.getAddressSpace(), "", A.getIterator());
+    for (Access &X : Accs) {
+      IRBuilder<> B(X.I);
+      Value *Off = B.getInt64(0);
+      for (GEPOperator *G : X.Path)
+        Off = B.CreateAdd(Off, B.CreateSExtOrTrunc(emitGEPOffset(&B, DL, G),
+                                                   B.getInt64Ty()));
+      Value *P = B.CreateInBoundsGEP(
+          NT, NA, {B.getInt64(0), B.CreateLShr(Off, Log2_32(Size))});
+      if (auto *St = dyn_cast<StoreInst>(X.I)) {
+        B.CreateStore(B.CreatePtrToInt(St->getValueOperand(), IntTy), P);
+      } else {
+        X.I->replaceAllUsesWith(
+            B.CreateIntToPtr(B.CreateLoad(IntTy, P), PT));
+      }
+      X.I->eraseFromParent();
+    }
+    // Recorded after their users.
+    for (Instruction *I : Dead)
+      I->eraseFromParent();
+    A.eraseFromParent();
+    return true;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
     AllocaInst *Slot = nullptr;
+    bool Tables = false;
+    SmallVector<AllocaInst *, 8> Locals;
+    for (Instruction &I : F.getEntryBlock())
+      if (auto *A = dyn_cast<AllocaInst>(&I))
+        Locals.push_back(A);
+    for (AllocaInst *A : Locals)
+      Tables |= intTable(*A, DL);
     for (Instruction &I : make_early_inc_range(instructions(F))) {
       auto *C = dyn_cast<IntToPtrInst>(&I);
       SmallPtrSet<Value *, 8> Seen;
@@ -1016,7 +1119,7 @@ public:
       C->replaceAllUsesWith(B.CreateLoad(C->getType(), Slot));
       C->eraseFromParent();
     }
-    return Slot ? PreservedAnalyses::none() : PreservedAnalyses::all();
+    return Slot || Tables ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
 };
 #endif
