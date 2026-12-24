@@ -1234,20 +1234,8 @@ hipError_t hipLaunchHostFunc(hipStream_t stream, hipHostFn_t fn,
 }
 hipError_t hipStreamIsCapturing(hipStream_t stream,
                                 hipStreamCaptureStatus *pCaptureStatus) {
-
-  CHIP_TRY
-  LOCK(ApiMtx);
-  CHIPInitialize();
-
-  if (!stream)
-    RETURN(hipErrorInvalidValue);
-
-  if (!pCaptureStatus)
-    RETURN(hipErrorInvalidValue);
-
-  UNIMPLEMENTED(hipErrorNotSupported);
-
-  CHIP_CATCH
+  return hipStreamGetCaptureInfo_v2(stream, pCaptureStatus, nullptr, nullptr,
+                                    nullptr, nullptr);
 }
 hipError_t hipStreamGetCaptureInfo(hipStream_t stream,
                                    hipStreamCaptureStatus *pCaptureStatus,
