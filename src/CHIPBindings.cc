@@ -1030,13 +1030,30 @@ hipError_t hipStreamIsCapturing(hipStream_t stream,
   LOCK(ApiMtx);
   CHIPInitialize();
 
-  if (!stream)
-    RETURN(hipErrorInvalidValue);
-
   if (!pCaptureStatus)
     RETURN(hipErrorInvalidValue);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(stream));
+
+  // As in ROCm clr, the legacy stream cannot be queried while a blocking
+  // stream is capturing.
+  if (ChipQueue->isDefaultLegacyQueue()) {
+    auto Blocks = [](chipstar::Queue *Q) {
+      return Q && Q->getQueueFlags().isBlocking() &&
+             Q->getCaptureStatus() == hipStreamCaptureStatusActive;
+    };
+    if (Blocks(chipstar::Device::getLivePerThreadQueue()))
+      RETURN(hipErrorStreamCaptureImplicit);
+    for (auto *Dev : Backend->getDevices()) {
+      LOCK(Dev->QueueAddRemoveMtx);
+      for (auto *Q : Dev->getQueuesNoLock())
+        if (Blocks(Q))
+          RETURN(hipErrorStreamCaptureImplicit);
+    }
+  }
+
+  *pCaptureStatus = ChipQueue->getCaptureStatus();
+  RETURN(hipSuccess);
 
   CHIP_CATCH
 }
