@@ -3691,9 +3691,12 @@ class HipVulkanRetypeArraysPass
       Type *A = accessType(I);
       uint64_t ASize = DL.getTypeAllocSize(A);
       // The index drops the offset's low bits: each must be aligned to T, or
-      // to itself inside an element.
+      // to itself inside an element. A packed member's align 1 says less than
+      // its offset does.
       if (isa<LoadInst, StoreInst>(I) &&
-          getLoadStoreAlignment(I).value() < std::min(Size, ASize))
+          std::max(getLoadStoreAlignment(I),
+                   getKnownAlignment(getLoadStorePointerOperand(I), DL))
+                  .value() < std::min(Size, ASize))
         return nullptr;
       auto *L = dyn_cast<LoadInst>(I);
       auto *S = dyn_cast<StoreInst>(I);
