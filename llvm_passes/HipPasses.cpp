@@ -2292,6 +2292,206 @@ public:
   }
 };
 
+// Logical SPIR-V has no null shared pointer. A null or an element of one shared
+// array, picked by phi or select, becomes an index and an "is not null" flag.
+class HipVulkanSharedNullPointerPass
+    : public HipRequiredPassInfoMixin<HipVulkanSharedNullPointerPass> {
+  using Tree = SmallSetVector<Value *, 8>;
+
+  static bool isSharedPtr(Value *V) {
+    auto *T = dyn_cast<PointerType>(V->getType());
+    return T && T->getAddressSpace() == SPIRV_WORKGROUP_AS;
+  }
+
+  // True if every leaf under V is null or a GEP like Leaf but in its last index.
+  static bool collect(Value *V, Tree &Nodes, GetElementPtrInst *&Leaf) {
+    if (isa<ConstantPointerNull>(V) || !Nodes.insert(V))
+      return true;
+    if (auto *P = dyn_cast<PHINode>(V))
+      return all_of(P->incoming_values(),
+                    [&](Value *In) { return collect(In, Nodes, Leaf); });
+    if (auto *S = dyn_cast<SelectInst>(V))
+      return collect(S->getTrueValue(), Nodes, Leaf) &&
+             collect(S->getFalseValue(), Nodes, Leaf);
+    auto *G = dyn_cast<GetElementPtrInst>(V);
+    if (!G || !G->isInBounds() || !G->getNumIndices() ||
+        !isa<GlobalVariable>(G->getPointerOperand()))
+      return false;
+    if (!Leaf) {
+      SmallVector<Value *, 4> Prefix(G->idx_begin(), std::prev(G->idx_end()));
+      // Only the last index may vary: the others have to dominate every use.
+      if (!all_of(Prefix, IsaPred<Constant>))
+        return false;
+      // A struct field index has to stay a constant.
+      if (!Prefix.empty() &&
+          !isa<ArrayType>(GetElementPtrInst::getIndexedType(
+              G->getSourceElementType(), Prefix)))
+        return false;
+      Leaf = G;
+      return true;
+    }
+    return G->getPointerOperand() == Leaf->getPointerOperand() &&
+           G->getSourceElementType() == Leaf->getSourceElementType() &&
+           G->getNumIndices() == Leaf->getNumIndices() &&
+           std::equal(G->idx_begin(), std::prev(G->idx_end()),
+                      Leaf->idx_begin());
+  }
+
+  static bool isNullTest(User *U) {
+    auto *Cmp = dyn_cast<ICmpInst>(U);
+    return Cmp && Cmp->isEquality() &&
+           any_of(Cmp->operands(), IsaPred<ConstantPointerNull>);
+  }
+
+  // Any other user of a phi or select could tell a null from element 0.
+  static bool usersAllowed(const Tree &Nodes) {
+    return all_of(Nodes, [&](Value *V) {
+      return isa<GetElementPtrInst>(V) || all_of(V->users(), [&](User *U) {
+        if (auto *St = dyn_cast<StoreInst>(U))
+          return St->getValueOperand() != V;
+        return Nodes.contains(U) || isa<LoadInst, GetElementPtrInst>(U) ||
+               isNullTest(U);
+      });
+    });
+  }
+
+  // V is only dereferenced, so it may be any pointer where it would be null.
+  static bool onlyDereferenced(Value *V) {
+    return all_of(V->users(), [&](User *U) {
+      if (auto *St = dyn_cast<StoreInst>(U))
+        return St->getValueOperand() != V;
+      if (isa<GetElementPtrInst>(U))
+        return onlyDereferenced(U);
+      return isa<LoadInst>(U);
+    });
+  }
+
+  // I picks between null and one fixed shared address.
+  static Constant *onlyAddress(Instruction &I) {
+    Constant *Addr = nullptr;
+    for (Value *V : drop_begin(I.operands(), isa<SelectInst>(I) ? 1 : 0)) {
+      if (isa<ConstantPointerNull>(V))
+        continue;
+      auto *C = dyn_cast<Constant>(V);
+      if (!C || (Addr && C != Addr) ||
+          !isa<GlobalVariable>(C->stripInBoundsOffsets()))
+        return nullptr;
+      Addr = C;
+    }
+    return Addr;
+  }
+
+  static bool rewrite(const Tree &Nodes, GetElementPtrInst *Leaf) {
+    LLVMContext &C = Leaf->getContext();
+    Type *I64 = Type::getInt64Ty(C), *I1 = Type::getInt1Ty(C);
+    DenseMap<Value *, Value *> Idx, NonNull;
+    auto Get = [](DenseMap<Value *, Value *> &M, Value *V, Constant *Null) {
+      return isa<ConstantPointerNull>(V) ? Null : M.lookup(V);
+    };
+    auto *Zero = ConstantInt::get(I64, 0);
+    auto *False = ConstantInt::getFalse(C);
+    // Phis and leaves first, so that selects find their operands.
+    for (Value *V : Nodes)
+      if (auto *P = dyn_cast<PHINode>(V)) {
+        IRBuilder<> B(P);
+        Idx[P] = B.CreatePHI(I64, P->getNumIncomingValues());
+        NonNull[P] = B.CreatePHI(I1, P->getNumIncomingValues());
+      } else if (auto *G = dyn_cast<GetElementPtrInst>(V)) {
+        IRBuilder<> B(G);
+        Idx[G] = B.CreateSExtOrTrunc(*std::prev(G->idx_end()), I64);
+        NonNull[G] = ConstantInt::getTrue(C);
+      }
+    // Selects may use each other in any order: create all, then fill in.
+    for (Value *V : Nodes)
+      if (auto *S = dyn_cast<SelectInst>(V)) {
+        auto Make = [&](Type *T) {
+          auto *P = PoisonValue::get(T);
+          return SelectInst::Create(S->getCondition(), P, P, "",
+                                    S->getIterator());
+        };
+        Idx[S] = Make(I64);
+        NonNull[S] = Make(I1);
+      }
+    for (Value *V : Nodes)
+      if (auto *S = dyn_cast<SelectInst>(V))
+        for (unsigned Op : {1u, 2u}) {
+          Value *In = S->getOperand(Op);
+          cast<SelectInst>(Idx[S])->setOperand(Op, Get(Idx, In, Zero));
+          cast<SelectInst>(NonNull[S])->setOperand(Op, Get(NonNull, In, False));
+        }
+    for (Value *V : Nodes)
+      if (auto *P = dyn_cast<PHINode>(V))
+        for (auto [In, Pred] : zip(P->incoming_values(), P->blocks())) {
+          cast<PHINode>(Idx[P])->addIncoming(Get(Idx, In, Zero), Pred);
+          cast<PHINode>(NonNull[P])->addIncoming(Get(NonNull, In, False), Pred);
+        }
+    for (Value *V : Nodes) {
+      auto *I = cast<Instruction>(V);
+      for (User *U : make_early_inc_range(I->users()))
+        if (isNullTest(U)) {
+          auto *Cmp = cast<ICmpInst>(U);
+          Value *R = NonNull[I];
+          if (Cmp->getPredicate() == ICmpInst::ICMP_EQ)
+            R = IRBuilder<>(Cmp).CreateNot(R);
+          Cmp->replaceAllUsesWith(R);
+          Cmp->eraseFromParent();
+        }
+    }
+    for (Value *V : Nodes) {
+      auto *I = cast<Instruction>(V);
+      if (isa<GetElementPtrInst>(I))
+        continue;
+      BasicBlock *BB = I->getParent();
+      IRBuilder<> B(BB, isa<PHINode>(I) ? BB->getFirstInsertionPt()
+                                        : I->getIterator());
+      SmallVector<Value *, 4> Indices(Leaf->idx_begin(), Leaf->idx_end());
+      Indices.back() = Idx[I];
+      I->replaceAllUsesWith(B.CreateInBoundsGEP(Leaf->getSourceElementType(),
+                                                Leaf->getPointerOperand(),
+                                                Indices));
+    }
+    for (Value *V : Nodes)
+      if (!isa<GetElementPtrInst>(V))
+        cast<Instruction>(V)->eraseFromParent();
+    return true;
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    bool Changed = false;
+    SmallVector<WeakTrackingVH, 8> Roots;
+    for (Instruction &I : instructions(F))
+      if (auto *Cmp = dyn_cast<ICmpInst>(&I)) {
+        if (!Cmp->isEquality() || !isSharedPtr(Cmp->getOperand(0)) ||
+            !isa<ConstantPointerNull>(Cmp->getOperand(1)))
+          continue;
+        // The shared array itself, or an element of it, is not null.
+        if (isa<GlobalVariable>(Cmp->getOperand(0)->stripInBoundsOffsets())) {
+          Cmp->replaceAllUsesWith(ConstantInt::getBool(
+              F.getContext(), Cmp->getPredicate() == ICmpInst::ICMP_NE));
+          Changed = true;
+        } else
+          Roots.push_back(Cmp->getOperand(0));
+      } else if (isa<PHINode, SelectInst>(I) && isSharedPtr(&I) &&
+                 any_of(I.operands(), IsaPred<ConstantPointerNull>)) {
+        Constant *Addr = onlyAddress(I);
+        if (Addr && onlyDereferenced(&I)) {
+          I.replaceAllUsesWith(Addr);
+          Changed = true;
+        } else
+          Roots.push_back(&I);
+      }
+    for (WeakTrackingVH &Root : Roots) {
+      Tree Nodes;
+      GetElementPtrInst *Leaf = nullptr;
+      if (Root && isa<PHINode, SelectInst, GetElementPtrInst>(Root) &&
+          collect(Root, Nodes, Leaf) && Leaf && usersAllowed(Nodes))
+        Changed |= rewrite(Nodes, Leaf);
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Logical SPIR-V cannot pick a variable through a phi either. A load or store
 // through a phi of pointers (or a GEP of one), with no other memory access in
 // the block before it, moves into the predecessors: lud-hip's sunk copy of
@@ -4526,6 +4726,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(InferAddressSpacesPass(4u)));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanResolveAddrSpaceCastsPass()));
   // Before the retype, which cannot follow a pointer phi.
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSharedNullPointerPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitPhiAccessesPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanExpandMemTransfersPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipLowerMemsetPass()));
