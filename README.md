@@ -99,6 +99,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [HOOMD-blue](https://github.com/glotzerlab/hoomd-blue) HIP. Native Vulkan does not run yet: its rocPRIM and rocThrust kernels compile to invalid SPIR-V or abort the compiler (#2791 family).
 - [MCX](https://github.com/fangq/mcx) CUDA. Native Vulkan does not run yet: its main kernel compiles to invalid SPIR-V (#1738), and its byte-offset shared memory needs an app patch (#1741).
 - [Laghos](https://github.com/CEED/Laghos) HIP through MFEM. Native Vulkan does not build yet: MFEM's kernels select between shared memory and `nullptr` (#1740), and MFEM needs a patch to build without hipSPARSE and hipBLAS.
+- [PIConGPU](https://github.com/ComputationalRadiationPhysics/picongpu) HIP through alpaka. The alpaka examples run on native Vulkan (W6400, GTX 1650) with a patch; PIConGPU does not build yet (#2858, #1741).
 
 ## Getting Started
 
