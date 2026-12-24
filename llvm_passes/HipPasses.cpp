@@ -2454,38 +2454,55 @@ class HipVulkanSharedNullPointerPass
     return T && T->getAddressSpace() == SPIRV_WORKGROUP_AS;
   }
 
-  // True if every leaf under V is null or a GEP like Leaf but in its last index.
-  static bool collect(Value *V, Tree &Nodes, GetElementPtrInst *&Leaf) {
-    if (isa<ConstantPointerNull>(V) || !Nodes.insert(V))
-      return true;
-    if (auto *P = dyn_cast<PHINode>(V))
-      return all_of(P->incoming_values(),
-                    [&](Value *In) { return collect(In, Nodes, Leaf); });
-    if (auto *S = dyn_cast<SelectInst>(V))
-      return collect(S->getTrueValue(), Nodes, Leaf) &&
-             collect(S->getFalseValue(), Nodes, Leaf);
-    auto *G = dyn_cast<GetElementPtrInst>(V);
-    if (!G || !G->isInBounds() || !G->getNumIndices() ||
-        !isa<GlobalVariable>(G->getPointerOperand()))
-      return false;
-    if (!Leaf) {
-      SmallVector<Value *, 4> Prefix(G->idx_begin(), std::prev(G->idx_end()));
-      // Only the last index may vary: the others have to dominate every use.
-      if (!all_of(Prefix, IsaPred<Constant>))
+  // The size of G's numbers, or 0 if G is not an array of them.
+  static uint64_t elementSize(GlobalVariable *G, const DataLayout &DL) {
+    Type *T = G->getValueType();
+    while (isa<ArrayType, FixedVectorType>(T))
+      T = T->getContainedType(0);
+    if (!T->isIntegerTy() && !T->isFloatingPointTy())
+      return 0;
+    uint64_t Size = DL.getTypeAllocSize(T);
+    return isPowerOf2_64(Size) ? Size : 0;
+  }
+
+  // Whether V is GEPs off the array G, every offset a whole number of elements.
+  static bool isElement(Value *V, GlobalVariable *&G, const DataLayout &DL) {
+    while (auto *Gep = dyn_cast<GEPOperator>(V)) {
+      SmallMapVector<Value *, APInt, 4> Variable;
+      APInt Constant(64, 0);
+      if (!Gep->collectOffset(DL, 64, Variable, Constant))
         return false;
-      // A struct field index has to stay a constant.
-      if (!Prefix.empty() &&
-          !isa<ArrayType>(GetElementPtrInst::getIndexedType(
-              G->getSourceElementType(), Prefix)))
+      V = Gep->getPointerOperand();
+      auto *Base = dyn_cast<GlobalVariable>(getUnderlyingObject(V, 0));
+      uint64_t Size = Base ? elementSize(Base, DL) : 0;
+      if (!Size || Constant.srem(Size) ||
+          any_of(Variable,
+                 [&](auto &P) { return P.second.srem(Size) != 0; }))
         return false;
-      Leaf = G;
-      return true;
     }
-    return G->getPointerOperand() == Leaf->getPointerOperand() &&
-           G->getSourceElementType() == Leaf->getSourceElementType() &&
-           G->getNumIndices() == Leaf->getNumIndices() &&
-           std::equal(G->idx_begin(), std::prev(G->idx_end()),
-                      Leaf->idx_begin());
+    auto *Root = dyn_cast<GlobalVariable>(V);
+    if (!Root || (G && Root != G) || !elementSize(Root, DL))
+      return false;
+    G = Root;
+    return true;
+  }
+
+  // True if every leaf under V is null or an element of one array G.
+  static bool collect(Value *V, Tree &Nodes, SmallVectorImpl<Value *> &Leaves,
+                      GlobalVariable *&G, const DataLayout &DL) {
+    if (isa<ConstantPointerNull>(V))
+      return true;
+    if (isa<PHINode, SelectInst>(V)) {
+      if (!Nodes.insert(V))
+        return true;
+      auto *I = cast<Instruction>(V);
+      return all_of(drop_begin(I->operands(), isa<SelectInst>(I) ? 1 : 0),
+                    [&](Value *In) {
+                      return collect(In, Nodes, Leaves, G, DL);
+                    });
+    }
+    Leaves.push_back(V);
+    return isElement(V, G, DL);
   }
 
   static bool isNullTest(User *U) {
@@ -2497,7 +2514,7 @@ class HipVulkanSharedNullPointerPass
   // Any other user of a phi or select could tell a null from element 0.
   static bool usersAllowed(const Tree &Nodes) {
     return all_of(Nodes, [&](Value *V) {
-      return isa<GetElementPtrInst>(V) || all_of(V->users(), [&](User *U) {
+      return all_of(V->users(), [&](User *U) {
         if (auto *St = dyn_cast<StoreInst>(U))
           return St->getValueOperand() != V;
         return Nodes.contains(U) || isa<LoadInst, GetElementPtrInst>(U) ||
@@ -2534,9 +2551,11 @@ class HipVulkanSharedNullPointerPass
     return Addr;
   }
 
-  static bool rewrite(const Tree &Nodes, GetElementPtrInst *Leaf) {
-    LLVMContext &C = Leaf->getContext();
+  static bool rewrite(const Tree &Nodes, ArrayRef<Value *> Leaves,
+                      GlobalVariable *G, const DataLayout &DL) {
+    LLVMContext &C = G->getContext();
     Type *I64 = Type::getInt64Ty(C), *I1 = Type::getInt1Ty(C);
+    uint64_t Size = elementSize(G, DL);
     DenseMap<Value *, Value *> Idx, NonNull;
     auto Get = [](DenseMap<Value *, Value *> &M, Value *V, Constant *Null) {
       return isa<ConstantPointerNull>(V) ? Null : M.lookup(V);
@@ -2544,15 +2563,28 @@ class HipVulkanSharedNullPointerPass
     auto *Zero = ConstantInt::get(I64, 0);
     auto *False = ConstantInt::getFalse(C);
     // Phis and leaves first, so that selects find their operands.
+    for (Value *V : Leaves) {
+      NonNull[V] = ConstantInt::getTrue(C);
+      auto *I = dyn_cast<Instruction>(V);
+      if (!I) {
+        APInt Off(64, 0);
+        V->stripAndAccumulateConstantOffsets(DL, Off, true);
+        Idx[V] = ConstantInt::get(I64, Off.getSExtValue() / (int64_t)Size);
+        continue;
+      }
+      IRBuilder<> B(I);
+      Value *Off = Zero;
+      for (auto *Gep = dyn_cast<GEPOperator>(V); Gep;
+           Gep = dyn_cast<GEPOperator>(Gep->getPointerOperand()))
+        Off = B.CreateAdd(
+            Off, B.CreateSExtOrTrunc(emitGEPOffset(&B, DL, Gep), I64));
+      Idx[V] = B.CreateAShr(Off, Log2_64(Size));
+    }
     for (Value *V : Nodes)
       if (auto *P = dyn_cast<PHINode>(V)) {
         IRBuilder<> B(P);
         Idx[P] = B.CreatePHI(I64, P->getNumIncomingValues());
         NonNull[P] = B.CreatePHI(I1, P->getNumIncomingValues());
-      } else if (auto *G = dyn_cast<GetElementPtrInst>(V)) {
-        IRBuilder<> B(G);
-        Idx[G] = B.CreateSExtOrTrunc(*std::prev(G->idx_end()), I64);
-        NonNull[G] = ConstantInt::getTrue(C);
       }
     // Selects may use each other in any order: create all, then fill in.
     for (Value *V : Nodes)
@@ -2592,20 +2624,14 @@ class HipVulkanSharedNullPointerPass
     }
     for (Value *V : Nodes) {
       auto *I = cast<Instruction>(V);
-      if (isa<GetElementPtrInst>(I))
-        continue;
       BasicBlock *BB = I->getParent();
       IRBuilder<> B(BB, isa<PHINode>(I) ? BB->getFirstInsertionPt()
                                         : I->getIterator());
-      SmallVector<Value *, 4> Indices(Leaf->idx_begin(), Leaf->idx_end());
-      Indices.back() = Idx[I];
-      I->replaceAllUsesWith(B.CreateInBoundsGEP(Leaf->getSourceElementType(),
-                                                Leaf->getPointerOperand(),
-                                                Indices));
+      I->replaceAllUsesWith(B.CreateInBoundsGEP(
+          ArrayType::get(B.getInt8Ty(), Size), G, Idx[I]));
     }
     for (Value *V : Nodes)
-      if (!isa<GetElementPtrInst>(V))
-        cast<Instruction>(V)->eraseFromParent();
+      cast<Instruction>(V)->eraseFromParent();
     return true;
   }
 
@@ -2636,10 +2662,12 @@ public:
       }
     for (WeakTrackingVH &Root : Roots) {
       Tree Nodes;
-      GetElementPtrInst *Leaf = nullptr;
-      if (Root && isa<PHINode, SelectInst, GetElementPtrInst>(Root) &&
-          collect(Root, Nodes, Leaf) && Leaf && usersAllowed(Nodes))
-        Changed |= rewrite(Nodes, Leaf);
+      SmallVector<Value *, 8> Leaves;
+      GlobalVariable *G = nullptr;
+      const DataLayout &DL = F.getDataLayout();
+      if (Root && isa<PHINode, SelectInst>(Root) &&
+          collect(Root, Nodes, Leaves, G, DL) && G && usersAllowed(Nodes))
+        Changed |= rewrite(Nodes, Leaves, G, DL);
     }
     return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
