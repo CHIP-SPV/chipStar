@@ -372,7 +372,7 @@ extern "C++" inline __device__ long int lroundf(float x) {
 // extern "C++" inline __device__ float fmax(const float a, const float b); //
 // OpenCL (already declared)
 extern "C++" inline __device__ float max(const float a, const float b) {
-  return ::fmax(a, b);
+  return ::fmaxf(a, b);
 }
 
 extern "C++" __device__ float fmin(const float a, const float b); // OpenCL
@@ -624,6 +624,114 @@ extern "C" __device__  float __chip_yn_f32(int n, float x); // custom TODO RENAM
 extern "C++" inline __device__ float ynf(int n, float x) {
   return ::__chip_yn_f32(n, x);
 }
+
+// An exact-float template: int and mixed arguments stay on the double overloads.
+#define CHIP_SP_OVERLOAD1(RET, NAME)                                           \
+  template <class T>                                                           \
+  static inline __device__ typename chipDevicelibImpl::enableIfType<           \
+      chipDevicelibImpl::isSameType<T, float>::Value, RET>::Type               \
+  NAME(T x) {                                                                  \
+    return ::NAME##f(x);                                                       \
+  }
+#define CHIP_SP_OVERLOAD2(NAME)                                                \
+  template <class T, class U>                                                  \
+  static inline __device__ typename chipDevicelibImpl::enableIfType<           \
+      chipDevicelibImpl::isSameType<T, float>::Value &&                        \
+          chipDevicelibImpl::isSameType<U, float>::Value,                      \
+      float>::Type                                                             \
+  NAME(T x, U y) {                                                             \
+    return ::NAME##f(x, y);                                                    \
+  }
+
+CHIP_SP_OVERLOAD1(float, acos)
+CHIP_SP_OVERLOAD1(float, asin)
+CHIP_SP_OVERLOAD1(float, atan)
+CHIP_SP_OVERLOAD1(float, cbrt)
+CHIP_SP_OVERLOAD1(float, ceil)
+CHIP_SP_OVERLOAD1(float, cosh)
+CHIP_SP_OVERLOAD1(float, erfc)
+CHIP_SP_OVERLOAD1(float, expm1)
+CHIP_SP_OVERLOAD1(float, fabs)
+CHIP_SP_OVERLOAD1(float, floor)
+CHIP_SP_OVERLOAD1(float, rint)
+CHIP_SP_OVERLOAD1(float, round)
+CHIP_SP_OVERLOAD1(float, sinh)
+CHIP_SP_OVERLOAD1(float, sqrt)
+CHIP_SP_OVERLOAD1(float, tanh)
+CHIP_SP_OVERLOAD1(float, trunc)
+CHIP_SP_OVERLOAD1(long, lround)
+CHIP_SP_OVERLOAD1(long long, llround)
+CHIP_SP_OVERLOAD1(long long, llrint)
+CHIP_SP_OVERLOAD1(int, signbit)
+CHIP_SP_OVERLOAD2(fmax)
+CHIP_SP_OVERLOAD2(fmod)
+CHIP_SP_OVERLOAD2(hypot)
+
+template <class T>
+static inline __device__ typename chipDevicelibImpl::enableIfType<
+    chipDevicelibImpl::isSameType<T, float>::Value, float>::Type
+scalbn(T x, int n) {
+  return ::scalbnf(x, n);
+}
+template <class T>
+static inline __device__ typename chipDevicelibImpl::enableIfType<
+    chipDevicelibImpl::isSameType<T, float>::Value, float>::Type
+scalbln(T x, long n) {
+  return ::scalblnf(x, n);
+}
+
+// One type parameter: more specialized than the double pow(T1, T2) template.
+template <class T>
+static inline __device__ typename chipDevicelibImpl::enableIfType<
+    chipDevicelibImpl::isSameType<T, float>::Value, float>::Type
+pow(T x, T y) {
+  return ::powf(x, y);
+}
+
+// These names have a float and a double overload, so (float, double) is ambiguous.
+#define CHIP_SP_MIXED2(NAME)                                                   \
+  template <class T, class U>                                                  \
+  static inline __device__ typename chipDevicelibImpl::enableIfType<           \
+      (chipDevicelibImpl::isSameType<T, float>::Value &&                       \
+       chipDevicelibImpl::isSameType<U, double>::Value) ||                     \
+          (chipDevicelibImpl::isSameType<T, double>::Value &&                  \
+           chipDevicelibImpl::isSameType<U, float>::Value),                    \
+      double>::Type                                                            \
+  NAME(T x, U y) {                                                             \
+    return ::NAME(static_cast<double>(x), static_cast<double>(y));             \
+  }
+CHIP_SP_MIXED2(atan2)
+CHIP_SP_MIXED2(copysign)
+CHIP_SP_MIXED2(fdim)
+CHIP_SP_MIXED2(fmin)
+CHIP_SP_MIXED2(nextafter)
+CHIP_SP_MIXED2(remainder)
+#undef CHIP_SP_MIXED2
+
+#define CHIP_SP_IS_D(T) (chipDevicelibImpl::isSameType<T, double>::Value)
+#define CHIP_SP_IS_FD(T) (CHIP_SP_IS_D(T) || chipDevicelibImpl::isSameType<T, float>::Value)
+template <class T, class U, class V>
+static inline __device__ typename chipDevicelibImpl::enableIfType<
+    CHIP_SP_IS_FD(T) && CHIP_SP_IS_FD(U) && CHIP_SP_IS_FD(V) &&
+        (CHIP_SP_IS_D(T) + CHIP_SP_IS_D(U) + CHIP_SP_IS_D(V)) % 3 != 0,
+    double>::Type
+fma(T x, U y, V z) {
+  return ::fma(static_cast<double>(x), static_cast<double>(y),
+               static_cast<double>(z));
+}
+template <class T, class U>
+static inline __device__ typename chipDevicelibImpl::enableIfType<
+    CHIP_SP_IS_FD(T) && CHIP_SP_IS_FD(U) && CHIP_SP_IS_D(T) != CHIP_SP_IS_D(U),
+    double>::Type
+remquo(T x, U y, int *quo) {
+  return ::remquo(static_cast<double>(x), static_cast<double>(y), quo);
+}
+#undef CHIP_SP_IS_D
+#undef CHIP_SP_IS_FD
+
+
+#undef CHIP_SP_OVERLOAD1
+#undef CHIP_SP_OVERLOAD2
 
 namespace std {
 // Clang does provide device side std:: functions via HIP include
