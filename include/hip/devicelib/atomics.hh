@@ -555,4 +555,148 @@ extern "C++" inline __device__ unsigned long atomicCAS_system(unsigned long *add
   return __chip_atomic_cmpxchg_system_ul(address, compare, val);
 }
 
+// Block-scope atomics forward to the device-scope overload (a superset).
+extern "C++" inline __device__ int atomicAdd_block(int *address, int val) {
+  return atomicAdd(address, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicAdd_block(unsigned int *address, unsigned int val) {
+  return atomicAdd(address, val);
+}
+extern "C++" inline __device__ unsigned long
+atomicAdd_block(unsigned long *address, unsigned long val) {
+  return atomicAdd(address, val);
+}
+extern "C++" inline __device__ unsigned long long
+atomicAdd_block(unsigned long long *address, unsigned long long val) {
+  return atomicAdd(address, val);
+}
+extern "C++" inline __device__ float atomicAdd_block(float *address,
+                                                     float val) {
+  return atomicAdd(address, val);
+}
+extern "C++" inline __device__ double atomicAdd_block(double *address,
+                                                      double val) {
+  return atomicAdd(address, val);
+}
+extern "C++" inline __device__ int atomicSub_block(int *address, int val) {
+  return atomicSub(address, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicSub_block(unsigned int *address, unsigned int val) {
+  return atomicSub(address, val);
+}
+extern "C++" inline __device__ int atomicExch_block(int *address, int val) {
+  return atomicExch(address, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicExch_block(unsigned int *address, unsigned int val) {
+  return atomicExch(address, val);
+}
+extern "C++" inline __device__ unsigned long long
+atomicExch_block(unsigned long long *address, unsigned long long val) {
+  return atomicExch(address, val);
+}
+extern "C++" inline __device__ float atomicExch_block(float *address,
+                                                      float val) {
+  return atomicExch(address, val);
+}
+extern "C++" inline __device__ int atomicMin_block(int *address, int val) {
+  return atomicMin(address, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicMin_block(unsigned int *address, unsigned int val) {
+  return atomicMin(address, val);
+}
+extern "C++" inline __device__ unsigned long long
+atomicMin_block(unsigned long long *address, unsigned long long val) {
+  return atomicMin(address, val);
+}
+extern "C++" inline __device__ unsigned long
+atomicMin_block(unsigned long *address, unsigned long val) {
+  return atomicMin(address, val);
+}
+extern "C++" inline __device__ float atomicMin_block(float *address,
+                                                     float val) {
+  return atomicMin(address, val);
+}
+extern "C++" inline __device__ double atomicMin_block(double *address,
+                                                      double val) {
+  return atomicMin(address, val);
+}
+extern "C++" inline __device__ int atomicMax_block(int *address, int val) {
+  return atomicMax(address, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicMax_block(unsigned int *address, unsigned int val) {
+  return atomicMax(address, val);
+}
+extern "C++" inline __device__ unsigned long long
+atomicMax_block(unsigned long long *address, unsigned long long val) {
+  return atomicMax(address, val);
+}
+extern "C++" inline __device__ unsigned long
+atomicMax_block(unsigned long *address, unsigned long val) {
+  return atomicMax(address, val);
+}
+extern "C++" inline __device__ float atomicMax_block(float *address,
+                                                     float val) {
+  return atomicMax(address, val);
+}
+extern "C++" inline __device__ double atomicMax_block(double *address,
+                                                      double val) {
+  return atomicMax(address, val);
+}
+extern "C++" inline __device__ int atomicCAS_block(int *address, int compare,
+                                                   int val) {
+  return atomicCAS(address, compare, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicCAS_block(unsigned int *address, unsigned int compare, unsigned int val) {
+  return atomicCAS(address, compare, val);
+}
+extern "C++" inline __device__ unsigned long long
+atomicCAS_block(unsigned long long *address, unsigned long long compare,
+                unsigned long long val) {
+  return atomicCAS(address, compare, val);
+}
+extern "C++" inline __device__ unsigned long
+atomicCAS_block(unsigned long *address, unsigned long compare,
+                unsigned long val) {
+  return atomicCAS(address, compare, val);
+}
+extern "C++" inline __device__ int atomicAnd_block(int *address, int val) {
+  return atomicAnd(address, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicAnd_block(unsigned int *address, unsigned int val) {
+  return atomicAnd(address, val);
+}
+extern "C++" inline __device__ unsigned long long
+atomicAnd_block(unsigned long long *address, unsigned long long val) {
+  return atomicAnd(address, val);
+}
+extern "C++" inline __device__ int atomicOr_block(int *address, int val) {
+  return atomicOr(address, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicOr_block(unsigned int *address, unsigned int val) {
+  return atomicOr(address, val);
+}
+extern "C++" inline __device__ unsigned long long
+atomicOr_block(unsigned long long *address, unsigned long long val) {
+  return atomicOr(address, val);
+}
+extern "C++" inline __device__ int atomicXor_block(int *address, int val) {
+  return atomicXor(address, val);
+}
+extern "C++" inline __device__ unsigned int
+atomicXor_block(unsigned int *address, unsigned int val) {
+  return atomicXor(address, val);
+}
+extern "C++" inline __device__ unsigned long long
+atomicXor_block(unsigned long long *address, unsigned long long val) {
+  return atomicXor(address, val);
+}
+
 #endif // HIP_INLUDE_DEVICELIB_ATOMICS
