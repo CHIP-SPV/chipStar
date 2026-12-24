@@ -48,7 +48,8 @@ hipError_t hipMemcpyToSymbolAsyncInternal(const void *Symbol, const void *Src,
                                           hipMemcpyKind Kind,
                                           hipStream_t Stream);
 
-hipError_t hipEventRecordInternal(hipEvent_t Event, hipStream_t Stream);
+hipError_t hipEventRecordInternal(hipEvent_t Event, hipStream_t Stream,
+                                  unsigned Flags = hipEventRecordDefault);
 
 hipError_t hipStreamWaitEventInternal(hipStream_t Stream, hipEvent_t Event,
                                       unsigned int Flags);
