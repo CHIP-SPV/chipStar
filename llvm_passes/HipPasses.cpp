@@ -1554,6 +1554,32 @@ static Value *blockSum(Module &M, IRBuilder<> &B, Value *V) {
   return N;
 }
 
+// Vulkan has no inline assembly. An empty one only hides a value from the
+// optimiser, which is done with it here.
+class HipVulkanDropEmptyAsmPass
+    : public HipRequiredPassInfoMixin<HipVulkanDropEmptyAsmPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    bool Changed = false;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      auto *C = dyn_cast<CallInst>(&I);
+      auto *A = C ? dyn_cast<InlineAsm>(C->getCalledOperand()) : nullptr;
+      if (!A || !A->getAsmString().empty())
+        continue;
+      if (!C->getType()->isVoidTy()) {
+        // `"+r"(x)` returns its one input unchanged.
+        if (C->arg_size() != 1 || C->getArgOperand(0) == C ||
+            C->getArgOperand(0)->getType() != C->getType())
+          continue;
+        C->replaceAllUsesWith(C->getArgOperand(0));
+      }
+      C->eraseFromParent();
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Replaces calls to chipStar's device library helpers that have no Vulkan
 // device library implementation with the IR the SPIR-V backend lowers.
 class HipVulkanLowerBuiltinsPass
@@ -5058,6 +5084,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(HipEmitLoweredNamesPass());
   MPM.addPass(HipStripUsedIntrinsicsPass());
   MPM.addPass(HipAbortPass());
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanDropEmptyAsmPass()));
   MPM.addPass(HipVulkanLowerBuiltinsPass());
   MPM.addPass(HipVulkanLowerOpenCLBuiltinsPass());
   MPM.addPass(HipSharedAddrLocalInitPass());
