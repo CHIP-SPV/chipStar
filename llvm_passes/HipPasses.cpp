@@ -2425,7 +2425,7 @@ class HipVulkanSharedNullPointerPass
     return all_of(V->users(), [&](User *U) {
       if (auto *St = dyn_cast<StoreInst>(U))
         return St->getValueOperand() != V;
-      if (isa<GetElementPtrInst>(U))
+      if (isa<GetElementPtrInst, SelectInst>(U))
         return onlyDereferenced(U);
       return isa<LoadInst>(U);
     });
