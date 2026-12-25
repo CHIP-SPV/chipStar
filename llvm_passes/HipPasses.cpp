@@ -3831,7 +3831,9 @@ class HipVulkanRetypeArraysPass
         return nullptr;
       auto *L = dyn_cast<LoadInst>(I);
       auto *S = dyn_cast<StoreInst>(I);
-      if (A != T && (!(L ? L->isSimple() : S && S->isSimple()) ||
+      // A part of an element moves by atomics, which cannot be volatile.
+      if (A != T && (!(L ? !L->isAtomic() : S && !S->isAtomic()) ||
+                     (ASize < Size && (L ? L->isVolatile() : S->isVolatile())) ||
                      A->isAggregateType() ||
                      A->isPtrOrPtrVectorTy() || T->isPtrOrPtrVectorTy() ||
                      (ASize < Size ? !T->isIntegerTy() || A->isVectorTy() ||
@@ -3908,7 +3910,8 @@ class HipVulkanRetypeArraysPass
               Part = L == 1 ? Lane : B.CreateInsertElement(Part, Lane, J);
             }
             B.CreateAlignedStore(B.CreateBitCast(Part, T), Elt(K),
-                                 commonAlignment(St->getAlign(), K * Size));
+                                 commonAlignment(St->getAlign(), K * Size),
+                                 St->isVolatile());
           }
         } else {
           auto *Ld = cast<LoadInst>(I);
@@ -3916,7 +3919,8 @@ class HipVulkanRetypeArraysPass
           for (unsigned K = 0; K < N; ++K) {
             Value *Part = B.CreateBitCast(
                 B.CreateAlignedLoad(T, Elt(K),
-                                    commonAlignment(Ld->getAlign(), K * Size)),
+                                    commonAlignment(Ld->getAlign(), K * Size),
+                                    Ld->isVolatile()),
                 PartTy);
             for (unsigned J = 0; J < L; ++J)
               V = B.CreateInsertElement(
