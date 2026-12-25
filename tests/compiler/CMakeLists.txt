@@ -157,6 +157,8 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   # Shared memory typed as a struct wrapping an array must be retyped (#2791).
   add_shell_test(TestVulkanRetypeStruct.bash)
   add_shell_test(TestVulkanRetypeStructMembers.bash)
+  # -fno-math-errno keeps double math valid for Vulkan (#2860).
+  add_shell_test(TestVulkanNoMathErrno.bash)
 endif()
 
 add_hipcc_test(TestHipccAcceptCcFiles.cc HIPCC_OPTIONS)
