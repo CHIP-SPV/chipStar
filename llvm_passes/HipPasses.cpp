@@ -4024,6 +4024,36 @@ public:
         SetVector<Value *> Derived;
         if (!collectAll(AI, Accesses, Markers, Derived) || Accesses.empty())
           continue;
+        // Pointers indexed at run time move as integers, so that the array can
+        // be retyped (#2618).
+        Type *I64 = Type::getInt64Ty(M.getContext());
+        bool Indexed = any_of(Accesses, [&](Instruction *I) {
+          return isa<LoadInst, StoreInst>(I) &&
+                 getLoadStoreType(I)->isPointerTy() &&
+                 getLoadStorePointerOperand(I)
+                         ->stripInBoundsConstantOffsets() != AI;
+        });
+        for (Instruction *&I : Accesses) {
+          if (!Indexed)
+            break;
+          IRBuilder<> B(I);
+          if (auto *L = dyn_cast<LoadInst>(I);
+              L && L->isSimple() && L->getType()->isPointerTy()) {
+            auto *N = B.CreateAlignedLoad(I64, L->getPointerOperand(),
+                                          L->getAlign());
+            L->replaceAllUsesWith(B.CreateIntToPtr(N, L->getType()));
+            L->eraseFromParent();
+            I = N;
+          } else if (auto *S = dyn_cast<StoreInst>(I);
+                     S && S->isSimple() &&
+                     S->getValueOperand()->getType()->isPointerTy()) {
+            auto *N = B.CreateAlignedStore(
+                B.CreatePtrToInt(S->getValueOperand(), I64),
+                S->getPointerOperand(), S->getAlign());
+            S->eraseFromParent();
+            I = N;
+          }
+        }
         uint64_t Total = DL.getTypeAllocSize(AI->getAllocatedType());
         Type *T = uniformType(Accesses, Total, DL);
         // Private memory has no atomics to take a part of an element with.
