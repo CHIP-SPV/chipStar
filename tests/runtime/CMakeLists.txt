@@ -162,6 +162,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   # Native Vulkan only: its lowering of pointer parameters.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanVolatilePointerParam.hip
     TestVulkanPointerInMemory.hip TestVulkanManagedPointerInMemory.hip)
+  # Native Vulkan only: its lowering of a choice between shared arrays.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedSelect.hip)
   # Native Vulkan only: its module reflection.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanHostRegisterInStruct.hip)
   # Native Vulkan only: its lowering of a by-value argument's pointer array.
