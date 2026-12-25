@@ -1580,6 +1580,27 @@ public:
   }
 };
 
+// WORKAROUND(CHIP-SPV/chipStar#2877): SPIRVPreLegalizer asserts on a constant
+// expression over a vector splat. Remove when llc compiles the canary.
+class HipVulkanFoldConstantsPass
+    : public HipRequiredPassInfoMixin<HipVulkanFoldConstantsPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    const DataLayout &DL = F.getDataLayout();
+    bool Changed = false;
+    for (Instruction &I : instructions(F))
+      for (Use &U : I.operands())
+        if (auto *C = dyn_cast<Constant>(U);
+            C && isa<ConstantVector, ConstantExpr>(C) &&
+            !C->getType()->isPtrOrPtrVectorTy()) {
+          Constant *Folded = ConstantFoldConstant(C, DL);
+          Changed |= Folded != C;
+          U.set(Folded);
+        }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Replaces calls to chipStar's device library helpers that have no Vulkan
 // device library implementation with the IR the SPIR-V backend lowers.
 class HipVulkanLowerBuiltinsPass
@@ -5392,6 +5413,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(FixIrreduciblePass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(UnifyLoopExitsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(StructurizeCFGPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldConstantsPass()));
   // Last, so that nothing folds the slot away.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanIntToPtrPass()));
 }
