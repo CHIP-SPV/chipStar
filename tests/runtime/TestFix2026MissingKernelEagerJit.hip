@@ -17,6 +17,8 @@ int main() {
   Errs[1] = hipGetLastError();
   good<<<1, 1>>>(0);
   Errs[2] = hipGetLastError();
+  // Exiting with a launch in flight crashes on PoCL (#2722).
+  (void)hipDeviceSynchronize();
   if (Errs[0] != hipSuccess || Errs[1] != hipErrorSharedObjectInitFailed ||
       Errs[2] != hipSuccess) {
     printf("FAILED: got %s, %s, %s\n", hipGetErrorName(Errs[0]),
