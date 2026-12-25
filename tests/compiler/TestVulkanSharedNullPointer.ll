@@ -2,6 +2,8 @@
 target datalayout = "e-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-n8:16:32:64-G1"
 target triple = "spirv64-unknown-chipstar-shadervulkan"
 @m = internal addrspace(3) global [10 x [10 x i32]] poison, align 4
+%struct.F2 = type { <2 x float> }
+@f = internal addrspace(3) global [64 x %struct.F2] poison, align 8
 @s = internal addrspace(3) global [100 x i32] poison, align 4
 declare spir_func i64 @_Z12get_local_idj(i32)
 define spir_kernel void @_Z1kPii(ptr addrspace(1) %o, i32 %n) {
@@ -49,6 +51,11 @@ end:
   %have = icmp ne ptr addrspace(3) %tile, null
   %w3 = zext i1 %have to i32
   store i32 %w3, ptr addrspace(1) %o, align 4
+  %pair = getelementptr inbounds [64 x %struct.F2], ptr addrspace(3) @f, i64 0, i64 %call
+  %maybe = select i1 %c, ptr addrspace(3) %pair, ptr addrspace(3) null
+  %got = icmp ne ptr addrspace(3) %maybe, null
+  %w4 = zext i1 %got to i32
+  store i32 %w4, ptr addrspace(1) %o, align 4
   %whole = icmp ne ptr addrspace(3) @s, null
   %w = zext i1 %whole to i32
   store i32 %w, ptr addrspace(1) %o, align 4

@@ -2454,11 +2454,20 @@ class HipVulkanSharedNullPointerPass
     return T && T->getAddressSpace() == SPIRV_WORKGROUP_AS;
   }
 
-  // The size of G's numbers, or 0 if G is not an array of them.
-  static uint64_t elementSize(GlobalVariable *G, const DataLayout &DL) {
-    Type *T = G->getValueType();
-    while (isa<ArrayType, FixedVectorType>(T))
-      T = T->getContainedType(0);
+  // The size of the smallest number in T, or 0 if it holds anything else.
+  static uint64_t elementSize(Type *T, const DataLayout &DL) {
+    if (isa<ArrayType, FixedVectorType>(T))
+      return elementSize(T->getContainedType(0), DL);
+    if (auto *ST = dyn_cast<StructType>(T)) {
+      uint64_t Min = 0;
+      for (Type *M : ST->elements()) {
+        uint64_t Size = elementSize(M, DL);
+        if (!Size)
+          return 0;
+        Min = Min ? std::min(Min, Size) : Size;
+      }
+      return Min;
+    }
     if (!T->isIntegerTy() && !T->isFloatingPointTy())
       return 0;
     uint64_t Size = DL.getTypeAllocSize(T);
@@ -2474,14 +2483,14 @@ class HipVulkanSharedNullPointerPass
         return false;
       V = Gep->getPointerOperand();
       auto *Base = dyn_cast<GlobalVariable>(getUnderlyingObject(V, 0));
-      uint64_t Size = Base ? elementSize(Base, DL) : 0;
+      uint64_t Size = Base ? elementSize(Base->getValueType(), DL) : 0;
       if (!Size || Constant.srem(Size) ||
           any_of(Variable,
                  [&](auto &P) { return P.second.srem(Size) != 0; }))
         return false;
     }
     auto *Root = dyn_cast<GlobalVariable>(V);
-    if (!Root || (G && Root != G) || !elementSize(Root, DL))
+    if (!Root || (G && Root != G) || !elementSize(Root->getValueType(), DL))
       return false;
     G = Root;
     return true;
@@ -2555,7 +2564,7 @@ class HipVulkanSharedNullPointerPass
                       GlobalVariable *G, const DataLayout &DL) {
     LLVMContext &C = G->getContext();
     Type *I64 = Type::getInt64Ty(C), *I1 = Type::getInt1Ty(C);
-    uint64_t Size = elementSize(G, DL);
+    uint64_t Size = elementSize(G->getValueType(), DL);
     DenseMap<Value *, Value *> Idx, NonNull;
     auto Get = [](DenseMap<Value *, Value *> &M, Value *V, Constant *Null) {
       return isa<ConstantPointerNull>(V) ? Null : M.lookup(V);
