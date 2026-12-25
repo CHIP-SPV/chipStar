@@ -2651,11 +2651,9 @@ class HipVulkanSplitSharedSelectPass
   // chooses between different shared objects.
   static SelectInst *choice(Instruction &I,
                             SmallVectorImpl<GetElementPtrInst *> &Path) {
-    auto *L = dyn_cast<LoadInst>(&I);
-    auto *St = dyn_cast<StoreInst>(&I);
-    if (!(L && L->isSimple()) && !(St && St->isSimple()))
-      return nullptr;
     Value *P = getLoadStorePointerOperand(&I);
+    if (!P)
+      return nullptr;
     Path.clear();
     while (auto *G = dyn_cast<GetElementPtrInst>(P)) {
       Path.push_back(G);
