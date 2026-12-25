@@ -2818,6 +2818,132 @@ class HipVulkanSplitPhiAccessesPass
     return P;
   }
 
+  // A phi of pointers into local variables at fixed offsets, read far from the
+  // phi: carry which one as an integer and branch on it at each access.
+  static bool indexPointerPhi(PHINode &Root, const DataLayout &DL) {
+    SmallSetVector<PHINode *, 4> Phis;
+    SmallSetVector<std::pair<Value *, int64_t>, 4> Leaves;
+    SmallVector<Instruction *, 16> Accesses;
+    SmallVector<GetElementPtrInst *, 8> Geps;
+    Phis.insert(&Root);
+    auto Leaf = [&](Value *V) -> std::optional<std::pair<Value *, int64_t>> {
+      APInt Off(DL.getIndexTypeSizeInBits(V->getType()), 0);
+      Value *A = V->stripAndAccumulateConstantOffsets(DL, Off, true);
+      auto *Arg = dyn_cast<Argument>(A);
+      auto *AI = dyn_cast<AllocaInst>(A);
+      // The base must be there at every access, not only on the phi's edge.
+      if (!((AI && AI->isStaticAlloca()) || (Arg && Arg->hasByValAttr())) ||
+          A->getType() != V->getType())
+        return std::nullopt;
+      return std::make_pair(A, Off.getSExtValue());
+    };
+    for (unsigned N = 0; N != Phis.size(); ++N) {
+      for (Value *V : Phis[N]->incoming_values()) {
+        if (auto *P = dyn_cast<PHINode>(V))
+          Phis.insert(P);
+        else if (auto L = Leaf(V))
+          Leaves.insert(*L);
+        else if (!isa<UndefValue>(V))
+          return false;
+      }
+      SmallVector<Value *, 8> Ptrs{Phis[N]};
+      while (!Ptrs.empty()) {
+        Value *Ptr = Ptrs.pop_back_val();
+        for (Use &U : Ptr->uses()) {
+          auto *I = cast<Instruction>(U.getUser());
+          if (auto *P = dyn_cast<PHINode>(I); P && Ptr == Phis[N])
+            Phis.insert(P);
+          else if (auto *G = dyn_cast<GetElementPtrInst>(I);
+                   G && U.getOperandNo() == 0) {
+            Ptrs.push_back(G);
+            Geps.push_back(G);
+          }
+          else if ((isa<LoadInst>(I) && U.getOperandNo() == 0) ||
+                   (isa<StoreInst>(I) && U.getOperandNo() == 1))
+            Accesses.push_back(I);
+          else
+            return false;
+        }
+      }
+    }
+    if (Leaves.empty() || Leaves.size() > 8)
+      return false;
+
+    Type *I32 = Type::getInt32Ty(Root.getContext());
+    DenseMap<Value *, PHINode *> Which;
+    for (PHINode *P : Phis)
+      Which[P] =
+          PHINode::Create(I32, P->getNumIncomingValues(), "", P->getIterator());
+    for (PHINode *P : Phis)
+      for (auto [V, Pred] : zip(P->incoming_values(), P->blocks())) {
+        Value *In = ConstantInt::get(I32, 0);
+        if (isa<PHINode>(V))
+          In = Which[V];
+        else if (auto L = Leaf(V))
+          In = ConstantInt::get(
+              I32, std::distance(Leaves.begin(), llvm::find(Leaves, *L)));
+        Which[P]->addIncoming(In, Pred);
+      }
+    for (Instruction *I : Accesses) {
+      SmallVector<GetElementPtrInst *, 4> Path;
+      Value *Ptr = getLoadStorePointerOperand(I);
+      while (auto *G = dyn_cast<GetElementPtrInst>(Ptr)) {
+        Path.push_back(G);
+        Ptr = G->getPointerOperand();
+      }
+      PHINode *Sel = Which[Ptr];
+      SmallVector<std::pair<Value *, BasicBlock *>, 8> Results;
+      auto Emit = [&](unsigned K, Instruction *At) {
+        IRBuilder<> B(At);
+        auto [A, Off] = Leaves[K];
+        Value *Q = B.CreatePtrAdd(A, B.getInt64(Off));
+        for (GetElementPtrInst *G : reverse(Path)) {
+          Instruction *C = G->clone();
+          C->setOperand(0, Q);
+          Q = B.Insert(C);
+        }
+        Instruction *Arm = I->clone();
+        Arm->setOperand(isa<LoadInst>(I) ? 0 : 1, Q);
+        B.Insert(Arm);
+        Results.push_back({Arm, At->getParent()});
+      };
+      // I stays at the head of the block that follows every arm.
+      Instruction *At = I;
+      for (unsigned K = 0; K + 1 < Leaves.size(); ++K) {
+        Instruction *Then, *Else;
+        IRBuilder<> B(At);
+        Value *Is = B.CreateICmpEQ(Sel, B.getInt32(K));
+        SplitBlockAndInsertIfThenElse(Is, At->getIterator(), &Then, &Else);
+        Emit(K, Then);
+        At = Else;
+      }
+      Emit(Leaves.size() - 1, At);
+      if (isa<LoadInst>(I)) {
+        // Each level of the if chain joins the one inside it.
+        Value *V = Results.back().first;
+        BasicBlock *From = Results.back().second;
+        for (unsigned K = Results.size() - 1; K-- > 0;) {
+          BasicBlock *Join = Results[K].second->getSingleSuccessor();
+          auto *Phi = PHINode::Create(I->getType(), 2, "", Join->begin());
+          Phi->addIncoming(Results[K].first, Results[K].second);
+          Phi->addIncoming(V, From);
+          V = Phi;
+          From = Join;
+        }
+        I->replaceAllUsesWith(V);
+      }
+      I->eraseFromParent();
+    }
+    // Children were found after their parents.
+    for (GetElementPtrInst *G : reverse(Geps))
+      G->eraseFromParent();
+    for (PHINode *P : Phis)
+      P->dropAllReferences();
+    for (PHINode *P : Phis)
+      P->eraseFromParent();
+    return true;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     bool Changed = false;
@@ -2879,6 +3005,25 @@ public:
         RecursivelyDeleteTriviallyDeadInstructions(Old);
         Changed = true;
       }
+    // Erasing one group of phis takes its other members along: rescan.
+    SmallPtrSet<PHINode *, 16> Kept;
+    for (bool Again = true; Again;) {
+      Again = false;
+      for (BasicBlock &BB : F) {
+        for (PHINode &P : BB.phis()) {
+          if (!P.getType()->isPointerTy() ||
+              P.getType()->getPointerAddressSpace() != 0 ||
+              !Kept.insert(&P).second)
+            continue;
+          if (indexPointerPhi(P, F.getDataLayout())) {
+            Changed = Again = true;
+            break;
+          }
+        }
+        if (Again)
+          break;
+      }
+    }
     return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
 };
