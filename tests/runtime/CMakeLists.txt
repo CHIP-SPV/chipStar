@@ -133,6 +133,8 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestDeviceVirtualDispatch.hip TestFix1691SharedAddrLocalInit.hip
     TestSubwordAtomics.hip TestAlignAttrRuntime.hip
     TestNegativeHasNoIGBAs2.hip TestFixRuntimeWarpSize.hip)
+  # Vulkan does not support initializing from native handles.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2283ReinitLiveHandles.hip)
 endif()
 # The interposers rely on ELF symbol interposition, so native Vulkan on ELF only.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV OR APPLE)
@@ -210,6 +212,10 @@ list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix1508VolatileGlobalStaleness.hip)
 foreach(RUNTIME_TEST_SOURCE IN LISTS RUNTIME_TEST_SOURCES)
   add_hip_runtime_test(${RUNTIME_TEST_SOURCE})
 endforeach()
+if(TEST TestFix2283ReinitLiveHandles)
+  set_tests_properties(TestFix2283ReinitLiveHandles PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/inputs)
+endif()
 # Built without deviceInternal: a fat binary would start a real backend before main.
 add_executable(TestFix2269BackendDtorDeleteOnce TestFix2269BackendDtorDeleteOnce.cpp)
 target_link_libraries(TestFix2269BackendDtorDeleteOnce CHIP)
