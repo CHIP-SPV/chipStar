@@ -28,8 +28,9 @@ int main() {
   printf("fine: %s, value %d (want 42)\n", hipGetErrorName(Fine), H);
   printf("missing: %s, then %s\n", hipGetErrorName(Missing1),
          hipGetErrorName(Missing2));
-  if (Fine != hipSuccess || H != 42 || Missing1 == hipSuccess ||
-      Missing2 == hipSuccess) {
+  if (Fine != hipSuccess || H != 42 ||
+      Missing1 != hipErrorSharedObjectInitFailed ||
+      Missing2 != hipErrorSharedObjectInitFailed) {
     printf("FAILED\n");
     return 1;
   }
