@@ -167,6 +167,11 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanEmptyAsm.bash)
 endif()
 
+# An indexed choice between two shared arrays.
+if(CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestVulkanSharedSelect.bash)
+endif()
+
 add_hipcc_test(TestHipccAcceptCcFiles.cc HIPCC_OPTIONS)
 add_hipcc_test(TestHipccAcceptCppFiles.cpp HIPCC_OPTIONS)
 
