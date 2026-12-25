@@ -2643,6 +2643,81 @@ public:
   }
 };
 
+// Logical SPIR-V cannot choose between two shared arrays at run time (MFEM's
+// `transpose ? Bt : B`): branch on the choice and access one or the other.
+class HipVulkanSplitSharedSelectPass
+    : public HipRequiredPassInfoMixin<HipVulkanSplitSharedSelectPass> {
+  // The select I's pointer is indexed from, with the GEPs on the way, if it
+  // chooses between different shared objects.
+  static SelectInst *choice(Instruction &I,
+                            SmallVectorImpl<GetElementPtrInst *> &Path) {
+    auto *L = dyn_cast<LoadInst>(&I);
+    auto *St = dyn_cast<StoreInst>(&I);
+    if (!(L && L->isSimple()) && !(St && St->isSimple()))
+      return nullptr;
+    Value *P = getLoadStorePointerOperand(&I);
+    Path.clear();
+    while (auto *G = dyn_cast<GetElementPtrInst>(P)) {
+      Path.push_back(G);
+      P = G->getPointerOperand();
+    }
+    auto *S = dyn_cast<SelectInst>(P);
+    if (!S || S->getType()->getPointerAddressSpace() != SPIRV_WORKGROUP_AS ||
+        isa<ConstantPointerNull>(S->getTrueValue()) ||
+        isa<ConstantPointerNull>(S->getFalseValue()) ||
+        getUnderlyingObject(S->getTrueValue()) ==
+            getUnderlyingObject(S->getFalseValue()))
+      return nullptr;
+    return S;
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    bool Changed = false;
+    SmallVector<Instruction *, 16> Work;
+    for (Instruction &I : instructions(F))
+      if (isa<LoadInst, StoreInst>(I))
+        Work.push_back(&I);
+    while (!Work.empty()) {
+      Instruction *I = Work.pop_back_val();
+      SmallVector<GetElementPtrInst *, 4> Path;
+      SelectInst *S = choice(*I, Path);
+      if (!S)
+        continue;
+      Instruction *Then, *Else;
+      SplitBlockAndInsertIfThenElse(S->getCondition(), I, &Then, &Else);
+      Instruction *Arms[2];
+      for (auto [At, P, Arm] :
+           {std::tuple{Then, S->getTrueValue(), &Arms[0]},
+            std::tuple{Else, S->getFalseValue(), &Arms[1]}}) {
+        Value *Ptr = P;
+        for (GetElementPtrInst *G : reverse(Path)) {
+          Instruction *C = G->clone();
+          C->setOperand(0, Ptr);
+          C->insertBefore(At->getIterator());
+          Ptr = C;
+        }
+        *Arm = I->clone();
+        (*Arm)->setOperand(isa<LoadInst>(I) ? 0 : 1, Ptr);
+        (*Arm)->insertBefore(At->getIterator());
+        // An arm may itself be a choice.
+        Work.push_back(*Arm);
+      }
+      if (isa<LoadInst>(I)) {
+        auto *Phi = PHINode::Create(I->getType(), 2, "", I->getIterator());
+        Phi->addIncoming(Arms[0], Then->getParent());
+        Phi->addIncoming(Arms[1], Else->getParent());
+        I->replaceAllUsesWith(Phi);
+      }
+      Value *Old = getLoadStorePointerOperand(I);
+      I->eraseFromParent();
+      RecursivelyDeleteTriviallyDeadInstructions(Old);
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Logical SPIR-V cannot pick a variable through a phi either. A load or store
 // through a phi of pointers (or a GEP of one), with no other memory access in
 // the block before it, moves into the predecessors: lud-hip's sunk copy of
@@ -5063,6 +5138,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanResolveAddrSpaceCastsPass()));
   // Before the retype, which cannot follow a pointer phi.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSharedNullPointerPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitSharedSelectPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitPhiAccessesPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanExpandMemTransfersPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipLowerMemsetPass()));
