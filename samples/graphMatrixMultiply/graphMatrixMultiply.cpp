@@ -27,6 +27,7 @@
 #include <random>
 #include <functional>
 #include <cassert>
+#include <algorithm>
 
 #include <cmath>
 #include <cfloat>
@@ -53,7 +54,8 @@ void verifyResults(float *cpuRes, float *gpuRes) {
       float cpu = cpuRes[i * WIDTH + j];
       float gpu = gpuRes[i * WIDTH + j];
       float diff = std::fabs(gpu - cpu);
-      if (diff > std::max(std::fabs(cpu), std::fabs(gpu)) * eps) {
+      if (!std::isfinite(gpu) ||
+          diff > std::max(std::fabs(cpu), std::fabs(gpu)) * eps) {
         errors++;
         // if (errors < 10)
         //   std::cout << "E[" << i << "][" << j << "]: M1 "
@@ -66,6 +68,7 @@ void verifyResults(float *cpuRes, float *gpuRes) {
 
   if (errors != 0) {
     std::cout << "Verification FAILED: " << errors << "  errors\n";
+    exit(EXIT_FAILURE);
   } else {
     std::cout << "Verification PASSED!\n";
   }
@@ -149,6 +152,14 @@ int main(int argc, char **argv) {
   std::cout << "GPU real time taken(ms): " << tMatrixMultiplyBasic << "\n";
   // verify the results
   verifyResults(cpuMultiplyMatrix, MultiplyMatrix);
+
+  std::fill(MultiplyMatrix, MultiplyMatrix + NUM, 0.0f);
+  err = hipMemset(gpuMultiplyMatrix, 0, NUM * sizeof(float));
+  ERR_CHECK;
+  err = hipMemset(gpuMatrix1, 0, NUM * sizeof(float));
+  ERR_CHECK;
+  err = hipMemset(gpuMatrix2, 0, NUM * sizeof(float));
+  ERR_CHECK;
 
   std::cout << "\nRunning " << ITERS
             << " iterations of graph basic matrix multiply\n";
