@@ -4044,6 +4044,7 @@ public:
             L->replaceAllUsesWith(B.CreateIntToPtr(N, L->getType()));
             L->eraseFromParent();
             I = N;
+            Changed = true;
           } else if (auto *S = dyn_cast<StoreInst>(I);
                      S && S->isSimple() &&
                      S->getValueOperand()->getType()->isPointerTy()) {
@@ -4052,6 +4053,7 @@ public:
                 S->getPointerOperand(), S->getAlign());
             S->eraseFromParent();
             I = N;
+            Changed = true;
           }
         }
         uint64_t Total = DL.getTypeAllocSize(AI->getAllocatedType());
