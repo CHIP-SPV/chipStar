@@ -337,12 +337,16 @@ static void checkSymbolNodeArgs(const void *Symbol, const void *Ptr,
     CHIPERR_LOG_AND_THROW("Invalid memcpy direction",
                           hipErrorInvalidMemcpyDirection);
 
-  auto *Device = Backend->getActiveDevice();
-  Device->prepareDeviceVariables(HostPtr(Symbol));
-  auto *Var = Device->getGlobalVar(Symbol);
+  // The registered size; asking the device would build the module.
+  const SPVModule *Mod = getSPVRegister().getSource(HostPtr(Symbol));
+  const SPVVariable *Var = nullptr;
+  if (Mod)
+    for (const auto &V : Mod->Variables)
+      if (V.Ptr == Symbol)
+        Var = &V;
   if (!Var)
     CHIPERR_LOG_AND_THROW("Invalid symbol", hipErrorInvalidSymbol);
-  if (Offset > Var->getSize() || Size > Var->getSize() - Offset)
+  if (Offset > Var->Size || Size > Var->Size - Offset)
     CHIPERR_LOG_AND_THROW("Copy has out-of-bounds accesses",
                           hipErrorInvalidValue);
 
