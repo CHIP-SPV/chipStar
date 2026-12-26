@@ -1413,8 +1413,11 @@ chipstar::Module *chipstar::Device::getOrCreateModule(HostPtr Ptr) {
   auto *Mod = getOrCreateModule(*SrcMod);
 
   // Before binding: a bound kernel takes the early return on later launches.
+  // Without a SPIR-V entry point the kernel was never in the device image, so
+  // only its own launch fails.
   for (const auto &Info : SrcMod->Kernels)
-    if (!Mod->hasKernel(Info.Name))
+    if (!Mod->hasKernel(Info.Name) &&
+        (Info.Ptr == Ptr || Mod->findFunctionInfo(Info.Name)))
       CHIPERR_LOG_AND_THROW(
           "Module lacks kernel of the source module (unresolved device "
           "function?): " + Info.Name,
@@ -1422,6 +1425,8 @@ chipstar::Module *chipstar::Device::getOrCreateModule(HostPtr Ptr) {
 
   // Bind host pointers to their backend counterparts.
   for (const auto &Info : SrcMod->Kernels) {
+    if (!Mod->hasKernel(Info.Name))
+      continue;
     std::string NameTmp(Info.Name.begin(), Info.Name.end());
     chipstar::Kernel *Kernel = Mod->getKernelByName(NameTmp);
     assert(Kernel && "chipstar::Kernel went missing?");

@@ -1,8 +1,8 @@
-// #2026: a module lacking a registered kernel must fail as a module load error.
+// #2026: a registered kernel the module lacks must fail as a module load error.
 #include <hip/hip_runtime.h>
 #include <cstdio>
 
-// Registers first, so a module that failed to load must fail it too.
+// Registers first; absent sibling kernels must not fail it (#2881).
 __global__ void good(int) {}
 
 #ifndef __HIP_DEVICE_COMPILE__
@@ -17,11 +17,14 @@ int main() {
   Errs[1] = hipGetLastError();
   good<<<1, 1>>>(0);
   Errs[2] = hipGetLastError();
-  for (hipError_t Err : Errs)
-    if (Err != hipErrorSharedObjectInitFailed) {
-      printf("FAILED: got %s\n", hipGetErrorName(Err));
-      return 1;
-    }
+  // Exiting with a launch in flight crashes on PoCL (#2722).
+  (void)hipDeviceSynchronize();
+  if (Errs[0] != hipSuccess || Errs[1] != hipErrorSharedObjectInitFailed ||
+      Errs[2] != hipSuccess) {
+    printf("FAILED: got %s, %s, %s\n", hipGetErrorName(Errs[0]),
+           hipGetErrorName(Errs[1]), hipGetErrorName(Errs[2]));
+    return 1;
+  }
   printf("PASSED\n");
   return 0;
 }
