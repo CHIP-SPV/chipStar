@@ -169,23 +169,19 @@ static bool isKnownError(hipError_t Err) {
 }
 
 hipError_t hipDrvGetErrorName(hipError_t hipError, const char **errorString) {
-  CHIP_TRY
   if (!errorString)
     RETURN(hipErrorInvalidValue);
   bool Known = isKnownError(hipError);
   *errorString = Known ? hipGetErrorName(hipError) : nullptr;
   RETURN(Known ? hipSuccess : hipErrorInvalidValue);
-  CHIP_CATCH
 }
 
 hipError_t hipDrvGetErrorString(hipError_t hipError, const char **errorString) {
-  CHIP_TRY
   if (!errorString)
     RETURN(hipErrorInvalidValue);
   bool Known = isKnownError(hipError);
   *errorString = Known ? hipGetErrorString(hipError) : nullptr;
   RETURN(Known ? hipSuccess : hipErrorInvalidValue);
-  CHIP_CATCH
 }
 
 hipError_t hipFreeMipmappedArray(hipMipmappedArray_t mipmappedArray) {
