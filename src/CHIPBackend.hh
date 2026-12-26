@@ -2238,6 +2238,8 @@ protected:
   hipStreamCaptureStatus CaptureStatus_ = hipStreamCaptureStatusNone;
   hipStreamCaptureMode CaptureMode_ = hipStreamCaptureModeGlobal;
   hipGraph_t CaptureGraph_ = nullptr;
+  /// Process-unique ID of the capture, shared by the streams that join it.
+  unsigned long long CaptureID_ = 0;
   /// The nodes the next node recorded on this stream depends on: the node
   /// recorded last on this stream plus the nodes joined in by waiting on
   /// events recorded by other streams of the same capture.
@@ -2424,6 +2426,7 @@ public:
   /// Add Nodes to the current capture dependencies (a join from an event
   /// recorded by another stream of the capture).
   void addCaptureDependencies(const std::vector<CHIPGraphNode *> &Nodes);
+  unsigned long long getCaptureID() const { return CaptureID_; }
   const std::vector<CHIPGraphNode *> &getCaptureDependencies() const {
     return CaptureDeps_;
   }
