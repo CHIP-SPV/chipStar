@@ -2885,7 +2885,7 @@ hipError_t hipStreamBeginCapture(hipStream_t stream,
   LOCK(ApiMtx);
   CHIPInitialize();
 
-  if (!stream)
+  if (!stream || stream == hipStreamLegacy)
     RETURN(hipErrorStreamCaptureUnsupported);
 
   if (mode != hipStreamCaptureModeGlobal &&
@@ -2893,7 +2893,7 @@ hipError_t hipStreamBeginCapture(hipStream_t stream,
       mode != hipStreamCaptureModeRelaxed)
     RETURN(hipErrorInvalidValue);
 
-  auto ChipQueue = static_cast<chipstar::Queue *>(stream);
+  auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(stream));
 
   if (ChipQueue == Backend->getActiveDevice()->getLegacyDefaultQueue())
     RETURN(hipErrorInvalidValue);
@@ -2919,10 +2919,7 @@ hipError_t hipStreamEndCapture(hipStream_t stream, hipGraph_t *pGraph) {
   if (!stream)
     RETURN(hipErrorIllegalState);
 
-  auto ChipQueue = static_cast<chipstar::Queue *>(stream);
-
-  if (!ChipQueue)
-    RETURN(hipErrorInvalidValue);
+  auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(stream));
 
   if (ChipQueue->getCaptureStatus() !=
       hipStreamCaptureStatus::hipStreamCaptureStatusActive)
