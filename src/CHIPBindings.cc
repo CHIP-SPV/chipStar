@@ -4999,6 +4999,7 @@ hipError_t hipArrayCreate(hipArray **Array,
 
   Array[0]->width = AllocateArray->Width;
   Array[0]->height = AllocateArray->Height;
+  Array[0]->depth = 0;
   Array[0]->isDrv = true;
   Array[0]->textureType = hipTextureType2D;
   void **Ptr = &Array[0]->data;
@@ -5887,7 +5888,8 @@ static void checkArrayRowRange(const hipArray *Array, size_t Offset,
   if (!Info)
     CHIPERR_LOG_AND_THROW("Array not allocated on device",
                           hipErrorInvalidValue);
-  size_t RowSize = Info->Size / std::max<size_t>(Array->height, 1);
+  size_t RowSize = Info->Size / std::max<size_t>(Array->height, 1) /
+                   std::max<size_t>(Array->depth, 1);
   if (Offset > RowSize || Count > RowSize - Offset)
     CHIPERR_LOG_AND_THROW("Copy outside of the array row",
                           hipErrorInvalidValue);
