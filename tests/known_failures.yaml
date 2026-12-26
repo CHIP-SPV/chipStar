@@ -646,6 +646,9 @@ kosmickrisp-m4: # Apple M4 via Mesa KosmicKrisp (Vulkan on Metal), native Vulkan
     'Unit_Thread_Block_Sync_Positive_Basic - uint16_t_coopGrpTest': 'https://github.com/CHIP-SPV/chipStar/issues/2183'
     'Unit_Thread_Block_Sync_Positive_Basic - uint32_t_coopGrpTest': 'https://github.com/CHIP-SPV/chipStar/issues/2183'
     'Unit_Thread_Block_Sync_Positive_Basic - uint8_t_coopGrpTest': 'https://github.com/CHIP-SPV/chipStar/issues/2183'
+    Unit_hipDrvPtrGetAttributes_Functional_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
+    Unit_hipPointerGetAttribute_Negative_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
+    Unit_hipPtrGetAttribute_Simple_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
 chipstar-rusticl: # AMD Radeon Pro W6400 via rusticl/radeonsi (self-hosted runner)
   ALL:
   LEVEL0_GPU:
@@ -1041,6 +1044,9 @@ pastrami: # macOS on Apple silicon, PoCL 7.2
     Unit_Device_yn_Accuracy_Limited_Positive_MathsTest: 'SEGFAULT in the Bessel y0/y1/yn sweep, parallel validation corrupts the heap (#1815)'
     Unit_Device_ynf_Accuracy_Limited_Positive_MathsTest: 'Timeout: exhaustive sweep exceeds the ctest timeout on this device'
     'Unit_hipMemcpy(2DToArray|2DFromArray|3D)Async_Positive_Synchronization_Behavior_MemoryTest1': 'https://github.com/CHIP-SPV/chipStar/issues/2668 and https://github.com/CHIP-SPV/chipStar/issues/1550'
+    Unit_hipDrvPtrGetAttributes_Functional_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
+    Unit_hipPointerGetAttribute_Negative_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
+    Unit_hipPtrGetAttribute_Simple_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
 
 '^k3$': # SpacemiT K3 RISC-V CPU, PoCL
   ALL:
