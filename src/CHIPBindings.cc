@@ -1419,9 +1419,9 @@ hipError_t hipGraphGetEdges(hipGraph_t graph, hipGraphNode_t *from,
   CHIP_CATCH
 }
 
-/// Shared body of hipGraphGetNodes and hipGraphGetRootNodes. A null Out
-/// array asks for the count only; otherwise *Count is the array's capacity on
-/// entry and the number of entries written on return.
+/// Shared body of the node list getters. A null Out array asks for the count
+/// only; otherwise *Count is the array's capacity on entry and the number of
+/// nodes written on return, and the surplus entries are nulled.
 static hipError_t copyGraphNodes(const std::vector<CHIPGraphNode *> &Nodes,
                                  hipGraphNode_t *Out, size_t *Count) {
   if (!Count)
@@ -1433,6 +1433,7 @@ static hipError_t copyGraphNodes(const std::vector<CHIPGraphNode *> &Nodes,
   size_t NumToCopy = std::min(*Count, Nodes.size());
   for (size_t i = 0; i < NumToCopy; i++)
     Out[i] = Nodes[i];
+  std::fill(Out + NumToCopy, Out + *Count, nullptr);
   *Count = NumToCopy;
   return hipSuccess;
 }
@@ -1468,16 +1469,8 @@ hipError_t hipGraphNodeGetDependencies(hipGraphNode_t node,
   CHIPInitialize();
   if (!node)
     RETURN(hipErrorInvalidValue);
-  if (!pNumDependencies)
-    RETURN(hipErrorInvalidValue);
-  auto Deps = NODE(node)->getDependencies();
-  *pNumDependencies = Deps.size();
-  if (!pDependencies)
-    RETURN(hipSuccess);
-  for (int i = 0; i < Deps.size(); i++) {
-    pDependencies[i] = Deps[i];
-  }
-  RETURN(hipSuccess);
+  RETURN(copyGraphNodes(NODE(node)->getDependencies(), pDependencies,
+                        pNumDependencies));
   CHIP_CATCH
 }
 
@@ -1489,16 +1482,8 @@ hipError_t hipGraphNodeGetDependentNodes(hipGraphNode_t node,
   CHIPInitialize();
   if (!node)
     RETURN(hipErrorInvalidValue);
-  if (!pNumDependentNodes)
-    RETURN(hipErrorInvalidValue);
-  auto Deps = NODE(node)->getDependants();
-  *pNumDependentNodes = Deps.size();
-  if (!pDependentNodes)
-    RETURN(hipSuccess);
-  for (int i = 0; i < Deps.size(); i++) {
-    pDependentNodes[i] = Deps[i];
-  }
-  RETURN(hipSuccess);
+  RETURN(copyGraphNodes(NODE(node)->getDependants(), pDependentNodes,
+                        pNumDependentNodes));
   CHIP_CATCH
 }
 
