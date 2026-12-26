@@ -863,9 +863,11 @@ hipError_t hipArray3DCreate(hipArray **array,
   CHIP_TRY
   CHIPInitialize();
   NULLCHECK(array, pAllocateArray);
-  // Only what a 2D array can hold: a single slice and no flags.
+  // Only 1D and 2D arrays: at most one slice and no flags.
   if (pAllocateArray->Depth > 1 || pAllocateArray->Flags != 0)
     UNIMPLEMENTED(hipErrorNotSupported);
+  if (pAllocateArray->Height == 0 && pAllocateArray->Depth != 0)
+    RETURN(hipErrorInvalidValue); // a slice needs a height
   const HIP_ARRAY_DESCRIPTOR Desc2D = {
       pAllocateArray->Width, pAllocateArray->Height, pAllocateArray->Format,
       pAllocateArray->NumChannels};
