@@ -635,24 +635,6 @@ hipError_t hipDeviceSetLimit(enum hipLimit_t limit, size_t value) {
   CHIP_CATCH
 }
 
-hipError_t hipExtStreamCreateWithCUMask(hipStream_t *stream,
-                                        uint32_t cuMaskSize,
-                                        const uint32_t *cuMask) {
-  CHIP_TRY
-  LOCK(ApiMtx);
-  CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
-  CHIP_CATCH
-}
-hipError_t hipExtStreamGetCUMask(hipStream_t stream, uint32_t cuMaskSize,
-                                 uint32_t *cuMask) {
-  CHIP_TRY
-  LOCK(ApiMtx);
-  CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
-  CHIP_CATCH
-}
-
 hipError_t hipDrvMemcpy3D(const HIP_MEMCPY3D *pCopy) {
   CHIP_TRY
   LOCK(ApiMtx);
@@ -3776,6 +3758,55 @@ hipError_t hipStreamCreateWithPriority(hipStream_t *Stream, unsigned int Flags,
   LOCK(ApiMtx);
   CHIPInitialize();
   RETURN(hipStreamCreateWithPriorityInternal(Stream, Flags, Priority));
+  CHIP_CATCH
+}
+
+// The 32-bit word at index Word of a mask that enables all NumCUs units.
+static uint32_t fullCUMaskWord(int NumCUs, int Word) {
+  int Bits = NumCUs - 32 * Word;
+  return Bits >= 32 ? ~0u : (1u << Bits) - 1;
+}
+
+hipError_t hipExtStreamCreateWithCUMask(hipStream_t *stream,
+                                        uint32_t cuMaskSize,
+                                        const uint32_t *cuMask) {
+  CHIP_TRY
+  LOCK(ApiMtx);
+  CHIPInitialize();
+  if (!stream)
+    RETURN(hipErrorInvalidHandle);
+  if (!cuMaskSize || !cuMask)
+    RETURN(hipErrorInvalidValue);
+
+  int NumCUs = Backend->getActiveDevice()->getDeviceProps().multiProcessorCount;
+  bool Any = false, All = true;
+  for (int I = 0; 32 * I < NumCUs; I++) {
+    uint32_t Full = fullCUMaskWord(NumCUs, I);
+    uint32_t Bits = static_cast<uint32_t>(I) < cuMaskSize ? cuMask[I] & Full : 0;
+    Any |= Bits != 0;
+    All &= Bits == Full;
+  }
+  // CUs can't be restricted: accept only all CUs, or none (the default mask).
+  if (Any && !All)
+    RETURN(hipErrorNotSupported);
+  RETURN(hipStreamCreateWithPriorityInternal(stream, 0, 1));
+  CHIP_CATCH
+}
+
+hipError_t hipExtStreamGetCUMask(hipStream_t stream, uint32_t cuMaskSize,
+                                 uint32_t *cuMask) {
+  CHIP_TRY
+  LOCK(ApiMtx);
+  CHIPInitialize();
+  int NumCUs = Backend->getActiveDevice()->getDeviceProps().multiProcessorCount;
+  if (!cuMask || cuMaskSize < static_cast<uint32_t>((NumCUs + 31) / 32))
+    RETURN(hipErrorInvalidValue);
+  Backend->findQueue(static_cast<chipstar::Queue *>(stream)); // validates stream
+
+  // No stream can be restricted, so every stream uses all CUs.
+  for (int I = 0; 32 * I < NumCUs; I++)
+    cuMask[I] = fullCUMaskWord(NumCUs, I);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
