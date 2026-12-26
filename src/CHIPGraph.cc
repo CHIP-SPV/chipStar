@@ -438,8 +438,18 @@ void CHIPGraphExec::launch(chipstar::Queue *Queue) {
         continue;
       }
       logDebug("Executing {}", Node->Msg);
-      Node->execute(Queue);
-      Queue->finish();
+      try {
+        Node->execute(Queue);
+        Queue->finish();
+      } catch (...) {
+        // None was live on entry, so this launch started every live one.
+        for (auto *N : CompiledGraph_.getNodes())
+          if (N->getType() == hipGraphNodeTypeMemAlloc)
+            CHIPGraphMem::find(
+                static_cast<CHIPGraphNodeMemAlloc *>(N)->getParams().dptr)
+                ->endLifetime();
+        throw;
+      }
     }
 
     ExecQueueCopy.pop();
