@@ -3036,35 +3036,49 @@ hipError_t hipMemcpy2DAsync(void *Dst, size_t DPitch, const void *Src,
   CHIP_CATCH
 }
 
+// First byte of one end of a 2D copy; for an array, Pitch becomes its row size.
+static char *memcpy2DEnd(chipstar::Device &Dev, hipMemoryType Type,
+                         const void *Host, const void *Device,
+                         const hipArray *Array, size_t &Pitch, size_t X,
+                         size_t Y, size_t Width, size_t Height) {
+  const void *Base = Type == hipMemoryTypeHost ? Host : Device;
+  if (Type == hipMemoryTypeArray) {
+    auto *Info = Array ? Dev.AllocTracker->getAllocInfo(Array->data) : nullptr;
+    size_t Rows = Array ? std::max<size_t>(Array->height, 1) : 0;
+    if (!Info || Y > Rows || Height > Rows - Y)
+      CHIPERR_LOG_AND_THROW("Copy outside of the array", hipErrorInvalidValue);
+    Base = Array->data;
+    // Only non-driver arrays have depth set.
+    Pitch = Info->Size / Rows /
+            (Array->isDrv ? 1 : std::max<size_t>(Array->depth, 1));
+  }
+  // hipDeviceAttributeMaxPitch is an int.
+  if (!Base || Pitch > INT32_MAX || Width > Pitch || X > Pitch - Width)
+    CHIPERR_LOG_AND_THROW("Invalid pointer or pitch", hipErrorInvalidValue);
+  return static_cast<char *>(const_cast<void *>(Base)) + Y * Pitch + X;
+}
+
 static inline hipError_t
 hipMemcpyParam2DAsyncInternal(const hip_Memcpy2D *PCopy, hipStream_t Stream) {
-
-  auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
-  LOCK(ChipQueue->QueueMtx);
-
-  if (PCopy->dstPitch == 0)
+  size_t Width = PCopy->WidthInBytes, Height = PCopy->Height;
+  // A zero pitch on a linear end copies nothing, as hip-tests expects.
+  if (Width == 0 || Height == 0 ||
+      (PCopy->srcMemoryType != hipMemoryTypeArray && PCopy->srcPitch == 0) ||
+      (PCopy->dstMemoryType != hipMemoryTypeArray && PCopy->dstPitch == 0))
     return hipSuccess;
-  if (PCopy->srcPitch == 0)
-    return hipSuccess;
-  if (PCopy->Height * PCopy->WidthInBytes == 0)
-    return hipSuccess;
-  if (!PCopy->srcDevice && !PCopy->dstDevice)
-    CHIPERR_LOG_AND_THROW("Source and Destination Device pointer is null",
-                          hipErrorTbd);
 
-  if (PCopy->dstDevice && !PCopy->srcDevice)
-    CHIPERR_LOG_AND_THROW("Source Device pointer is null", hipErrorTbd);
-  if (PCopy->srcDevice && !PCopy->dstDevice)
-    CHIPERR_LOG_AND_THROW("Source Device pointer is null", hipErrorTbd);
+  auto &Dev =
+      *Backend->findQueue(static_cast<chipstar::Queue *>(Stream))->getDevice();
+  size_t SrcPitch = PCopy->srcPitch, DstPitch = PCopy->dstPitch;
+  char *Src = memcpy2DEnd(Dev, PCopy->srcMemoryType, PCopy->srcHost,
+                          PCopy->srcDevice, PCopy->srcArray, SrcPitch,
+                          PCopy->srcXInBytes, PCopy->srcY, Width, Height);
+  char *Dst = memcpy2DEnd(Dev, PCopy->dstMemoryType, PCopy->dstHost,
+                          PCopy->dstDevice, PCopy->dstArray, DstPitch,
+                          PCopy->dstXInBytes, PCopy->dstY, Width, Height);
 
-  if ((PCopy->WidthInBytes > PCopy->dstPitch) ||
-      (PCopy->WidthInBytes > PCopy->srcPitch))
-    CHIPERR_LOG_AND_THROW("Width > src/dest pitches", hipErrorTbd);
-
-  return hipMemcpy2DAsyncInternal(PCopy->dstArray->data, PCopy->WidthInBytes,
-                                  PCopy->srcHost, PCopy->srcPitch,
-                                  PCopy->WidthInBytes, PCopy->Height,
-                                  hipMemcpyDefault, ChipQueue);
+  return hipMemcpy2DAsyncInternal(Dst, DstPitch, Src, SrcPitch, Width, Height,
+                                  hipMemcpyDefault, Stream);
 }
 
 hipError_t hipMemcpyParam2DAsync(const hip_Memcpy2D *PCopy,
