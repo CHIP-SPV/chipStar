@@ -12,7 +12,6 @@ ANY:
     'Unit_hipDeviceReset_Positive_Threaded.*': 'hipGetDeviceFlags is not implemented'
     'Unit_hipDeviceSetMemPool_Negative_Parameters.*': 'hipDeviceGetDefaultMemPool is not implemented'
     'Unit_hipDeviceSynchronize_Positive_Nullstream.*': ''
-    'Unit_hipDrvPtrGetAttributes_Functional.*': 'hipPointerGetAttribute is not implemented'
     'Unit_hipHostGetFlags_DifferentThreads.*': ''
     'Unit_hipHostGetFlags_InvalidArgs.*': ''
     'Unit_hipHostGetFlags_flagCombos.*': ''
@@ -24,11 +23,6 @@ ANY:
     'Unit_hipIpcOpenMemHandle_Negative_Open_In_Two_Contexts_Same_Device.*': ''
     'Unit_hipMemset2DASyncMulti.*': ''
     'Unit_hipMemset3DASyncMulti.*': ''
-    'Unit_hipPointerGetAttribute_BufferID.*': ''
-    'Unit_hipPointerGetAttribute_KernelUpdation.*': ''
-    'Unit_hipPointerGetAttribute_MappedMem.*': ''
-    'Unit_hipPointerGetAttribute_Negative.*': ''
-    'Unit_hipPtrGetAttribute_Simple.*': ''
     hipMultiThreadAddCallback: ''
     Unit_hipApiDynamicLoad_Dynamic: 'Failed'
     Unit_hipApiDynamicLoad_dynamicLoading: 'Failed'
@@ -72,7 +66,6 @@ ANY:
     # Memory tests: the bulk previously hidden by '.*_MemoryTest1/2' actually pass
     # now that Device::getAttr handles the new HIP7 attributes; only these specific
     # cases still fail on chipStar (verified on Aurora Level Zero + OpenCL).
-    'Unit_hipDrvPtrGetAttributes_Functional_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipFreeAsync_Negative_Parameters_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipFreeNegativeHost_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipHostMalloc_AllocateMoreThanAvailGPUMemory_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
@@ -120,12 +113,6 @@ ANY:
     'Unit_hipMemsetDSync - int8_t_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemsetDSync - uint32_t_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemsetSync_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
-    'Unit_hipPointerGetAttribute_BufferID_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
-    'Unit_hipPointerGetAttribute_HostDeviceOrdinal_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
-    'Unit_hipPointerGetAttribute_KernelUpdation_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
-    'Unit_hipPointerGetAttribute_MappedMem_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
-    'Unit_hipPointerGetAttribute_Negative_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
-    'Unit_hipPtrGetAttribute_Simple_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     Unit_Copy_Coherency_synchronizationTests: 'Timeout'
     Unit_Device_Complex_Binary_Negative_Parameters_RTC_ComplexTest: 'Failed'
     Unit_Device_Complex_Cast_Negative_Parameters_RTC_ComplexTest: 'Failed'
@@ -421,7 +408,6 @@ ANY:
     Unit_hipMemcpy2DFromArrayAsync_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2658'
     Unit_hipMemcpyAtoH_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2659'
     Unit_hipMemcpyHtoA_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2659'
-    Unit_hipPointerGetAttribute_MemoryTypes_MemoryTest2: 'https://github.com/CHIP-SPV/chipStar/issues/2661'
     Unit_hipMemset3D_Negative_InvalidSizes_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2662'
     Unit_hipMemset3D_Negative_OutOfBounds_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2301'
     'Unit_hipGraphAddMemsetNode_Positive_Basic - uint8_t.*': 'https://github.com/CHIP-SPV/chipStar/issues/2299'
@@ -660,6 +646,9 @@ kosmickrisp-m4: # Apple M4 via Mesa KosmicKrisp (Vulkan on Metal), native Vulkan
     'Unit_Thread_Block_Sync_Positive_Basic - uint16_t_coopGrpTest': 'https://github.com/CHIP-SPV/chipStar/issues/2183'
     'Unit_Thread_Block_Sync_Positive_Basic - uint32_t_coopGrpTest': 'https://github.com/CHIP-SPV/chipStar/issues/2183'
     'Unit_Thread_Block_Sync_Positive_Basic - uint8_t_coopGrpTest': 'https://github.com/CHIP-SPV/chipStar/issues/2183'
+    Unit_hipDrvPtrGetAttributes_Functional_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
+    Unit_hipPointerGetAttribute_Negative_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
+    Unit_hipPtrGetAttribute_Simple_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
 chipstar-rusticl: # AMD Radeon Pro W6400 via rusticl/radeonsi (self-hosted runner)
   ALL:
   LEVEL0_GPU:
@@ -1055,6 +1044,9 @@ pastrami: # macOS on Apple silicon, PoCL 7.2
     Unit_Device_yn_Accuracy_Limited_Positive_MathsTest: 'SEGFAULT in the Bessel y0/y1/yn sweep, parallel validation corrupts the heap (#1815)'
     Unit_Device_ynf_Accuracy_Limited_Positive_MathsTest: 'Timeout: exhaustive sweep exceeds the ctest timeout on this device'
     'Unit_hipMemcpy(2DToArray|2DFromArray|3D)Async_Positive_Synchronization_Behavior_MemoryTest1': 'https://github.com/CHIP-SPV/chipStar/issues/2668 and https://github.com/CHIP-SPV/chipStar/issues/1550'
+    Unit_hipDrvPtrGetAttributes_Functional_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
+    Unit_hipPointerGetAttribute_Negative_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
+    Unit_hipPtrGetAttribute_Simple_MemoryTest2: 'hipMalloc returns unified memory on macOS, so its type, host pointer and managed attributes differ'
 
 '^k3$': # SpacemiT K3 RISC-V CPU, PoCL
   ALL:
