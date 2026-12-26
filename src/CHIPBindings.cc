@@ -37,6 +37,7 @@
  */
 #ifndef CHIP_BINDINGS_H
 #define CHIP_BINDINGS_H
+#include <unordered_set>
 #include <cstddef> // for size_t
 #include <errno.h>
 #include <fstream>
@@ -668,13 +669,8 @@ static chipstar::AllocationInfo *findAllocInfo(const void *Ptr) {
   return nullptr;
 }
 
-/// Records an array handle so that pointer queries can identify it.
-static void trackArray(hipArray *Array) {
-  auto *Dev = Backend->getActiveDevice();
-  Dev->AllocTracker->recordAllocation(
-      Array, nullptr, Dev->getDeviceId(), sizeof(*Array),
-      chipstar::HostAllocFlags(), hipMemoryTypeArray);
-}
+/// Live array handles, which are not device memory. Guarded by ApiMtx.
+static std::unordered_set<const void *> LiveArrays;
 
 static hipError_t getPointerAttribute(void *Data,
                                       hipPointer_attribute Attribute,
@@ -691,7 +687,8 @@ static hipError_t getPointerAttribute(void *Data,
 
   switch (Attribute) {
   case HIP_POINTER_ATTRIBUTE_MEMORY_TYPE:
-    *static_cast<unsigned *>(Data) = Info.MemoryType;
+    *static_cast<unsigned *>(Data) =
+        Info.IsHostRegistered ? hipMemoryTypeHost : Info.MemoryType;
     break;
   case HIP_POINTER_ATTRIBUTE_DEVICE_POINTER:
     if (!DevBase)
@@ -919,6 +916,11 @@ hipError_t hipPointerGetAttribute(void *data, hipPointer_attribute attribute,
 
   if (!ptr)
     RETURN(hipErrorInvalidValue);
+
+  if (attribute == HIP_POINTER_ATTRIBUTE_MEMORY_TYPE && LiveArrays.count(ptr)) {
+    *static_cast<unsigned *>(data) = hipMemoryTypeArray;
+    RETURN(hipSuccess);
+  }
 
   auto *AllocInfo = findAllocInfo(ptr);
   if (!AllocInfo)
@@ -4979,7 +4981,7 @@ hipError_t hipMalloc3DArray(hipArray **Array,
   ERROR_IF((!RetVal), hipErrorMemoryAllocation);
 
   *Ptr = RetVal;
-  trackArray(*Array);
+  LiveArrays.insert(*Array);
   RETURN(hipSuccess);
   CHIP_CATCH
 };
@@ -5079,7 +5081,7 @@ hipError_t hipMallocArray(hipArray **Array, const hipChannelFormatDesc *Desc,
   ERROR_IF((!RetVal), hipErrorMemoryAllocation);
 
   *Ptr = RetVal;
-  trackArray(*Array);
+  LiveArrays.insert(*Array);
   RETURN(hipSuccess);
   CHIP_CATCH
 }
@@ -5142,7 +5144,7 @@ hipError_t hipArrayCreate(hipArray **Array,
   ERROR_IF((!RetVal), hipErrorMemoryAllocation);
 
   *Ptr = RetVal;
-  trackArray(*Array);
+  LiveArrays.insert(*Array);
   RETURN(hipSuccess);
   CHIP_CATCH
 }
@@ -5162,9 +5164,7 @@ hipError_t hipFreeArray(hipArray *Array) {
     // HIP test suite expects this but HIP API doc doesn't even list it as
     // one of the possible error codes.
     RETURN(hipErrorContextIsDestroyed);
-  for (auto *Dev : Backend->getDevices())
-    if (auto *AllocInfo = Dev->AllocTracker->getAllocInfo(Array))
-      Dev->AllocTracker->eraseRecord(AllocInfo);
+  LiveArrays.erase(Array);
   delete Array;
   RETURN(hipSuccess);
 
