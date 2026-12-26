@@ -271,7 +271,6 @@ ANY:
     Unit_hipGraphKernelNodeSetAttribute_Positive_Cooperative_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphLaunch_Negative_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphLaunch_Negative_Parameters_GraphsTest2: 'All HIP graph API and stream capture tests'
-    Unit_hipGraphLaunch_Positive_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphMem_Alloc_Free_NodeGetParams_Functional_2_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphMem_Alloc_Free_NodeGetParams_Functional_3_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipGraphMem_Alloc_Free_NodeGetParams_Functional_GraphsTest2: 'All HIP graph API and stream capture tests'
