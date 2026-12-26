@@ -73,7 +73,8 @@ protected:
 
 public:
   std::string Msg; // TODO Graphs cleanup
-  /// EndCapture fails if this node is a leaf the origin stream does not wait for.
+  /// Captured and not dropped from a stream's dependencies since, so
+  /// EndCapture requires it to be joined.
   bool MustJoin = false;
   CHIPGraphNode(const CHIPGraphNode &Other)
       : Type_(Other.Type_), Enabled_(Other.Enabled_),
