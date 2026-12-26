@@ -3049,6 +3049,161 @@ public:
   }
 };
 
+// A pointer to a local kept in a local that SROA cannot split, such as a
+// struct's pointer to its own array, would be a pointer stored in memory, which
+// Vulkan cannot express. When a field only ever holds one such pointer, its
+// loads become that pointer and its stores go (#2864).
+class HipVulkanForwardLocalPointersPass
+    : public HipRequiredPassInfoMixin<HipVulkanForwardLocalPointersPass> {
+  struct Field {
+    Value *Base = nullptr; // Null when the field holds anything else.
+    int64_t Offset = 0;
+    bool Stored = false;
+    SmallVector<StoreInst *, 2> Stores;
+    SmallVector<LoadInst *, 4> Loads;
+  };
+
+  static bool forward(AllocaInst &A, const DataLayout &DL) {
+    using Ref = std::pair<Value *, std::optional<int64_t>>;
+    SmallVector<Ref, 16> Work{{&A, 0}};
+    SmallPtrSet<Value *, 16> Seen{&A};
+    MapVector<int64_t, Field> Fields;
+    SmallVector<std::pair<int64_t, int64_t>, 8> Data; // Non-pointer accesses.
+    SmallSet<int64_t, 4> SelfFields; // Fields given a pointer into A.
+    while (!Work.empty()) {
+      auto [P, Off] = Work.pop_back_val();
+      for (Use &U : P->uses()) {
+        auto *I = dyn_cast<Instruction>(U.getUser());
+        if (!I)
+          return false;
+        if (isa<GetElementPtrInst, AddrSpaceCastInst>(I)) {
+          std::optional<int64_t> New = Off;
+          if (auto *G = dyn_cast<GetElementPtrInst>(I)) {
+            APInt C(64, 0);
+            if (Off && G->accumulateConstantOffset(DL, C))
+              New = *Off + C.getSExtValue();
+            else
+              New = std::nullopt;
+          }
+          if (Seen.insert(I).second)
+            Work.push_back({I, New});
+          continue;
+        }
+        if (isa<ICmpInst>(I) || I->isLifetimeStartOrEnd())
+          continue;
+        auto *L = dyn_cast<LoadInst>(I);
+        auto *S = dyn_cast<StoreInst>(I);
+        if (!(L && L->isSimple()) && !(S && S->isSimple()))
+          return false;
+        if (S && S->getValueOperand() == P) {
+          // Only into a field of A, which must then be forwarded.
+          Value *To = S->getPointerOperand();
+          APInt C(DL.getIndexTypeSizeInBits(To->getType()), 0);
+          if (To->stripAndAccumulateConstantOffsets(DL, C, true) != &A)
+            return false;
+          SelfFields.insert(C.getSExtValue());
+          if (U.getOperandNo() != StoreInst::getPointerOperandIndex())
+            continue;
+        }
+        Type *T = getLoadStoreType(I);
+        if (!T->isPointerTy()) {
+          if (Off)
+            Data.push_back({*Off, DL.getTypeStoreSize(T)});
+          // Bytes, and integers as wide as a pointer (a union, a lowered
+          // memcpy), may be a pointer's.
+          else if (T->isIntegerTy(8) ||
+                   (T->isIntegerTy() &&
+                    DL.getTypeStoreSize(T) >= DL.getPointerSize()))
+            return false;
+          continue;
+        }
+        if (!Off)
+          return false;
+        Field &F = Fields[*Off];
+        if (L) {
+          F.Loads.push_back(L);
+          continue;
+        }
+        F.Stores.push_back(S);
+        Value *V = S->getValueOperand();
+        APInt C(DL.getIndexTypeSizeInBits(V->getType()), 0);
+        Value *Base = V->stripAndAccumulateConstantOffsets(DL, C, true);
+        auto *BA = dyn_cast<AllocaInst>(Base);
+        auto *Arg = dyn_cast<Argument>(Base);
+        if (!((BA && BA->isStaticAlloca()) || (Arg && Arg->hasByValAttr())))
+          Base = nullptr;
+        if (!F.Stored)
+          F.Base = Base, F.Offset = C.getSExtValue();
+        else if (F.Base != Base || F.Offset != C.getSExtValue())
+          F.Base = nullptr;
+        F.Stored = true;
+      }
+      if (!Work.empty())
+        continue;
+      // Loads of a field that points into A are more pointers into A.
+      for (auto &[At, F] : Fields)
+        if (F.Base == &A)
+          for (LoadInst *L : F.Loads)
+            if (Seen.insert(L).second)
+              Work.push_back({L, F.Offset});
+    }
+    int64_t Size = DL.getPointerSize();
+    auto Sole = [&](int64_t At, const Field &F) {
+      return F.Base && none_of(Data, [&](auto &R) {
+               return R.first < At + Size && At < R.first + R.second;
+             }) &&
+             none_of(Fields, [&](auto &O) {
+               return O.first != At && std::abs(O.first - At) < Size;
+             }) &&
+             all_of(F.Loads, [&](LoadInst *L) {
+               auto *Def = dyn_cast<Instruction>(F.Base);
+               unsigned To = L->getType()->getPointerAddressSpace();
+               return L->getType() ==
+                          F.Stores[0]->getValueOperand()->getType() &&
+                      (To == SPIRV_GENERIC_AS ||
+                       To == F.Base->getType()->getPointerAddressSpace()) &&
+                      !(Def && Def->getParent() == L->getParent() &&
+                        L->comesBefore(Def));
+             });
+    };
+    // A's address must not stay behind in any field.
+    for (int64_t At : SelfFields)
+      if (!Sole(At, Fields[At]))
+        return false;
+    bool Changed = false;
+    SmallVector<Instruction *, 8> Dead;
+    for (auto &[At, F] : Fields) {
+      if (!Sole(At, F))
+        continue;
+      for (LoadInst *L : F.Loads) {
+        IRBuilder<> B(L);
+        Value *V = F.Base;
+        if (F.Offset)
+          V = B.CreateConstGEP1_64(B.getInt8Ty(), V, F.Offset);
+        L->replaceAllUsesWith(B.CreateAddrSpaceCast(V, L->getType()));
+        Dead.push_back(L);
+      }
+      append_range(Dead, F.Stores);
+      Changed = true;
+    }
+    for (Instruction *I : Dead)
+      I->eraseFromParent();
+    return Changed;
+  }
+
+public:
+  PreservedAnalyses run(Function &Fn, FunctionAnalysisManager &) {
+    SmallVector<AllocaInst *, 8> Allocas;
+    for (Instruction &I : instructions(Fn))
+      if (auto *A = dyn_cast<AllocaInst>(&I))
+        Allocas.push_back(A);
+    bool Changed = false;
+    for (AllocaInst *A : Allocas)
+      Changed |= forward(*A, Fn.getDataLayout());
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // A pointer known to be global is not local and vice versa: to_local and
 // to_global of it, casts between the two address spaces, are null. Folds the
 // branches on them, whose other side Vulkan could not express.
@@ -5365,6 +5520,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(HipVulkanSplitPointerFieldsPass());
   MPM.addPass(HipVulkanPrivatizeConstantsPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
+  MPM.addPass(
+      createModuleToFunctionPassAdaptor(HipVulkanForwardLocalPointersPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldPtrIntPairsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanPointerTablesPass()));
   MPM.addPass(HipVulkanSharedPointerSlotsPass());

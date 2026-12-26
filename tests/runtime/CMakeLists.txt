@@ -170,6 +170,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanByvalPointerTable.hip)
   # Native Vulkan only: a local has no address there.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanLocalAddressCompare.hip)
+  # Native Vulkan only: its forwarding of a pointer kept in a local.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanLocalSelfPointer.hip)
   # Native Vulkan only: its lowering of an integer used as a pointer.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanIntToPtr.hip)
   # Native Vulkan only: its lowering of a local array of pointers.
