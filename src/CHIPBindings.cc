@@ -3267,16 +3267,17 @@ hipError_t hipSetDevice(int DeviceId) {
   CHIP_CATCH
 }
 
-static inline hipError_t hipDeviceSynchronizeInternal(void) {
-  auto Dev = Backend->getActiveDevice();
+hipError_t hipDeviceSynchronizeInternal(chipstar::Device *Dev) {
+  if (!Dev)
+    Dev = Backend->getActiveDevice();
   LOCK(Dev->QueueAddRemoveMtx); // prevents queues from being destryed while
                                 // iterating
   for (auto Q : Dev->getQueuesNoLock())
     Q->finish();
 
-  Backend->getActiveDevice()->getLegacyDefaultQueue()->finish();
-  if (Backend->getActiveDevice()->isPerThreadStreamUsed()) {
-    Backend->getActiveDevice()->getPerThreadDefaultQueue()->finish();
+  Dev->getLegacyDefaultQueue()->finish();
+  if (Dev->isPerThreadStreamUsed()) {
+    Dev->getPerThreadDefaultQueue()->finish();
   }
 
   return hipSuccess;

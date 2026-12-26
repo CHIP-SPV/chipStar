@@ -640,8 +640,8 @@ public:
   void *getPtr() const { return Ptr_; }
   bool isLive() const { return Live_ != nullptr; }
   void beginLifetime() { Live_ = shared_from_this(); }
-  /// Returns false if the allocation is not live.
-  bool endLifetime() { return std::exchange(Live_, nullptr) != nullptr; }
+  /// Waits for the owner device. Returns false if the allocation is not live.
+  bool endLifetime();
 };
 
 class CHIPGraphNodeMemAlloc : public CHIPGraphNode {

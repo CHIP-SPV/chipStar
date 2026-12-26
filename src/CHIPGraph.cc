@@ -407,6 +407,14 @@ std::shared_ptr<CHIPGraphMem> CHIPGraphMem::find(void *Ptr) {
   return Found == GraphMems.end() ? nullptr : Found->second.lock();
 }
 
+bool CHIPGraphMem::endLifetime() {
+  if (!Live_)
+    return false;
+  // Queued work may still use the memory, which this may release.
+  hipDeviceSynchronizeInternal(Dev_);
+  return std::exchange(Live_, nullptr) != nullptr;
+}
+
 void CHIPGraphNodeMemFree::execute(chipstar::Queue *Queue) const {
   auto Mem = CHIPGraphMem::find(Ptr_);
   if (!Mem || !Mem->endLifetime())
@@ -445,9 +453,14 @@ void CHIPGraphExec::launch(chipstar::Queue *Queue) {
         // None was live on entry, so this launch started every live one.
         for (auto *N : CompiledGraph_.getNodes())
           if (N->getType() == hipGraphNodeTypeMemAlloc)
-            CHIPGraphMem::find(
-                static_cast<CHIPGraphNodeMemAlloc *>(N)->getParams().dptr)
-                ->endLifetime();
+            try {
+              CHIPGraphMem::find(
+                  static_cast<CHIPGraphNodeMemAlloc *>(N)->getParams().dptr)
+                  ->endLifetime();
+            } catch (...) {
+              // Stays live; the node's own error is the one to report.
+              logError("Could not wait to end a graph allocation");
+            }
         throw;
       }
     }

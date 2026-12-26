@@ -36,6 +36,13 @@
 #define CHIP_BINDINGS_INTERNAL_H
 #include "hip/hip_runtime_api.h"
 
+namespace chipstar {
+class Device;
+}
+
+/// Finishes the queues of Dev, or of the active device.
+hipError_t hipDeviceSynchronizeInternal(chipstar::Device *Dev = nullptr);
+
 const char *hipGetErrorNameInternal(hipError_t HipError);
 
 hipError_t hipMemcpyFromSymbolAsyncInternal(void *Dst, const void *Symbol,
