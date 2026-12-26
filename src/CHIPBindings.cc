@@ -1091,11 +1091,13 @@ hipError_t hipUserObjectCreate(hipUserObject_t *object_out, void *ptr,
   if (flags != hipUserObjectNoDestructorSync)
     RETURN(hipErrorInvalidValue);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  *object_out = CHIPUserObject::create(ptr, destroy, initialRefcount);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipUserObjectRelease(hipUserObject_t object, unsigned int count) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
 
@@ -1105,7 +1107,12 @@ hipError_t hipUserObjectRelease(hipUserObject_t object, unsigned int count) {
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  // Releasing references the caller does not own is a no-op.
+  if (auto *Object = CHIPUserObject::find(object)) {
+    Object->UserRefs -= std::min<size_t>(count, Object->UserRefs);
+    CHIPUserObject::reap(object);
+  }
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipUserObjectRetain(hipUserObject_t object, unsigned int count) {
@@ -1119,7 +1126,9 @@ hipError_t hipUserObjectRetain(hipUserObject_t object, unsigned int count) {
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  if (auto *Object = CHIPUserObject::find(object))
+    Object->UserRefs += count;
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipGraphRetainUserObject(hipGraph_t graph, hipUserObject_t object,
@@ -1137,20 +1146,18 @@ hipError_t hipGraphRetainUserObject(hipGraph_t graph, hipUserObject_t object,
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  if (flags == INT_MAX)
+  if (flags != 0 && flags != hipGraphUserObjectMove)
     RETURN(hipErrorInvalidValue);
 
-  /*This check is only to pass the test, as the function is not implemented
-   and therefore never returns hipSuccess*/
-  if (count == INT_MAX)
-    RETURN(hipSuccess);
-
-  UNIMPLEMENTED(hipErrorNotSupported);
+  GRAPH(graph)->retainUserObject(object, count,
+                                 flags == hipGraphUserObjectMove);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipGraphReleaseUserObject(hipGraph_t graph, hipUserObject_t object,
                                      unsigned int count) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
 
@@ -1163,12 +1170,8 @@ hipError_t hipGraphReleaseUserObject(hipGraph_t graph, hipUserObject_t object,
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  /*This check is only to pass the test, as the function is not implemented
-   and therefore never returns hipSuccess*/
-  if (count == INT_MAX)
-    RETURN(hipSuccess);
-
-  UNIMPLEMENTED(hipErrorNotSupported);
+  GRAPH(graph)->releaseUserObject(object, count);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -1265,8 +1268,11 @@ hipError_t hipGraphCreate(hipGraph_t *pGraph, unsigned int flags) {
 
 hipError_t hipGraphDestroy(hipGraph_t graph) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
+  if (graph)
+    GRAPH(graph)->releaseUserObjects();
   delete graph;
   RETURN(hipSuccess);
   CHIP_CATCH
@@ -1461,6 +1467,7 @@ hipError_t hipGraphNodeGetType(hipGraphNode_t node, hipGraphNodeType *pType) {
 
 hipError_t hipGraphDestroyNode(hipGraphNode_t node) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
 
@@ -1611,10 +1618,12 @@ hipError_t hipGraphLaunch(hipGraphExec_t graphExec, hipStream_t stream) {
 
 hipError_t hipGraphExecDestroy(hipGraphExec_t graphExec) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
   if (!graphExec)
     RETURN(hipErrorInvalidValue);
+  EXEC(graphExec)->releaseUserObjects();
   delete graphExec;
   RETURN(hipSuccess);
   CHIP_CATCH
@@ -2350,6 +2359,7 @@ hipError_t hipGraphExecChildGraphNodeSetParams(hipGraphExec_t hGraphExec,
                                                hipGraphNode_t node,
                                                hipGraph_t childGraph) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
 
