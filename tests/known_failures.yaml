@@ -413,8 +413,6 @@ ANY:
     Unit_hipGraphClone_Test_hipGraphMemcpyNodeSetParams_GraphsTest2: 'https://github.com/CHIP-SPV/chipStar/issues/2654'
     Unit_hipGraphExecMemsetNodeSetParams_Negative_Updating_Non1D_Node_GraphsTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2655'
     Unit_hipGraphDebugDotPrint_Functional_GraphsTest2: 'https://github.com/CHIP-SPV/chipStar/issues/2656'
-    Unit_hipMemcpy3D_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2657 and https://github.com/CHIP-SPV/chipStar/issues/2555'
-    Unit_hipMemcpy3DAsync_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2657 and https://github.com/CHIP-SPV/chipStar/issues/2555'
     Unit_hipMemcpy2DToArray_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2658'
     Unit_hipMemcpy2DToArrayAsync_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2658'
     Unit_hipMemcpy2DFromArray_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2658'
@@ -429,8 +427,6 @@ ANY:
     'Unit_hipGraphMemsetNodeSetParams_Positive_Basic - uint8_t.*': 'https://github.com/CHIP-SPV/chipStar/issues/2299'
     'Unit_hipGraphMemsetNodeSetParams_Positive_Basic - uint(16|32)_t.*': 'https://github.com/CHIP-SPV/chipStar/issues/2317 and https://github.com/CHIP-SPV/chipStar/issues/2299'
     'Unit_hipGraphExecMemsetNodeSetParams_Positive_Basic - uint(16|32)_t.*': 'https://github.com/CHIP-SPV/chipStar/issues/2317'
-    Unit_hipGraphAddMemcpyNode_BasicFunctional_GraphsTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2551'
-    Unit_hipGraphExecMemcpyNodeSetParams_Functional_GraphsTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2551'
     'Unit_hipMallocPitch_KernelLaunch.*': 'https://github.com/CHIP-SPV/chipStar/issues/2316'
     Unit_hipMemAllocPitch_ValidatePitch_MemoryTest2: 'https://github.com/CHIP-SPV/chipStar/issues/2558'
   LEVEL0_GPU:

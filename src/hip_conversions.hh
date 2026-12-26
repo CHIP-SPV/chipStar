@@ -585,66 +585,6 @@ inline HIP_MEMCPY3D getDrvMemcpy3DDesc(const hip_Memcpy2D &Desc2D) {
   return Desc3D;
 }
 
-inline HIP_MEMCPY3D getDrvMemcpy3DDesc(const hipMemcpy3DParms &Desc) {
-  HIP_MEMCPY3D DescDrv = {};
-
-  DescDrv.WidthInBytes = Desc.extent.width;
-  DescDrv.Height = Desc.extent.height;
-  DescDrv.Depth = Desc.extent.depth;
-
-  DescDrv.srcXInBytes = Desc.srcPos.x;
-  DescDrv.srcY = Desc.srcPos.y;
-  DescDrv.srcZ = Desc.srcPos.z;
-  DescDrv.srcLOD = 0;
-
-  DescDrv.dstXInBytes = Desc.dstPos.x;
-  DescDrv.dstY = Desc.dstPos.y;
-  DescDrv.dstZ = Desc.dstPos.z;
-  DescDrv.dstLOD = 0;
-
-  if (Desc.srcArray != nullptr) {
-    DescDrv.srcMemoryType = hipMemoryTypeArray;
-    DescDrv.srcArray = Desc.srcArray;
-    // When reffering to array memory, hipPos::x is in elements.
-    DescDrv.srcXInBytes *= getElementSize(Desc.srcArray);
-  }
-
-  if (Desc.srcPtr.ptr != nullptr) {
-    DescDrv.srcMemoryType = std::get<0>(getMemoryType(Desc.kind));
-    DescDrv.srcHost = Desc.srcPtr.ptr;
-    DescDrv.srcDevice = Desc.srcPtr.ptr;
-    DescDrv.srcPitch = Desc.srcPtr.pitch;
-    DescDrv.srcHeight = Desc.srcPtr.ysize;
-  }
-
-  if (Desc.dstArray != nullptr) {
-    DescDrv.dstMemoryType = hipMemoryTypeArray;
-    DescDrv.dstArray = Desc.dstArray;
-    // When reffering to array memory, hipPos::x is in elements.
-    DescDrv.dstXInBytes *= getElementSize(Desc.dstArray);
-  }
-
-  if (Desc.dstPtr.ptr != nullptr) {
-    DescDrv.dstMemoryType = std::get<1>(getMemoryType(Desc.kind));
-    DescDrv.dstHost = Desc.dstPtr.ptr;
-    DescDrv.dstDevice = Desc.dstPtr.ptr;
-    DescDrv.dstPitch = Desc.dstPtr.pitch;
-    DescDrv.dstHeight = Desc.dstPtr.ysize;
-  }
-
-  // If a HIP array is participating in the copy, the extent is defined in terms
-  // of that array's elements.
-  if ((Desc.srcArray != nullptr) && (Desc.dstArray == nullptr)) {
-    DescDrv.WidthInBytes *= getElementSize(Desc.srcArray);
-  } else if ((Desc.srcArray == nullptr) && (Desc.dstArray != nullptr)) {
-    DescDrv.WidthInBytes *= getElementSize(Desc.dstArray);
-  } else if ((Desc.srcArray != nullptr) && (Desc.dstArray != nullptr)) {
-    DescDrv.WidthInBytes *= getElementSize(Desc.dstArray);
-  }
-
-  return DescDrv;
-}
-
 inline hipResourceType getResourceType(const HIPresourcetype ResType) {
   // These two enums should be isomorphic.
   return static_cast<hipResourceType>(ResType);

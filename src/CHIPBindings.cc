@@ -5000,6 +5000,8 @@ hipError_t hipArrayCreate(hipArray **Array,
   Array[0]->width = AllocateArray->Width;
   Array[0]->height = AllocateArray->Height;
   Array[0]->isDrv = true;
+  Array[0]->desc = getChannelFormatDesc(
+      std::max(AllocateArray->NumChannels, 1u), AllocateArray->Format);
   Array[0]->textureType = hipTextureType2D;
   void **Ptr = &Array[0]->data;
 
@@ -5007,6 +5009,7 @@ hipError_t hipArrayCreate(hipArray **Array,
   if (AllocateArray->Height > 0) {
     Size = Size * AllocateArray->Height;
   }
+  Size *= std::max(AllocateArray->NumChannels, 1u);
   size_t AllocSize = 0;
   switch (AllocateArray->Format) {
   case HIP_AD_FORMAT_UNSIGNED_INT8:
@@ -5670,6 +5673,12 @@ hipError_t hipMemcpy2D(void *Dst, size_t DPitch, const void *Src, size_t SPitch,
   CHIP_CATCH
 }
 
+/// Converts a width in bytes to the elements hipMemcpy3DParms::extent takes.
+static size_t arrayElements(const hipArray *Array, size_t WidthInBytes) {
+  size_t Size = Array ? getChannelByteSize(Array->desc) : 0;
+  return Size ? WidthInBytes / Size : WidthInBytes;
+}
+
 static inline hipError_t
 hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
                                 const void *Src, size_t SPitch, size_t Width,
@@ -5690,7 +5699,8 @@ hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
       /* hipArray_t dstArray */ Dst,
       /* struct hipPos dstPos */ make_hipPos(WOffset, HOffset, 1),
       /* struct hipPitchedPtr dstPtr */ make_hipPitchedPtr(nullptr, 0, 0, 0),
-      /* struct hipExtent extent */ make_hipExtent(Width, Height, 1),
+      /* struct hipExtent extent */
+      make_hipExtent(arrayElements(Dst, Width), Height, 1),
       /* enum hipMemcpyKind kind */ Kind};
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
@@ -5768,7 +5778,8 @@ hipMemcpy2DFromArrayAsyncInternal(void *Dst, size_t DPitch,
       /* struct hipPos dstPos */ make_hipPos(1, 1, 1),
       /* struct hipPitchedPtr dstPtr */
       make_hipPitchedPtr(Dst, DPitch, Width, Height),
-      /* struct hipExtent extent */ make_hipExtent(Width, Height, 1),
+      /* struct hipExtent extent */
+      make_hipExtent(arrayElements(Src, Width), Height, 1),
       /* enum hipMemcpyKind kind */ Kind};
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
@@ -5925,12 +5936,21 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   LOCK(ChipQueue->QueueMtx);
 
+  // Each end of the copy is named by its array or its pointer, not both.
+  if (!Params->srcArray == !Params->srcPtr.ptr ||
+      !Params->dstArray == !Params->dstPtr.ptr)
+    return hipErrorInvalidValue;
+
+  // A pitch equal to the maximum is rejected too, as by HIP on AMD.
+  size_t MaxPitch =
+      ChipQueue->getDevice()->getAttr(hipDeviceAttributeMaxPitch);
+  if ((Params->srcPtr.ptr && Params->srcPtr.pitch >= MaxPitch) ||
+      (Params->dstPtr.ptr && Params->dstPtr.pitch >= MaxPitch))
+    return hipErrorInvalidValue;
+
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
   }
-
-  const HIP_MEMCPY3D PDrvI = getDrvMemcpy3DDesc(*Params);
-  const HIP_MEMCPY3D *PDrv = &PDrvI;
 
   size_t ByteSize = 1;
   size_t Depth;
@@ -5946,69 +5966,38 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
 
   bool ArrayDst = Params->dstArray != nullptr ? true : false;
   bool ArraySrc = Params->srcArray != nullptr ? true : false;
-  bool DrvSrc = false;
-  if (ArrayDst)
-    DrvSrc = Params->dstArray->isDrv;
 
-  if (ArrayDst || ArraySrc) {
-    auto Desc = ArrayDst ? Params->dstArray->desc.f : Params->srcArray->desc.f;
-    switch (Desc) {
-    case hipChannelFormatKindSigned:
-      ByteSize = sizeof(int);
-      break;
-    case hipChannelFormatKindUnsigned:
-      ByteSize = sizeof(unsigned int);
-      break;
-    case hipChannelFormatKindFloat:
-      ByteSize = sizeof(float);
-      break;
-    case hipChannelFormatKindNone:
-      ByteSize = sizeof(size_t);
-      break;
-    }
+  Depth = Params->extent.depth;
+  Height = Params->extent.height;
+  Width = Params->extent.width;
+  const hipArray *Array = ArrayDst ? Params->dstArray : Params->srcArray;
+  if (Array)
+    ByteSize = getChannelByteSize(Array->desc);
+  WidthInBytes = Params->extent.width * ByteSize;
+
+  if (ArraySrc) {
+    SrcPitch = Params->srcArray->width * ByteSize;
+    SrcPtr = Params->srcArray->data;
+  } else {
+    SrcPitch = Params->srcPtr.pitch;
+    SrcPtr = Params->srcPtr.ptr;
   }
 
-  if (ArrayDst && DrvSrc) {
+  if (ArraySrc) {
+    // 1D and 1D layered arrays have height 0 but one row per slice.
+    YSize = std::max<size_t>(Params->srcArray->height, 1);
+    XSize = Params->srcArray->width;
+  } else {
+    YSize = Params->srcPtr.ysize;
+    XSize = Params->srcPtr.xsize;
+  }
 
-    Depth = PDrv->Depth;
-    Height = PDrv->Height;
-    WidthInBytes = PDrv->WidthInBytes;
-    Width = WidthInBytes / ByteSize;
-    DstPitch = PDrv->dstArray->width * 4;
-    SrcPitch = PDrv->srcPitch;
-    SrcPtr = (void *)PDrv->srcHost;
-    YSize = PDrv->srcHeight;
-    XSize = PDrv->srcXInBytes / ByteSize;
-    DstPtr = PDrv->dstArray->data;
-  } else { // non Drc params
-    Depth = Params->extent.depth;
-    Height = Params->extent.height;
-    Width = Params->extent.width;
-    WidthInBytes = Params->extent.width * ByteSize;
-
-    if (ArraySrc) {
-      SrcPitch = PDrv->srcArray->width * ByteSize; // ???
-      SrcPtr = Params->srcArray->data;
-    } else {
-      SrcPitch = Params->srcPtr.pitch;
-      SrcPtr = Params->srcPtr.ptr;
-    }
-
-    if (ArraySrc) {
-      YSize = Params->srcArray->height;
-      XSize = Params->srcArray->width;
-    } else {
-      YSize = Params->srcPtr.ysize;
-      XSize = Params->srcPtr.xsize;
-    }
-
-    if (ArrayDst) {
-      DstPitch = Params->dstArray->width * ByteSize;
-      DstPtr = Params->dstArray->data;
-    } else {
-      DstPitch = Params->dstPtr.pitch;
-      DstPtr = Params->dstPtr.ptr;
-    }
+  if (ArrayDst) {
+    DstPitch = Params->dstArray->width * ByteSize;
+    DstPtr = Params->dstArray->data;
+  } else {
+    DstPitch = Params->dstPtr.pitch;
+    DstPtr = Params->dstPtr.ptr;
   }
 
   if (YSize * XSize == 0)
