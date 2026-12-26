@@ -6191,7 +6191,8 @@ hipError_t hipMemcpyToSymbolAsyncInternal(const void *Symbol, const void *Src,
                           hipErrorInvalidSymbol);
   if (!Src)
     CHIPERR_LOG_AND_THROW("Source is nullptr!", hipErrorInvalidValue);
-  if (!(Kind == hipMemcpyHostToDevice || Kind == hipMemcpyDeviceToDevice))
+  if (!(Kind == hipMemcpyHostToDevice || Kind == hipMemcpyDeviceToDevice ||
+        Kind == hipMemcpyDefault))
     CHIPERR_LOG_AND_THROW("Invalid memcpy direction!",
                           hipErrorInvalidMemcpyDirection);
 
@@ -6255,7 +6256,8 @@ hipError_t hipMemcpyFromSymbolAsyncInternal(void *Dst, const void *Symbol,
     CHIPERR_LOG_AND_THROW("Destination is nullptr!", hipErrorInvalidValue);
   if (!Symbol)
     CHIPERR_LOG_AND_THROW("Source is invalid symbol!", hipErrorInvalidSymbol);
-  if (!(Kind == hipMemcpyDeviceToHost || Kind == hipMemcpyDeviceToDevice))
+  if (!(Kind == hipMemcpyDeviceToHost || Kind == hipMemcpyDeviceToDevice ||
+        Kind == hipMemcpyDefault))
     CHIPERR_LOG_AND_THROW("Invalid memcpy direction!",
                           hipErrorInvalidMemcpyDirection);
 
