@@ -5996,6 +5996,9 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
     Depth = Params->extent.depth;
     Height = Params->extent.height;
     Width = Params->extent.width;
+    const hipArray *Array = ArrayDst ? Params->dstArray : Params->srcArray;
+    if (Array && !Array->isDrv)
+      ByteSize = getChannelByteSize(Array->desc);
     WidthInBytes = Params->extent.width * ByteSize;
 
     if (ArraySrc) {
