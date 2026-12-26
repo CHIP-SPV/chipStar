@@ -3411,7 +3411,10 @@ hipError_t hipFuncSetCacheConfig(const void *Func, hipFuncCache_t Cfg) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Func);
+  if (!Func)
+    RETURN(hipErrorInvalidDeviceFunction);
+  if (static_cast<unsigned>(Cfg) > hipFuncCachePreferEqual)
+    RETURN(hipErrorInvalidValue);
 
   // 'Cfg' is ignored for now - API documentation allows it.
   RETURN(hipSuccess);
@@ -6075,6 +6078,7 @@ hipError_t hipFuncGetAttributes(hipFuncAttributes *Attr,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  NULLCHECK(Attr);
 
   chipstar::Device *Dev = Backend->getActiveDevice();
   chipstar::Kernel *Kernel = Dev->findKernel(HostPtr(HostFunction));
