@@ -34,8 +34,13 @@ thread_local std::unique_ptr<chipstar::Queue, chipstar::Device::ThreadQueueDelet
 // waits for a destructor already running and later ones leak.
 void chipstar::Device::ThreadQueueDeleter::operator()(chipstar::Queue *Q) const {
   ApiCall InFlight;
-  if (!ChipExiting)
-    delete Q;
+  if (ChipExiting)
+    return;
+  if (Q->getCaptureStatus() != hipStreamCaptureStatusNone) {
+    LOCK(ApiMtx); // chipstar::Queue capture state
+    Q->endCapture();
+  }
+  delete Q;
 }
 
 // Trivially destructible, so it stays readable after PerThreadDefaultQueue's TLS
@@ -2184,6 +2189,7 @@ void chipstar::Queue::memCopy3DAsync(void *Dst, size_t DPitch, size_t DSPitch,
 
 void chipstar::Queue::chainCaptureNode(CHIPGraphNode *NewNode) {
   NewNode->addDependencies(CaptureDeps_);
+  NewNode->MustJoin = true;
   CaptureDeps_ = {NewNode};
 }
 
@@ -2195,28 +2201,31 @@ void chipstar::Queue::addCaptureDependencies(
       CaptureDeps_.push_back(Node);
 }
 
+void chipstar::Queue::removeCaptureDependencies() {
+  for (auto *Node : CaptureDeps_)
+    Node->MustJoin = false;
+  CaptureDeps_.clear();
+}
+
 void chipstar::Queue::beginCapture(hipStreamCaptureMode Mode) {
+  // An invalidated capture still has forks that point to this stream.
+  endCapture();
+  static std::atomic<unsigned long long> LastCaptureID{0};
+  CaptureID_ = ++LastCaptureID;
   CaptureGraph_ = new CHIPGraph();
   CaptureMode_ = Mode;
   CaptureStatus_ = hipStreamCaptureStatusActive;
   CaptureOrigin_ = true;
-  CaptureParent_ = nullptr;
-  // The first node recorded into the new graph is a root; a node left over
-  // from an earlier capture on this stream belongs to another graph.
-  CaptureDeps_.clear();
-  CaptureForks_.clear();
-  CaptureEvents_.clear();
 }
 
 void chipstar::Queue::joinCapture(Queue *Parent) {
+  endCapture();
   CaptureGraph_ = Parent->CaptureGraph_;
+  CaptureID_ = Parent->CaptureID_;
   CaptureMode_ = Parent->CaptureMode_;
   CaptureStatus_ = hipStreamCaptureStatusActive;
   CaptureOrigin_ = false;
   CaptureParent_ = Parent;
-  CaptureDeps_.clear();
-  CaptureForks_.clear();
-  CaptureEvents_.clear();
   Parent->CaptureForks_.insert(this);
 }
 

@@ -316,6 +316,7 @@ extern hipError_t CHIPReinitialize(const uintptr_t *NativeHandles,
     if (auto &Q = chipstar::Device::PerThreadDefaultQueue) {
       LOCK(ApiMtx);
       Q->finish();
+      Q->endCapture(); // its deleter would lock ApiMtx again
       Q.reset();
     }
     try {
