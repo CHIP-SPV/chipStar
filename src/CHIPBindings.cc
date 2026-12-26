@@ -5009,6 +5009,7 @@ hipError_t hipArrayCreate(hipArray **Array,
   if (AllocateArray->Height > 0) {
     Size = Size * AllocateArray->Height;
   }
+  Size *= std::max(AllocateArray->NumChannels, 1u);
   size_t AllocSize = 0;
   switch (AllocateArray->Format) {
   case HIP_AD_FORMAT_UNSIGNED_INT8:
@@ -5951,9 +5952,6 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
     return hipSuccess;
   }
 
-  const HIP_MEMCPY3D PDrvI = getDrvMemcpy3DDesc(*Params);
-  const HIP_MEMCPY3D *PDrv = &PDrvI;
-
   size_t ByteSize = 1;
   size_t Depth;
   size_t Height;
@@ -5968,73 +5966,38 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
 
   bool ArrayDst = Params->dstArray != nullptr ? true : false;
   bool ArraySrc = Params->srcArray != nullptr ? true : false;
-  bool DrvSrc = false;
-  if (ArrayDst)
-    DrvSrc = Params->dstArray->isDrv;
 
-  if (ArrayDst || ArraySrc) {
-    auto Desc = ArrayDst ? Params->dstArray->desc.f : Params->srcArray->desc.f;
-    switch (Desc) {
-    case hipChannelFormatKindSigned:
-      ByteSize = sizeof(int);
-      break;
-    case hipChannelFormatKindUnsigned:
-      ByteSize = sizeof(unsigned int);
-      break;
-    case hipChannelFormatKindFloat:
-      ByteSize = sizeof(float);
-      break;
-    case hipChannelFormatKindNone:
-      ByteSize = sizeof(size_t);
-      break;
-    }
+  Depth = Params->extent.depth;
+  Height = Params->extent.height;
+  Width = Params->extent.width;
+  const hipArray *Array = ArrayDst ? Params->dstArray : Params->srcArray;
+  if (Array)
+    ByteSize = getChannelByteSize(Array->desc);
+  WidthInBytes = Params->extent.width * ByteSize;
+
+  if (ArraySrc) {
+    SrcPitch = Params->srcArray->width * ByteSize;
+    SrcPtr = Params->srcArray->data;
+  } else {
+    SrcPitch = Params->srcPtr.pitch;
+    SrcPtr = Params->srcPtr.ptr;
   }
 
-  if (ArrayDst && DrvSrc) {
+  if (ArraySrc) {
+    // 1D and 1D layered arrays have height 0 but one row per slice.
+    YSize = std::max<size_t>(Params->srcArray->height, 1);
+    XSize = Params->srcArray->width;
+  } else {
+    YSize = Params->srcPtr.ysize;
+    XSize = Params->srcPtr.xsize;
+  }
 
-    Depth = PDrv->Depth;
-    Height = PDrv->Height;
-    WidthInBytes = PDrv->WidthInBytes;
-    Width = WidthInBytes / ByteSize;
-    DstPitch = PDrv->dstArray->width * 4;
-    SrcPitch = PDrv->srcPitch;
-    SrcPtr = (void *)PDrv->srcHost;
-    YSize = PDrv->srcHeight;
-    XSize = PDrv->srcXInBytes / ByteSize;
-    DstPtr = PDrv->dstArray->data;
-  } else { // non Drc params
-    Depth = Params->extent.depth;
-    Height = Params->extent.height;
-    Width = Params->extent.width;
-    const hipArray *Array = ArrayDst ? Params->dstArray : Params->srcArray;
-    if (Array)
-      ByteSize = getChannelByteSize(Array->desc);
-    WidthInBytes = Params->extent.width * ByteSize;
-
-    if (ArraySrc) {
-      SrcPitch = PDrv->srcArray->width * ByteSize; // ???
-      SrcPtr = Params->srcArray->data;
-    } else {
-      SrcPitch = Params->srcPtr.pitch;
-      SrcPtr = Params->srcPtr.ptr;
-    }
-
-    if (ArraySrc) {
-      // 1D and 1D layered arrays have height 0 but one row per slice.
-      YSize = std::max<size_t>(Params->srcArray->height, 1);
-      XSize = Params->srcArray->width;
-    } else {
-      YSize = Params->srcPtr.ysize;
-      XSize = Params->srcPtr.xsize;
-    }
-
-    if (ArrayDst) {
-      DstPitch = Params->dstArray->width * ByteSize;
-      DstPtr = Params->dstArray->data;
-    } else {
-      DstPitch = Params->dstPtr.pitch;
-      DstPtr = Params->dstPtr.ptr;
-    }
+  if (ArrayDst) {
+    DstPitch = Params->dstArray->width * ByteSize;
+    DstPtr = Params->dstArray->data;
+  } else {
+    DstPitch = Params->dstPtr.pitch;
+    DstPtr = Params->dstPtr.ptr;
   }
 
   if (YSize * XSize == 0)
