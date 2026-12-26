@@ -469,8 +469,74 @@ void CHIPGraph::removeNode(CHIPGraphNode *Node) {
   Node->Graph_ = nullptr;
 }
 
+// Never destroyed: a live allocation may outlast static destruction.
+static auto &GraphMems = *new std::map<void *, std::weak_ptr<CHIPGraphMem>>();
+
+/// Context::allocate() and free() account to the active device.
+struct OnDevice {
+  chipstar::Device *Prev = Backend->getActiveDevice();
+  OnDevice(chipstar::Device *Dev) { Backend->setActiveDevice(Dev); }
+  ~OnDevice() { Backend->setActiveDevice(Prev); }
+};
+
+CHIPGraphMem::Usage &CHIPGraphMem::usage(chipstar::Device *Dev) {
+  static auto &Usages = *new std::map<chipstar::Device *, Usage>();
+  return Usages[Dev];
+}
+
+CHIPGraphMem::CHIPGraphMem(void *Ptr, size_t Size, chipstar::Device *Dev)
+    : Ptr_(Ptr), Size_(Size), Dev_(Dev) {}
+
+CHIPGraphMem::~CHIPGraphMem() {
+  OnDevice Switch(Dev_);
+  GraphMems.erase(Ptr_);
+  usage(Dev_).Current -= Size_;
+  Dev_->getContext()->free(Ptr_);
+}
+
+std::shared_ptr<CHIPGraphMem> CHIPGraphMem::allocate(chipstar::Device *Dev,
+                                                     size_t Size) {
+  OnDevice Switch(Dev);
+  void *Ptr = Dev->getContext()->allocate(Size, hipMemoryTypeDevice);
+  if (!Ptr)
+    return nullptr;
+  std::shared_ptr<CHIPGraphMem> Mem(new CHIPGraphMem(Ptr, Size, Dev));
+  GraphMems[Ptr] = Mem;
+  auto &Use = usage(Dev);
+  Use.Current += Size;
+  Use.UsedHigh = std::max(Use.UsedHigh, Use.Current);
+  Use.ReservedHigh = std::max(Use.ReservedHigh, Use.Current);
+  return Mem;
+}
+
+std::shared_ptr<CHIPGraphMem> CHIPGraphMem::find(void *Ptr) {
+  auto Found = GraphMems.find(Ptr);
+  return Found == GraphMems.end() ? nullptr : Found->second.lock();
+}
+
+bool CHIPGraphMem::endLifetime() {
+  if (!Live_)
+    return false;
+  // Queued work may still use the memory, which this may release.
+  hipDeviceSynchronizeInternal(Dev_);
+  return std::exchange(Live_, nullptr) != nullptr;
+}
+
+void CHIPGraphNodeMemFree::execute(chipstar::Queue *Queue) const {
+  auto Mem = CHIPGraphMem::find(Ptr_);
+  if (!Mem || !Mem->endLifetime())
+    CHIPERR_LOG_AND_THROW("Graph node " + Msg +
+                              " frees memory that is not live",
+                          hipErrorInvalidValue);
+}
+
 void CHIPGraphExec::launch(chipstar::Queue *Queue) {
   logDebug("{} CHIPGraphExec::launch({})", (void *)this, (void *)Queue);
+  for (auto *Node : CompiledGraph_.getNodes())
+    if (Node->getType() == hipGraphNodeTypeMemAlloc &&
+        static_cast<CHIPGraphNodeMemAlloc *>(Node)->isLive())
+      CHIPERR_LOG_AND_THROW("Graph relaunched with an unfreed allocation",
+                            hipErrorInvalidValue);
   compile();
   auto ExecQueueCopy = ExecQueues_;
   while (ExecQueueCopy.size()) {
@@ -487,8 +553,23 @@ void CHIPGraphExec::launch(chipstar::Queue *Queue) {
         continue;
       }
       logDebug("Executing {}", Node->Msg);
-      Node->execute(Queue);
-      Queue->finish();
+      try {
+        Node->execute(Queue);
+        Queue->finish();
+      } catch (...) {
+        // None was live on entry, so this launch started every live one.
+        for (auto *N : CompiledGraph_.getNodes())
+          if (N->getType() == hipGraphNodeTypeMemAlloc)
+            try {
+              CHIPGraphMem::find(
+                  static_cast<CHIPGraphNodeMemAlloc *>(N)->getParams().dptr)
+                  ->endLifetime();
+            } catch (...) {
+              // Stays live; the node's own error is the one to report.
+              logError("Could not wait to end a graph allocation");
+            }
+        throw;
+      }
     }
 
     ExecQueueCopy.pop();
