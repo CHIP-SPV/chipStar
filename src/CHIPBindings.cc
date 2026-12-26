@@ -5008,6 +5008,7 @@ hipError_t hipArrayCreate(hipArray **Array,
   if (AllocateArray->Height > 0) {
     Size = Size * AllocateArray->Height;
   }
+  Size *= std::max(AllocateArray->NumChannels, 1u);
   size_t AllocSize = 0;
   switch (AllocateArray->Format) {
   case HIP_AD_FORMAT_UNSIGNED_INT8:
