@@ -428,7 +428,6 @@ ANY:
     'Unit_hipGraphAddMemsetNode_Positive_Basic - uint(16|32)_t.*': 'https://github.com/CHIP-SPV/chipStar/issues/2317 and https://github.com/CHIP-SPV/chipStar/issues/2299'
     'Unit_hipGraphMemsetNodeSetParams_Positive_Basic - uint8_t.*': 'https://github.com/CHIP-SPV/chipStar/issues/2299'
     'Unit_hipGraphMemsetNodeSetParams_Positive_Basic - uint(16|32)_t.*': 'https://github.com/CHIP-SPV/chipStar/issues/2317 and https://github.com/CHIP-SPV/chipStar/issues/2299'
-    'Unit_hipGraphExecMemsetNodeSetParams_Positive_Basic - uint(16|32)_t.*': 'https://github.com/CHIP-SPV/chipStar/issues/2317'
     Unit_hipGraphAddMemcpyNode_BasicFunctional_GraphsTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2551'
     Unit_hipGraphExecMemcpyNodeSetParams_Functional_GraphsTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2551'
     'Unit_hipMallocPitch_KernelLaunch.*': 'https://github.com/CHIP-SPV/chipStar/issues/2316'
