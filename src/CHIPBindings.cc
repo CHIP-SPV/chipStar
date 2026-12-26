@@ -2445,6 +2445,9 @@ hipError_t hipGraphExecChildGraphNodeSetParams(hipGraphExec_t hGraphExec,
   if (NodeType != hipGraphNodeTypeGraph)
     RETURN(hipErrorInvalidValue);
 
+  if (GRAPH(childGraph)->hasMemNodes())
+    RETURN(hipErrorNotSupported);
+
   auto CastNode = static_cast<CHIPGraphNodeGraph *>(node);
 
   // The node holds its own clone, so compare topology rather than identity:
