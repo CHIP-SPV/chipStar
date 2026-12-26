@@ -512,6 +512,7 @@ hipError_t hipSignalExternalSemaphoresAsync(
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  NULLCHECK(extSemArray, paramsArray);
   UNIMPLEMENTED(hipErrorNotSupported);
   CHIP_CATCH
 }
@@ -590,6 +591,7 @@ hipError_t hipWaitExternalSemaphoresAsync(
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  NULLCHECK(extSemArray, paramsArray);
   UNIMPLEMENTED(hipErrorNotSupported);
   CHIP_CATCH
 }

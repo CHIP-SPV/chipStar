@@ -55,8 +55,6 @@ ANY:
     Unit_hipFuncSetSharedMemConfig_Positive_Basic_ExecutionControlTest: 'Failed'
     Unit_hipGetLastError_success_before_hipGetLastError_check_again_ErrorHandlingTest: 'Failed'
     Unit_hipGetLastError_with_hipMemcpy2D_To_From_ArrayAsync_ErrorHandlingTest: 'Failed'
-    Unit_hipGetLastError_with_hipSignalExternalSemaphoresAsync_ErrorHandlingTest: 'Failed'
-    Unit_hipGetLastError_with_hipWaitExternalSemaphoresAsync_ErrorHandlingTest: 'Failed'
     Unit_hipGetSymbolAddressAndSize_Validation_UnitDeviceTests: 'Failed'
     Unit_hipLaunchHostFunc_multistreams_StreamTest: 'Failed'
     Unit_hipLaunchKernel_Negative_Parameters_ExecutionControlTest: 'Failed'
