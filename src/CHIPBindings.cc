@@ -4089,15 +4089,17 @@ hipError_t hipMemGetAddressRange(hipDeviceptr_t *Base, size_t *Size,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Base, Size, Ptr);
 
   auto AllocTracker = Backend->getActiveDevice()->AllocTracker;
   auto AllocInfo = AllocTracker->getAllocInfo(Ptr);
   if (!AllocInfo)
-    RETURN(hipErrorInvalidValue);
+    RETURN(hipErrorNotFound);
 
-  *Base = AllocInfo->DevPtr;
-  *Size = AllocInfo->Size;
+  // Base and Size are optional, as in cuMemGetAddressRange.
+  if (Base)
+    *Base = AllocInfo->DevPtr;
+  if (Size)
+    *Size = AllocInfo->Size;
 
   RETURN(hipSuccess);
   CHIP_CATCH
