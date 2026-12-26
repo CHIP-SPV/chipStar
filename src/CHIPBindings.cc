@@ -88,6 +88,10 @@ static bool validDependencies(hipGraph_t Graph, const hipGraphNode_t *Deps,
 
 /// Check 'Kind' is valid for the target device. Throw an exception if not.
 static void checkMemcpyKind(chipstar::Device &Dev, hipMemcpyKind Kind) {
+  if (static_cast<unsigned>(Kind) > hipMemcpyDefault &&
+      Kind != hipMemcpyDeviceToDeviceNoCU)
+    CHIPERR_LOG_AND_THROW("Invalid memcpy direction.",
+                          hipErrorInvalidMemcpyDirection);
   if (Kind == hipMemcpyDefault && !Dev.canInferMemcpyDirection())
     CHIPERR_LOG_AND_THROW(
         "Can't determine copy direction without unified virtual addressing.",
@@ -2913,6 +2917,16 @@ hipError_t hipMemcpyPeerAsync(void *Dst, int DstDeviceId, const void *Src,
   CHIP_CATCH
 };
 
+// Host memory is skipped: a registered range may be part of a larger buffer.
+static void checkCopyBounds(const void *Ptr, size_t Size) {
+  auto *Info = Backend->getActiveDevice()->AllocTracker->getAllocInfo(Ptr);
+  if (Info && !Info->IsHostRegistered &&
+      Info->MemoryType != hipMemoryTypeHost &&
+      Size > Info->Size - (static_cast<const char *>(Ptr) -
+                           static_cast<const char *>(Info->DevPtr)))
+    CHIPERR_LOG_AND_THROW("Copy exceeds the allocation.", hipErrorInvalidValue);
+}
+
 static inline hipError_t hipMemcpyAsyncInternal(void *Dst, const void *Src,
                                                 size_t SizeBytes,
                                                 hipMemcpyKind Kind,
@@ -2923,6 +2937,8 @@ static inline hipError_t hipMemcpyAsyncInternal(void *Dst, const void *Src,
 
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
+  checkCopyBounds(Dst, SizeBytes);
+  checkCopyBounds(Src, SizeBytes);
   LOCK(ChipQueue->QueueMtx);
 
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Dst, Src, SizeBytes,
