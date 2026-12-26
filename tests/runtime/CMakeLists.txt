@@ -168,6 +168,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanHostRegisterInStruct.hip)
   # Native Vulkan only: its lowering of a by-value argument's pointer array.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanByvalPointerTable.hip)
+  # Native Vulkan only: its copy of a by-value argument read by byte offsets.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanByvalByteOffset.hip)
   # Native Vulkan only: a local has no address there.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanLocalAddressCompare.hip)
   # Native Vulkan only: its lowering of an integer used as a pointer.

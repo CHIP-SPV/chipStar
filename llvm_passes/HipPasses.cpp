@@ -2241,8 +2241,62 @@ public:
 // prefetches, mere hints, are dropped.
 class HipVulkanExpandMemTransfersPass
     : public HipRequiredPassInfoMixin<HipVulkanExpandMemTransfersPass> {
+  // Whether V is read at a byte offset known only at run time.
+  static bool isByteIndexed(Value *V) {
+    return any_of(V->users(), [&](User *U) {
+      auto *G = dyn_cast<GEPOperator>(U);
+      if (G && G->getSourceElementType()->isIntegerTy(8) &&
+          !G->hasAllConstantIndices())
+        return true;
+      return (G || isa<AddrSpaceCastOperator>(U)) && isByteIndexed(U);
+    });
+  }
+
+  // Copies a T field by field: the backend's own copy of a large argument
+  // cannot be read as integers where it holds floats.
+  static void copyFields(IRBuilder<> &B, Type *T, Value *From, Value *To,
+                         Align Alignment) {
+    const DataLayout &DL = B.GetInsertBlock()->getDataLayout();
+    auto *ST = dyn_cast<StructType>(T);
+    auto *AT = dyn_cast<ArrayType>(T);
+    if (!ST && !AT) {
+      B.CreateAlignedStore(B.CreateAlignedLoad(T, From, Alignment), To,
+                           Alignment);
+      return;
+    }
+    uint64_t N = ST ? ST->getNumElements() : AT->getNumElements();
+    for (uint64_t I = 0; I < N; ++I) {
+      Type *E = ST ? ST->getElementType(I) : AT->getElementType();
+      uint64_t Off = ST ? DL.getStructLayout(ST)->getElementOffset(I)
+                        : I * DL.getTypeAllocSize(E);
+      auto Member = [&](Value *P) {
+        return ST ? B.CreateStructGEP(T, P, I)
+                  : B.CreateConstInBoundsGEP2_64(T, P, 0, I);
+      };
+      copyFields(B, E, Member(From), Member(To),
+                 commonAlignment(Alignment, Off));
+    }
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM) {
+    // The backend cannot read a by-value argument that way (#2890): copy it
+    // into a local, which HipVulkanRetypeArraysPass retypes.
+    bool Copied = false;
+    for (Argument &A : F.args()) {
+      if (!A.hasByValAttr() || !isByteIndexed(&A))
+        continue;
+      const DataLayout &DL = F.getDataLayout();
+      Type *T = A.getParamByValType();
+      IRBuilder<> B(&*F.getEntryBlock().getFirstInsertionPt());
+      AllocaInst *Copy = B.CreateAlloca(T, DL.getAllocaAddrSpace());
+      Align Alignment =
+          std::max(A.getParamAlign().valueOrOne(), DL.getABITypeAlign(T));
+      Copy->setAlignment(Alignment);
+      A.replaceAllUsesWith(Copy);
+      copyFields(B, T, &A, Copy, Alignment);
+      Copied = true;
+    }
     SmallVector<IntrinsicInst *, 8> Work;
     for (Instruction &I : instructions(F))
       if (auto *II = dyn_cast<IntrinsicInst>(&I);
@@ -2250,7 +2304,7 @@ public:
                  II->getIntrinsicID() == Intrinsic::prefetch))
         Work.push_back(II);
     if (Work.empty())
-      return PreservedAnalyses::all();
+      return Copied ? PreservedAnalyses::none() : PreservedAnalyses::all();
     auto &TTI = AM.getResult<TargetIRAnalysis>(F);
     for (IntrinsicInst *II : Work) {
       auto *Len = dyn_cast<ConstantInt>(II->getArgOperand(2));
