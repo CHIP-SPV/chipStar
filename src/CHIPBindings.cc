@@ -5925,6 +5925,11 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   LOCK(ChipQueue->QueueMtx);
 
+  // Each end of the copy is named by its array or its pointer, not both.
+  if (!Params->srcArray == !Params->srcPtr.ptr ||
+      !Params->dstArray == !Params->dstPtr.ptr)
+    return hipErrorInvalidValue;
+
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
   }
