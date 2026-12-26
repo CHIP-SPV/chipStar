@@ -4999,6 +4999,7 @@ hipError_t hipArrayCreate(hipArray **Array,
 
   Array[0]->width = AllocateArray->Width;
   Array[0]->height = AllocateArray->Height;
+  Array[0]->depth = 0;
   Array[0]->isDrv = true;
   Array[0]->textureType = hipTextureType2D;
   void **Ptr = &Array[0]->data;
@@ -5007,6 +5008,7 @@ hipError_t hipArrayCreate(hipArray **Array,
   if (AllocateArray->Height > 0) {
     Size = Size * AllocateArray->Height;
   }
+  Size *= std::max(AllocateArray->NumChannels, 1u);
   size_t AllocSize = 0;
   switch (AllocateArray->Format) {
   case HIP_AD_FORMAT_UNSIGNED_INT8:
@@ -5675,6 +5677,9 @@ hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
                                 const void *Src, size_t SPitch, size_t Width,
                                 size_t Height, hipMemcpyKind Kind,
                                 hipStream_t Stream) {
+  if (!Dst)
+    return hipErrorInvalidHandle;
+
   if (Width == 0 || Height == 0)
     return hipSuccess;
 
@@ -5695,9 +5700,6 @@ hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
   }
-
-  if (!Dst)
-    return hipErrorUnknown;
 
   size_t ByteSize = getChannelByteSize(Dst->desc);
 
@@ -5725,7 +5727,7 @@ hipError_t hipMemcpy2DToArrayAsync(hipArray *Dst, size_t WOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Src);
   RETURN(hipMemcpy2DToArrayAsyncInternal(Dst, WOffset, HOffset, Src, SPitch,
                                          Width, Height, Kind, Stream));
   CHIP_CATCH
@@ -5737,7 +5739,7 @@ hipError_t hipMemcpy2DToArray(hipArray *Dst, size_t WOffset, size_t HOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Src);
   auto ChipQueue = Backend->getActiveDevice()->getDefaultQueue();
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
 
@@ -5756,6 +5758,9 @@ hipMemcpy2DFromArrayAsyncInternal(void *Dst, size_t DPitch,
                                   hipArray_const_t Src, size_t WOffset,
                                   size_t HOffset, size_t Width, size_t Height,
                                   hipMemcpyKind Kind, hipStream_t Stream) {
+  if (!Src)
+    return hipErrorInvalidHandle;
+
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
   LOCK(ChipQueue->QueueMtx);
@@ -5825,7 +5830,7 @@ hipError_t hipMemcpy2DFromArrayAsync(void *Dst, size_t DPitch,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Dst);
   RETURN(hipMemcpy2DFromArrayAsyncInternal(Dst, DPitch, Src, WOffset, HOffset,
                                            Width, Height, Kind, Stream));
   CHIP_CATCH
@@ -5837,7 +5842,7 @@ hipError_t hipMemcpy2DFromArray(void *Dst, size_t DPitch, hipArray_const_t Src,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Dst);
   auto ChipQueue = Backend->getActiveDevice()->getDefaultQueue();
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
 
@@ -5876,19 +5881,28 @@ hipError_t hipMemcpyFromArray(void *Dst, hipArray_const_t SrcArray,
   CHIP_CATCH
 }
 
+// Like the AMD runtime, a linear array copy must stay within one row.
+static void checkArrayRowRange(const hipArray *Array, size_t Offset,
+                               size_t Count) {
+  auto Info =
+      Backend->getActiveDevice()->AllocTracker->getAllocInfo(Array->data);
+  if (!Info)
+    CHIPERR_LOG_AND_THROW("Array not allocated on device",
+                          hipErrorInvalidValue);
+  size_t RowSize = Info->Size / std::max<size_t>(Array->height, 1) /
+                   std::max<size_t>(Array->depth, 1);
+  if (Offset > RowSize || Count > RowSize - Offset)
+    CHIPERR_LOG_AND_THROW("Copy outside of the array row",
+                          hipErrorInvalidValue);
+}
+
 hipError_t hipMemcpyAtoH(void *Dst, hipArray *SrcArray, size_t SrcOffset,
                          size_t Count) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
   NULLCHECK(Dst, SrcArray);
-  if (SrcOffset > Count)
-    CHIPERR_LOG_AND_THROW("Offset larger than count", hipErrorTbd);
-
-  auto Info =
-      Backend->getActiveDevice()->AllocTracker->getAllocInfo(SrcArray->data);
-  if (Info->Size < Count)
-    CHIPERR_LOG_AND_THROW("MemCopy larger than allocated size", hipErrorTbd);
+  checkArrayRowRange(SrcArray, SrcOffset, Count);
 
   RETURN(hipMemcpyInternal((char *)Dst, (char *)SrcArray->data + SrcOffset,
                            Count, hipMemcpyDeviceToHost));
@@ -5903,16 +5917,7 @@ hipError_t hipMemcpyHtoA(hipArray *DstArray, size_t DstOffset,
   CHIPInitialize();
   NULLCHECK(SrcHost, DstArray);
 
-  auto AllocTracker = Backend->getActiveDevice()->AllocTracker;
-  auto AllocInfo = AllocTracker->getAllocInfo(DstArray->data);
-  if (!AllocInfo)
-    CHIPERR_LOG_AND_THROW("Destination device pointer not allocated on device",
-                          hipErrorTbd);
-  if (DstOffset > AllocInfo->Size)
-    CHIPERR_LOG_AND_THROW("Offset greater than allocation size", hipErrorTbd);
-  if (Count > AllocInfo->Size)
-    CHIPERR_LOG_AND_THROW("Copy size greater than allocation size",
-                          hipErrorTbd);
+  checkArrayRowRange(DstArray, DstOffset, Count);
 
   RETURN(hipMemcpyInternal((char *)DstArray->data + DstOffset, SrcHost, Count,
                            hipMemcpyHostToDevice));
@@ -7289,7 +7294,7 @@ hipError_t hipMemcpy2DToArray_spt(hipArray *dst, size_t wOffset, size_t hOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(dst, src);
+  NULLCHECK(src);
   hipError_t Res =
       hipMemcpy2DToArrayAsyncInternal(dst, wOffset, hOffset, src, spitch, width,
                                       height, kind, hipStreamPerThread);
@@ -7306,7 +7311,7 @@ hipError_t hipMemcpy2DFromArray_spt(void *dst, size_t dpitch,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(dst, src);
+  NULLCHECK(dst);
   hipError_t Res = hipMemcpy2DFromArrayAsyncInternal(dst, dpitch, src, wOffset,
                                                      hOffset, width, height,
                                                      kind, hipStreamPerThread);
