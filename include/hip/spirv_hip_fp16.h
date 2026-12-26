@@ -777,25 +777,25 @@ THE SOFTWARE.
             __device__
             int __half2int_rn(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<int>(x, -__INT_MAX__ - 1, __INT_MAX__);
             }
             inline
             __device__
             int __half2int_rz(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<int>(x, -__INT_MAX__ - 1, __INT_MAX__);
             }
             inline
             __device__
             int __half2int_rd(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<int>(x, -__INT_MAX__ - 1, __INT_MAX__);
             }
             inline
             __device__
             int __half2int_ru(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<int>(x, -__INT_MAX__ - 1, __INT_MAX__);
             }
 
             // int -> half
@@ -881,25 +881,29 @@ THE SOFTWARE.
             __device__
             long long __half2ll_rn(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<long long>(
+                    x, -__LONG_LONG_MAX__ - 1, __LONG_LONG_MAX__, -__LONG_LONG_MAX__ - 1);
             }
             inline
             __device__
             long long __half2ll_rz(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<long long>(
+                    x, -__LONG_LONG_MAX__ - 1, __LONG_LONG_MAX__, -__LONG_LONG_MAX__ - 1);
             }
             inline
             __device__
             long long __half2ll_rd(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<long long>(
+                    x, -__LONG_LONG_MAX__ - 1, __LONG_LONG_MAX__, -__LONG_LONG_MAX__ - 1);
             }
             inline
             __device__
             long long __half2ll_ru(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<long long>(
+                    x, -__LONG_LONG_MAX__ - 1, __LONG_LONG_MAX__, -__LONG_LONG_MAX__ - 1);
             }
 
             // long long -> half
