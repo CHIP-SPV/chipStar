@@ -2835,6 +2835,10 @@ void CHIPDeviceLevel0::populateDevicePropertiesImpl() {
           std::min<size_t>(255, ZE_MAX_DEVICE_NAME));
   HipDeviceProps_.name[255] = 0;
 
+  static_assert(sizeof(HipDeviceProps_.uuid.bytes) == ZE_MAX_DEVICE_UUID_SIZE);
+  std::memcpy(HipDeviceProps_.uuid.bytes, ZeDeviceProps_.uuid.id,
+              ZE_MAX_DEVICE_UUID_SIZE);
+
   // Get total device memory
   HipDeviceProps_.totalGlobalMem = DeviceMemProps.totalSize;
 
