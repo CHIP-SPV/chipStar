@@ -613,8 +613,29 @@ public:
   }
 };
 
+/// Reference counts behind a hipUserObject_t; all access is under ApiMtx.
+struct CHIPUserObject {
+  void *Ptr;
+  hipHostFn_t Destroy;
+  size_t UserRefs;
+  size_t GraphRefs = 0;
+
+  static hipUserObject_t create(void *Ptr, hipHostFn_t Destroy, size_t Refs);
+  /// Returns nullptr for an object which has already been destroyed.
+  static CHIPUserObject *find(hipUserObject_t Handle);
+  /// Queue the destructor if no references are left.
+  static void reap(hipUserObject_t Handle);
+};
+
+/// Runs queued destructors; declare before taking ApiMtx so they run unlocked.
+struct CHIPUserObjectReaper {
+  ~CHIPUserObjectReaper();
+};
+
 class CHIPGraph : public ihipGraph {
 protected:
+  // User object references owned by this graph.
+  std::map<hipUserObject_t, size_t> UserObjects_;
   std::vector<CHIPGraphNode *> Nodes_;
   // Map the pointers Original -> Clone
   std::map<CHIPGraphNode *, CHIPGraphNode *> CloneMap_;
@@ -622,6 +643,10 @@ protected:
 public:
   CHIPGraph(const CHIPGraph &OriginalGraph);
   CHIPGraph() {}
+  void retainUserObject(hipUserObject_t Handle, size_t Count, bool Move);
+  void releaseUserObject(hipUserObject_t Handle, size_t Count);
+  /// Drop the references of this graph and of its child graphs.
+  void releaseUserObjects();
   void addNode(CHIPGraphNode *TheNode);
   void removeNode(CHIPGraphNode *TheNode);
   /**
@@ -728,6 +753,9 @@ public:
   {}
 
   ~CHIPGraphExec() {}
+
+  // launch() is synchronous, so no launch can still be using them.
+  void releaseUserObjects() { CompiledGraph_.releaseUserObjects(); }
 
   void launch(chipstar::Queue *Queue);
 
