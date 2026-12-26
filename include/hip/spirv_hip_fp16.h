@@ -759,6 +759,19 @@ THE SOFTWARE.
                     static_cast<__half2_raw>(x).data.y);
             }
 
+            // fptosi/fptoui are poison out of range: saturate and give NaN its CUDA result
+            template<typename T>
+            inline
+            __device__
+            T __half2int_sat(__half x, T lo, T hi, T nan = 0)
+            {
+                float f = static_cast<__half_raw>(x).data;
+                if (f != f) return nan;
+                if (f >= static_cast<float>(hi)) return hi;
+                if (f <= static_cast<float>(lo)) return lo;
+                return static_cast<T>(f);
+            }
+
             // half -> int
             inline
             __device__
@@ -816,25 +829,25 @@ THE SOFTWARE.
             __device__
             short __half2short_rn(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<short>(x, -__SHRT_MAX__ - 1, __SHRT_MAX__);
             }
             inline
             __device__
             short __half2short_rz(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<short>(x, -__SHRT_MAX__ - 1, __SHRT_MAX__);
             }
             inline
             __device__
             short __half2short_rd(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<short>(x, -__SHRT_MAX__ - 1, __SHRT_MAX__);
             }
             inline
             __device__
             short __half2short_ru(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<short>(x, -__SHRT_MAX__ - 1, __SHRT_MAX__);
             }
 
             // short -> half
@@ -920,25 +933,25 @@ THE SOFTWARE.
             __device__
             unsigned int __half2uint_rn(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned int>(x, 0, __INT_MAX__ * 2U + 1);
             }
             inline
             __device__
             unsigned int __half2uint_rz(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned int>(x, 0, __INT_MAX__ * 2U + 1);
             }
             inline
             __device__
             unsigned int __half2uint_rd(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned int>(x, 0, __INT_MAX__ * 2U + 1);
             }
             inline
             __device__
             unsigned int __half2uint_ru(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned int>(x, 0, __INT_MAX__ * 2U + 1);
             }
 
             // unsigned int -> half
@@ -972,25 +985,25 @@ THE SOFTWARE.
             __device__
             unsigned short __half2ushort_rn(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned short>(x, 0, __SHRT_MAX__ * 2 + 1);
             }
             inline
             __device__
             unsigned short __half2ushort_rz(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned short>(x, 0, __SHRT_MAX__ * 2 + 1);
             }
             inline
             __device__
             unsigned short __half2ushort_rd(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned short>(x, 0, __SHRT_MAX__ * 2 + 1);
             }
             inline
             __device__
             unsigned short __half2ushort_ru(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned short>(x, 0, __SHRT_MAX__ * 2 + 1);
             }
 
             // unsigned short -> half
@@ -1024,25 +1037,29 @@ THE SOFTWARE.
             __device__
             unsigned long long __half2ull_rn(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned long long>(
+                    x, 0, __LONG_LONG_MAX__ * 2ULL + 1, 1ULL << 63);
             }
             inline
             __device__
             unsigned long long __half2ull_rz(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned long long>(
+                    x, 0, __LONG_LONG_MAX__ * 2ULL + 1, 1ULL << 63);
             }
             inline
             __device__
             unsigned long long __half2ull_rd(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned long long>(
+                    x, 0, __LONG_LONG_MAX__ * 2ULL + 1, 1ULL << 63);
             }
             inline
             __device__
             unsigned long long __half2ull_ru(__half x)
             {
-                return static_cast<__half_raw>(x).data;
+                return __half2int_sat<unsigned long long>(
+                    x, 0, __LONG_LONG_MAX__ * 2ULL + 1, 1ULL << 63);
             }
 
             // unsigned long long -> half
