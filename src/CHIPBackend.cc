@@ -2187,6 +2187,7 @@ void chipstar::Queue::memCopy3DAsync(void *Dst, size_t DPitch, size_t DSPitch,
 
 void chipstar::Queue::chainCaptureNode(CHIPGraphNode *NewNode) {
   NewNode->addDependencies(CaptureDeps_);
+  NewNode->MustJoin = true;
   CaptureDeps_ = {NewNode};
 }
 
@@ -2196,6 +2197,12 @@ void chipstar::Queue::addCaptureDependencies(
     if (std::find(CaptureDeps_.begin(), CaptureDeps_.end(), Node) ==
         CaptureDeps_.end())
       CaptureDeps_.push_back(Node);
+}
+
+void chipstar::Queue::removeCaptureDependencies() {
+  for (auto *Node : CaptureDeps_)
+    Node->MustJoin = false;
+  CaptureDeps_.clear();
 }
 
 void chipstar::Queue::beginCapture(hipStreamCaptureMode Mode) {
