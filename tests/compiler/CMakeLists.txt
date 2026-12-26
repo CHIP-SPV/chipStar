@@ -347,6 +347,10 @@ add_shell_test(TestFix2108AbortUsedList.bash)
 if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
   add_shell_test(TestFix2115KernelInUsedList.bash)
 endif()
+# With the option OFF this test's holder becomes a kernel argument and is removed.
+if(CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
+  add_shell_test(TestFix2217LocalHolderVisibility.bash)
+endif()
 add_shell_test(TestFix1640AggregateInitGlobalAddress.bash)
 # A float division allowed 2.5 ulp keeps its plain fdiv (#2778).
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
