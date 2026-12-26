@@ -5000,6 +5000,8 @@ hipError_t hipArrayCreate(hipArray **Array,
   Array[0]->width = AllocateArray->Width;
   Array[0]->height = AllocateArray->Height;
   Array[0]->isDrv = true;
+  Array[0]->desc = getChannelFormatDesc(
+      std::max(AllocateArray->NumChannels, 1u), AllocateArray->Format);
   Array[0]->textureType = hipTextureType2D;
   void **Ptr = &Array[0]->data;
 
@@ -5670,6 +5672,12 @@ hipError_t hipMemcpy2D(void *Dst, size_t DPitch, const void *Src, size_t SPitch,
   CHIP_CATCH
 }
 
+/// Converts a width in bytes to the elements hipMemcpy3DParms::extent takes.
+static size_t arrayElements(const hipArray *Array, size_t WidthInBytes) {
+  size_t Size = Array ? getChannelByteSize(Array->desc) : 0;
+  return Size ? WidthInBytes / Size : WidthInBytes;
+}
+
 static inline hipError_t
 hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
                                 const void *Src, size_t SPitch, size_t Width,
@@ -5690,7 +5698,8 @@ hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
       /* hipArray_t dstArray */ Dst,
       /* struct hipPos dstPos */ make_hipPos(WOffset, HOffset, 1),
       /* struct hipPitchedPtr dstPtr */ make_hipPitchedPtr(nullptr, 0, 0, 0),
-      /* struct hipExtent extent */ make_hipExtent(Width, Height, 1),
+      /* struct hipExtent extent */
+      make_hipExtent(arrayElements(Dst, Width), Height, 1),
       /* enum hipMemcpyKind kind */ Kind};
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
@@ -5768,7 +5777,8 @@ hipMemcpy2DFromArrayAsyncInternal(void *Dst, size_t DPitch,
       /* struct hipPos dstPos */ make_hipPos(1, 1, 1),
       /* struct hipPitchedPtr dstPtr */
       make_hipPitchedPtr(Dst, DPitch, Width, Height),
-      /* struct hipExtent extent */ make_hipExtent(Width, Height, 1),
+      /* struct hipExtent extent */
+      make_hipExtent(arrayElements(Src, Width), Height, 1),
       /* enum hipMemcpyKind kind */ Kind};
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
@@ -5997,7 +6007,7 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
     Height = Params->extent.height;
     Width = Params->extent.width;
     const hipArray *Array = ArrayDst ? Params->dstArray : Params->srcArray;
-    if (Array && !Array->isDrv)
+    if (Array)
       ByteSize = getChannelByteSize(Array->desc);
     WidthInBytes = Params->extent.width * ByteSize;
 
