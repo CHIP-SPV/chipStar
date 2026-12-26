@@ -50,7 +50,6 @@ ANY:
     Unit_hipFuncSetAttribute_Positive_Parameters_ExecutionControlTest: 'Failed'
     Unit_hipFuncSetAttribute_Positive_PreferredSharedMemoryCarveout_ExecutionControlTest: 'Failed'
     Unit_hipFuncSetCacheConfig_Negative_Not_Supported_ExecutionControlTest: 'Failed'
-    Unit_hipFuncSetCacheConfig_Negative_Parameters_ExecutionControlTest: 'Failed'
     Unit_hipFuncSetSharedMemConfig_Negative_Parameters_ExecutionControlTest: 'Failed'
     Unit_hipFuncSetSharedMemConfig_Positive_Basic_ExecutionControlTest: 'Failed'
     Unit_hipGetLastError_success_before_hipGetLastError_check_again_ErrorHandlingTest: 'Failed'
