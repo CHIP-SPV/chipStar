@@ -535,7 +535,30 @@ hipError_t hipStreamUpdateCaptureDependencies(hipStream_t stream,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+
+  auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(stream));
+  if (ChipQueue->getCaptureStatus() == hipStreamCaptureStatusNone)
+    RETURN(hipErrorIllegalState);
+
+  CHIPGraph *Graph = ChipQueue->getCaptureGraph();
+  if ((flags != hipStreamAddCaptureDependencies &&
+       flags != hipStreamSetCaptureDependencies) ||
+      (numDependencies && !dependencies) ||
+      numDependencies > Graph->getNodes().size())
+    RETURN(hipErrorInvalidValue);
+
+  std::vector<CHIPGraphNode *> Nodes;
+  for (size_t i = 0; i < numDependencies; i++) {
+    auto *Node = Graph->findNode(static_cast<CHIPGraphNode *>(dependencies[i]));
+    if (!Node)
+      RETURN(hipErrorInvalidValue);
+    Nodes.push_back(Node);
+  }
+
+  if (flags == hipStreamSetCaptureDependencies)
+    ChipQueue->removeCaptureDependencies();
+  ChipQueue->addCaptureDependencies(Nodes);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -1043,13 +1066,8 @@ hipError_t hipStreamIsCapturing(hipStream_t stream,
 hipError_t hipStreamGetCaptureInfo(hipStream_t stream,
                                    hipStreamCaptureStatus *pCaptureStatus,
                                    unsigned long long *pId) {
-  CHIP_TRY
-  LOCK(ApiMtx);
-  CHIPInitialize();
-
-  UNIMPLEMENTED(hipErrorNotSupported);
-
-  CHIP_CATCH
+  return hipStreamGetCaptureInfo_v2(stream, pCaptureStatus, pId, nullptr,
+                                    nullptr, nullptr);
 }
 hipError_t hipStreamGetCaptureInfo_v2(hipStream_t stream,
                                       hipStreamCaptureStatus *captureStatus_out,
@@ -1061,13 +1079,43 @@ hipError_t hipStreamGetCaptureInfo_v2(hipStream_t stream,
   LOCK(ApiMtx);
   CHIPInitialize();
 
-  if (!stream)
-    RETURN(hipErrorInvalidValue);
-
   if (!captureStatus_out)
     RETURN(hipErrorInvalidValue);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(stream));
+
+  // As in ROCm clr, the legacy stream cannot be queried while a blocking
+  // stream is capturing.
+  if (ChipQueue->isDefaultLegacyQueue()) {
+    auto Blocks = [](chipstar::Queue *Q) {
+      return Q && Q->getQueueFlags().isBlocking() &&
+             Q->getCaptureStatus() == hipStreamCaptureStatusActive;
+    };
+    if (Blocks(chipstar::Device::getLivePerThreadQueue()))
+      RETURN(hipErrorStreamCaptureImplicit);
+    for (auto *Dev : Backend->getDevices()) {
+      LOCK(Dev->QueueAddRemoveMtx);
+      for (auto *Q : Dev->getQueuesNoLock())
+        if (Blocks(Q))
+          RETURN(hipErrorStreamCaptureImplicit);
+    }
+  }
+
+  *captureStatus_out = ChipQueue->getCaptureStatus();
+  // The other outputs are left untouched outside an active capture.
+  if (*captureStatus_out != hipStreamCaptureStatusActive)
+    RETURN(hipSuccess);
+
+  const auto &Deps = ChipQueue->getCaptureDependencies();
+  if (id_out)
+    *id_out = ChipQueue->getCaptureID();
+  if (graph_out)
+    *graph_out = ChipQueue->getCaptureGraph();
+  if (dependencies_out)
+    *dependencies_out = reinterpret_cast<const hipGraphNode_t *>(Deps.data());
+  if (numDependencies_out)
+    *numDependencies_out = Deps.size();
+  RETURN(hipSuccess);
 
   CHIP_CATCH
 }
@@ -2692,12 +2740,13 @@ hipError_t hipStreamEndCapture(hipStream_t stream, hipGraph_t *pGraph) {
   if (!Graph)
     RETURN(hipErrorContextIsDestroyed);
 
-  // Every leaf of the graph must be something the origin stream waits for:
-  // a leaf outside the origin's dependency set is work on a forked stream
-  // that was never joined back.
+  // Every captured leaf must be something the origin stream waits for: a
+  // captured leaf outside the origin's dependency set is work on a forked
+  // stream that was never joined back.
   const auto &Deps = ChipQueue->getCaptureDependencies();
   for (auto *Leaf : Graph->getLeafNodes()) {
-    if (std::find(Deps.begin(), Deps.end(), Leaf) == Deps.end()) {
+    if (Leaf->MustJoin &&
+        std::find(Deps.begin(), Deps.end(), Leaf) == Deps.end()) {
       ChipQueue->endCapture();
       delete Graph;
       *pGraph = nullptr;

@@ -2196,6 +2196,8 @@ void chipstar::Queue::addCaptureDependencies(
 }
 
 void chipstar::Queue::beginCapture(hipStreamCaptureMode Mode) {
+  static std::atomic<unsigned long long> LastCaptureID{0};
+  CaptureID_ = ++LastCaptureID;
   CaptureGraph_ = new CHIPGraph();
   CaptureMode_ = Mode;
   CaptureStatus_ = hipStreamCaptureStatusActive;
@@ -2210,6 +2212,7 @@ void chipstar::Queue::beginCapture(hipStreamCaptureMode Mode) {
 
 void chipstar::Queue::joinCapture(Queue *Parent) {
   CaptureGraph_ = Parent->CaptureGraph_;
+  CaptureID_ = Parent->CaptureID_;
   CaptureMode_ = Parent->CaptureMode_;
   CaptureStatus_ = hipStreamCaptureStatusActive;
   CaptureOrigin_ = false;
