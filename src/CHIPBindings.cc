@@ -3974,7 +3974,8 @@ hipError_t hipStreamWaitEventInternal(hipStream_t Stream, hipEvent_t Event,
   // wait as an event wait node instead.
   if (Flags != hipEventWaitExternal && ChipEvent->getCaptureQueue()) {
     auto *EventQueue = ChipEvent->getCaptureQueue();
-    if (ChipQueue->getCaptureStatus() != hipStreamCaptureStatusActive) {
+    if (ChipQueue->getCaptureStatus() != hipStreamCaptureStatusActive &&
+        ChipQueue->getCaptureGraph() != EventQueue->getCaptureGraph()) {
       if (ChipQueue->isDefaultLegacyQueue())
         return hipErrorStreamCaptureImplicit;
       ChipQueue->joinCapture(EventQueue);

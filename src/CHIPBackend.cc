@@ -2203,30 +2203,24 @@ void chipstar::Queue::removeCaptureDependencies() {
 }
 
 void chipstar::Queue::beginCapture(hipStreamCaptureMode Mode) {
+  // An invalidated capture still has forks that point to this stream.
+  endCapture();
   static std::atomic<unsigned long long> LastCaptureID{0};
   CaptureID_ = ++LastCaptureID;
   CaptureGraph_ = new CHIPGraph();
   CaptureMode_ = Mode;
   CaptureStatus_ = hipStreamCaptureStatusActive;
   CaptureOrigin_ = true;
-  CaptureParent_ = nullptr;
-  // The first node recorded into the new graph is a root; a node left over
-  // from an earlier capture on this stream belongs to another graph.
-  CaptureDeps_.clear();
-  CaptureForks_.clear();
-  CaptureEvents_.clear();
 }
 
 void chipstar::Queue::joinCapture(Queue *Parent) {
+  endCapture();
   CaptureGraph_ = Parent->CaptureGraph_;
   CaptureID_ = Parent->CaptureID_;
   CaptureMode_ = Parent->CaptureMode_;
   CaptureStatus_ = hipStreamCaptureStatusActive;
   CaptureOrigin_ = false;
   CaptureParent_ = Parent;
-  CaptureDeps_.clear();
-  CaptureForks_.clear();
-  CaptureEvents_.clear();
   Parent->CaptureForks_.insert(this);
 }
 
