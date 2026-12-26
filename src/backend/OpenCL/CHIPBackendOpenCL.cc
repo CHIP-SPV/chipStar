@@ -513,8 +513,9 @@ void CHIPDeviceOpenCL::populateDevicePropertiesImpl() {
   if (ClDevice->getInfo<CL_DEVICE_EXTENSIONS>().find("cl_khr_device_uuid") !=
       std::string::npos) {
     static_assert(sizeof(HipDeviceProps_.uuid.bytes) == CL_UUID_SIZE_KHR);
-    Err = clGetDeviceInfo(ClDevice->get(), CL_DEVICE_UUID_KHR, CL_UUID_SIZE_KHR,
-                          HipDeviceProps_.uuid.bytes, nullptr);
+    clStatus = clGetDeviceInfo(ClDevice->get(), CL_DEVICE_UUID_KHR,
+                               CL_UUID_SIZE_KHR, HipDeviceProps_.uuid.bytes,
+                               nullptr);
     CHIPERR_CHECK_LOG_AND_THROW_TABLE(clGetDeviceInfo);
   }
 
