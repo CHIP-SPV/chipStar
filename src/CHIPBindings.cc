@@ -631,6 +631,9 @@ hipError_t hipDeviceSetLimit(enum hipLimit_t limit, size_t value) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  if (limit != hipLimitStackSize && limit != hipLimitPrintfFifoSize &&
+      limit != hipLimitMallocHeapSize)
+    RETURN(hipErrorUnsupportedLimit);
   UNIMPLEMENTED(hipErrorNotSupported);
   CHIP_CATCH
 }
@@ -3304,7 +3307,7 @@ hipError_t hipDeviceGetLimit(size_t *PValue, enum hipLimit_t Limit) {
     UNIMPLEMENTED(hipErrorNotSupported);
     break;
   default:
-    CHIPERR_LOG_AND_THROW("Invalid Limit value", hipErrorInvalidHandle);
+    CHIPERR_LOG_AND_THROW("Unsupported limit", hipErrorUnsupportedLimit);
   }
 
   RETURN(hipSuccess);
