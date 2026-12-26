@@ -764,6 +764,8 @@ hipError_t hipDrvPointerGetAttributes(unsigned int numAttributes,
     RETURN(hipErrorInvalidValue);
 
   for (unsigned i = 0; i < numAttributes; i++) {
+    if (!data[i])
+      RETURN(hipErrorInvalidValue);
     hipError_t Err = getPointerAttribute(data[i], attributes[i], ptr);
     // Unlike the single query, no host pointer is reported as null here.
     if (attributes[i] == HIP_POINTER_ATTRIBUTE_HOST_POINTER &&
@@ -4708,11 +4710,10 @@ static hipError_t hostGetDevicePointer(void **DevPtr, void *HostPtr) {
   size_t Offset = static_cast<char *>(HostPtr) - Base;
 
   if (AllocInfo->DevPtr == nullptr) {
-    // First call: erase the deferred placeholder and allocate backing device
-    // memory now.
+    // First call: allocate backing device memory now and replace the deferred
+    // placeholder.
     size_t Size = AllocInfo->Size;
     unsigned BufferId = AllocInfo->BufferId;
-    Device->AllocTracker->eraseRecord(AllocInfo);
 
     void *DevPtr_internal;
     CHIP_TRY
@@ -4720,6 +4721,7 @@ static hipError_t hostGetDevicePointer(void **DevPtr, void *HostPtr) {
       return hipErrorInvalidValue;
     CHIP_CATCH_RETURN_CODE(hipErrorInvalidValue)
 
+    Device->AllocTracker->eraseRecord(AllocInfo);
     // Register the base of the host range, not the queried pointer, so that
     // later queries at any offset resolve to this record.
     Device->AllocTracker->registerHostPointer(Base, DevPtr_internal);
