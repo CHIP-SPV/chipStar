@@ -706,7 +706,7 @@ protected:
    * that can be submitted to one or more queues
    *
    */
-  std::queue<std::set<CHIPGraphNode *>> ExecQueues_;
+  std::queue<std::vector<CHIPGraphNode *>> ExecQueues_;
 
   /**
    * @brief remove unnecessary dependencies

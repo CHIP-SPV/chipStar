@@ -506,7 +506,7 @@ void CHIPGraphExec::compile() {
   std::vector<CHIPGraphNode *> Nodes = OriginalGraph_->getNodes();
   auto RootNodesVec = OriginalGraph_->getRootNodes();
   std::set<CHIPGraphNode *> RootNodes(RootNodesVec.begin(), RootNodesVec.end());
-  ExecQueues_.push(RootNodes);
+  ExecQueues_.push(RootNodesVec);
   //  Remove root nodes from the set of nodes
   for (auto Node : RootNodes) {
     Nodes.erase(std::find(Nodes.begin(), Nodes.end(), Node));
@@ -519,7 +519,8 @@ void CHIPGraphExec::compile() {
    * find all the nodes that depend only the nodes in the back of the exec
    * queue.
    */
-  std::set<CHIPGraphNode *> NextSet;
+  // A vector, so that independent nodes run in the order they were added.
+  std::vector<CHIPGraphNode *> NextSet;
   std::set<CHIPGraphNode *> PrevLevelNodes = RootNodes;
   auto NodeIter = Nodes.begin();
   while (Nodes.size()) { // while more unnasigned nodes available
@@ -540,7 +541,7 @@ void CHIPGraphExec::compile() {
     std::sort(CurrentNodeDeps.begin(), CurrentNodeDeps.end());
     if (std::includes(PrevLevelNodes.begin(), PrevLevelNodes.end(),
                       CurrentNodeDeps.begin(), CurrentNodeDeps.end())) {
-      NextSet.insert(*NodeIter);
+      NextSet.push_back(*NodeIter);
       Nodes.erase(NodeIter);
       NodeIter = Nodes.begin();
     } else {
