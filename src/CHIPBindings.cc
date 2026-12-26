@@ -3050,6 +3050,10 @@ static char *memcpy2DEnd(chipstar::Device &Dev, hipMemoryType Type,
                          const hipArray *Array, size_t &Pitch, size_t X,
                          size_t Y, size_t Width, size_t Height) {
   const void *Base = Type == hipMemoryTypeHost ? Host : Device;
+  if (Type != hipMemoryTypeHost && Type != hipMemoryTypeDevice &&
+      Type != hipMemoryTypeManaged && Type != hipMemoryTypeArray &&
+      Type != hipMemoryTypeUnified)
+    CHIPERR_LOG_AND_THROW("Invalid memory type", hipErrorInvalidValue);
   if (Type == hipMemoryTypeArray) {
     auto *Info = Array ? Dev.AllocTracker->getAllocInfo(Array->data) : nullptr;
     size_t Rows = Array ? std::max<size_t>(Array->height, 1) : 0;
