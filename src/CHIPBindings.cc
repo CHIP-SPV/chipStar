@@ -557,6 +557,8 @@ hipError_t hipStreamUpdateCaptureDependencies(hipStream_t stream,
 
   if (flags == hipStreamSetCaptureDependencies)
     ChipQueue->removeCaptureDependencies();
+  for (auto *Node : Nodes)
+    Node->MustJoin = true;
   ChipQueue->addCaptureDependencies(Nodes);
   RETURN(hipSuccess);
   CHIP_CATCH
