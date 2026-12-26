@@ -138,7 +138,6 @@ ANY:
     Unit_hipDeviceSetLimit_Positive_StackSize_DeviceTest: 'Timeout'
     Unit_hipDeviceSetLimit_SetGet_DeviceTest: 'Timeout'
     Unit_hipDeviceSynchronize_Functional_DeviceTest: 'Timeout'
-    Unit_hipFuncGetAttributes_Negative_Parameters_ExecutionControlTest: 'Failed'
     Unit_hipGetLastError_with_hipMemcpy2DAsync_ErrorHandlingTest: 'Timeout'
     Unit_hipGetLastError_with_hipMemcpy3DAsync_ErrorHandlingTest: 'Timeout'
     Unit_hipGetLastError_with_MemCpyAsync_ErrorHandlingTest: 'Timeout'
