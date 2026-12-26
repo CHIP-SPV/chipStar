@@ -330,7 +330,7 @@ public:
 
 class CHIPGraphNodeMemcpy : public CHIPGraphNode {
 private:
-  hipMemcpy3DParms Params_;
+  hipMemcpy3DParms Params_{};
 
   void *Dst_ = nullptr;
   const void *Src_ = nullptr;
