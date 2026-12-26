@@ -2267,6 +2267,12 @@ CHIPQueueOpenCL::memCopyAsyncImpl(void *Dst, const void *Src, size_t Size,
 }
 
 void CHIPQueueOpenCL::finish() {
+  // The queue is empty, so there is nothing to flush or wait for.
+  // Still Map the managed memory though.
+  if (isEmptyQueue()) {
+    static_cast<CHIPContextOpenCL *>(ChipContext_)->mapManagedForHost();
+    return;
+  }
   // Workaround for Mali driver bug: Flush all queues before finishing any.
   // The Mali-G52 OpenCL driver deadlocks when one queue waits on events from
   // another queue that hasn't been flushed. This ensures all pending commands
