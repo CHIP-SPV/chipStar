@@ -4791,24 +4791,18 @@ hipError_t hipMalloc3DArray(hipArray **Array,
   if (!Desc)
     RETURN(hipErrorInvalidValue);
 
-  // Valid channel layout check - commented as other tests fail due to this
-  // check
-  /*if (Desc->x == 0 ||
-      (Desc->x != 0 && Desc->x != 8 && Desc->x != 16 && Desc->x != 32) ||
-      (Desc->y != 0 && Desc->y != 8 && Desc->y != 16 && Desc->y != 32) ||
-      (Desc->z != 0 && Desc->z != 8 && Desc->z != 16 && Desc->z != 32) ||
-      (Desc->w != 0 && Desc->w != 8 && Desc->w != 16 && Desc->w != 32) ||
-      ((Desc->z == 0) && (Desc->y != 0 && Desc->x != 0 && Desc->w != 0)) ||
-      ((Desc->w == 0) && (Desc->x != 0 || Desc->y != 0 || Desc->z != 0))) {
+  // 1, 2 or 4 channels of one size: 8, 16 or 32 bits.
+  const int Bits = Desc->x;
+  bool OneChannel = !Desc->y && !Desc->z && !Desc->w;
+  bool TwoChannels = Desc->y == Bits && !Desc->z && !Desc->w;
+  bool FourChannels = Desc->y == Bits && Desc->z == Bits && Desc->w == Bits;
+  if ((Bits != 8 && Bits != 16 && Bits != 32) ||
+      !(OneChannel || TwoChannels || FourChannels))
     CHIPERR_LOG_AND_THROW("Invalid channel layout", hipErrorInvalidValue);
-  }*/
 
-  // Arrays with channels of different size are not allowed. - commented as
-  // other tests fail due to this check
-  /*if(Desc->x != Desc->y || Desc->x != Desc->z || Desc->x != Desc->w){
-    CHIPERR_LOG_AND_THROW("Arrays with channels of different size are not
-  allowed", hipErrorInvalidValue);
-  }*/
+  if (Flags & ~(hipArrayLayered | hipArraySurfaceLoadStore | hipArrayCubemap |
+                hipArrayTextureGather))
+    CHIPERR_LOG_AND_THROW("Invalid array flags", hipErrorInvalidValue);
 
   auto Width = Extent.width;
   auto Height = Extent.height;
@@ -4829,6 +4823,23 @@ hipError_t hipMalloc3DArray(hipArray **Array,
 
   if (Depth > 0 && (Flags == hipArrayTextureGather))
     RETURN(hipErrorInvalidValue); */
+
+  // The backends do not report layered or cubemap limits.
+  const auto Prop = Backend->getActiveDevice()->getDeviceProps();
+  if (Prop.maxTexture1D && !(Flags & (hipArrayLayered | hipArrayCubemap))) {
+    const int *Max = Depth ? Prop.maxTexture3D : Prop.maxTexture2D;
+    size_t MaxWidth = Depth || Height ? Max[0] : Prop.maxTexture1D;
+    if (Width > MaxWidth || Height > static_cast<size_t>(Max[1]) ||
+        (Depth && Depth > static_cast<size_t>(Max[2])))
+      CHIPERR_LOG_AND_THROW("Array extent too large", hipErrorInvalidValue);
+  }
+
+  size_t AllocSize = getChannelByteSize(*Desc);
+  if (__builtin_mul_overflow(AllocSize, Width, &AllocSize) ||
+      __builtin_mul_overflow(AllocSize, std::max<size_t>(Height, 1),
+                             &AllocSize) ||
+      __builtin_mul_overflow(AllocSize, std::max<size_t>(Depth, 1), &AllocSize))
+    CHIPERR_LOG_AND_THROW("Array size overflows", hipErrorInvalidValue);
 
   *Array = new hipArray;
   ERROR_IF((*Array == nullptr), hipErrorOutOfMemory);
@@ -4873,9 +4884,6 @@ hipError_t hipMalloc3DArray(hipArray **Array,
   (*Array)->isDrv = false;
   (*Array)->textureType = TexType;
   void **Ptr = &Array[0]->data;
-
-  size_t AllocSize = Width * std::max<size_t>(Height, 1) *
-                     std::max<size_t>(Depth, 1) * getChannelByteSize(*Desc);
 
   void *RetVal = Backend->getActiveContext()->allocate(
       AllocSize, hipMemoryType::hipMemoryTypeDevice);
