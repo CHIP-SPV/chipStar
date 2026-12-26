@@ -92,7 +92,7 @@ CHIPGraph::CHIPGraph(const CHIPGraph &OriginalGraph) {
 }
 
 CHIPGraphNodeKernel::CHIPGraphNodeKernel(const CHIPGraphNodeKernel &Other)
-    : CHIPGraphNode(Other) {
+    : CHIPGraphNode(Other), Attrs(Other.Attrs) {
   // Other.Params_.kernelParams points into Other's own argument buffer.
   // Going through setParams() gives the copy its own argument bytes, exec
   // item and kernel handle, so it does not depend on Other staying alive.

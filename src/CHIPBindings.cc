@@ -254,12 +254,19 @@ hipError_t hipGraphDebugDotPrint(hipGraph_t graph, const char *path,
   CHIP_CATCH
 }
 
+static CHIPGraphNodeKernel *asKernelNode(hipGraphNode_t hNode) {
+  if (!hNode || NODE(hNode)->getType() != hipGraphNodeTypeKernel)
+    CHIPERR_LOG_AND_THROW("Not a kernel node", hipErrorInvalidValue);
+  return static_cast<CHIPGraphNodeKernel *>(NODE(hNode));
+}
+
 hipError_t hipGraphKernelNodeCopyAttributes(hipGraphNode_t hSrc,
                                             hipGraphNode_t hDst) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  asKernelNode(hDst)->Attrs = asKernelNode(hSrc)->Attrs;
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -269,7 +276,22 @@ hipError_t hipGraphKernelNodeGetAttribute(hipGraphNode_t hNode,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  NULLCHECK(value);
+  const auto &Attrs = asKernelNode(hNode)->Attrs;
+  switch (attr) {
+  case hipKernelNodeAttributeAccessPolicyWindow:
+    value->accessPolicyWindow = Attrs.AccessPolicyWindow;
+    break;
+  case hipKernelNodeAttributeCooperative:
+    value->cooperative = Attrs.Cooperative;
+    break;
+  case hipKernelNodeAttributePriority:
+    value->priority = Attrs.Priority;
+    break;
+  default:
+    RETURN(hipErrorInvalidValue);
+  }
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -279,7 +301,30 @@ hipError_t hipGraphKernelNodeSetAttribute(hipGraphNode_t hNode,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  NULLCHECK(value);
+  auto &Attrs = asKernelNode(hNode)->Attrs;
+  switch (attr) {
+  case hipKernelNodeAttributeAccessPolicyWindow: {
+    const auto &W = value->accessPolicyWindow;
+    const size_t MaxBytes = Backend->getActiveDevice()->getAttr(
+        hipDeviceAttributeAccessPolicyMaxWindowSize);
+    if (W.num_bytes > MaxBytes || !(W.hitRatio >= 0 && W.hitRatio <= 1) ||
+        (W.missProp != hipAccessPropertyNormal &&
+         W.missProp != hipAccessPropertyStreaming))
+      RETURN(hipErrorInvalidValue);
+    Attrs.AccessPolicyWindow = W;
+    break;
+  }
+  case hipKernelNodeAttributeCooperative:
+    Attrs.Cooperative = value->cooperative;
+    break;
+  case hipKernelNodeAttributePriority:
+    Attrs.Priority = value->priority;
+    break;
+  default:
+    RETURN(hipErrorInvalidValue);
+  }
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
