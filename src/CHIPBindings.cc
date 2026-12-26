@@ -3011,7 +3011,7 @@ hipMemcpy2DAsyncInternal(void *Dst, size_t DPitch, const void *Src,
       /* hipArray_t dstArray */ nullptr,
       /* struct hipPos dstPos */ make_hipPos(1, 1, 1),
       /* struct hipPitchedPtr dstPtr */
-      make_hipPitchedPtr(Dst, SPitch, Width, Height),
+      make_hipPitchedPtr(Dst, DPitch, Width, Height),
       /* struct hipExtent extent */ make_hipExtent(Width, Height, 1),
       /* enum hipMemcpyKind kind */ Kind};
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
