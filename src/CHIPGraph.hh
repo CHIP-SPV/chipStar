@@ -632,6 +632,11 @@ public:
                                                 size_t Size);
   /// Returns nullptr if Ptr is not a graph allocation.
   static std::shared_ptr<CHIPGraphMem> find(void *Ptr);
+  /// Bytes of graph memory on a device; every reserved byte is also used.
+  struct Usage {
+    size_t Current, UsedHigh, ReservedHigh;
+  };
+  static Usage &usage(chipstar::Device *Dev);
   void *getPtr() const { return Ptr_; }
   bool isLive() const { return Live_ != nullptr; }
   void beginLifetime() { Live_ = shared_from_this(); }

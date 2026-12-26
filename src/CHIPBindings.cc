@@ -140,7 +140,26 @@ hipError_t hipDeviceGetGraphMemAttribute(int device,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  ERROR_CHECK_DEVNUM(device);
+  if (!value)
+    RETURN(hipErrorInvalidValue);
+  auto &Use = CHIPGraphMem::usage(Backend->getDevices()[device]);
+  auto *Out = static_cast<size_t *>(value);
+  switch (attr) {
+  case hipGraphMemAttrUsedMemCurrent:
+  case hipGraphMemAttrReservedMemCurrent:
+    *Out = Use.Current;
+    break;
+  case hipGraphMemAttrUsedMemHigh:
+    *Out = Use.UsedHigh;
+    break;
+  case hipGraphMemAttrReservedMemHigh:
+    *Out = Use.ReservedHigh;
+    break;
+  default:
+    RETURN(hipErrorInvalidValue);
+  }
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -148,7 +167,9 @@ hipError_t hipDeviceGraphMemTrim(int device) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  ERROR_CHECK_DEVNUM(device);
+  // Nothing is cached: graph memory is freed once no graph holds it.
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -158,7 +179,16 @@ hipError_t hipDeviceSetGraphMemAttribute(int device,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  ERROR_CHECK_DEVNUM(device);
+  // Only the high watermarks can be set, and only to reset them.
+  if (!value || *static_cast<size_t *>(value) != 0 ||
+      (attr != hipGraphMemAttrUsedMemHigh &&
+       attr != hipGraphMemAttrReservedMemHigh))
+    RETURN(hipErrorInvalidValue);
+  auto &Use = CHIPGraphMem::usage(Backend->getDevices()[device]);
+  (attr == hipGraphMemAttrUsedMemHigh ? Use.UsedHigh : Use.ReservedHigh) =
+      Use.Current;
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 

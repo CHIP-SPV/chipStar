@@ -372,12 +372,18 @@ struct OnDevice {
   ~OnDevice() { Backend->setActiveDevice(Prev); }
 };
 
+CHIPGraphMem::Usage &CHIPGraphMem::usage(chipstar::Device *Dev) {
+  static auto &Usages = *new std::map<chipstar::Device *, Usage>();
+  return Usages[Dev];
+}
+
 CHIPGraphMem::CHIPGraphMem(void *Ptr, size_t Size, chipstar::Device *Dev)
     : Ptr_(Ptr), Size_(Size), Dev_(Dev) {}
 
 CHIPGraphMem::~CHIPGraphMem() {
   OnDevice Switch(Dev_);
   GraphMems.erase(Ptr_);
+  usage(Dev_).Current -= Size_;
   Dev_->getContext()->free(Ptr_);
 }
 
@@ -389,6 +395,10 @@ std::shared_ptr<CHIPGraphMem> CHIPGraphMem::allocate(chipstar::Device *Dev,
     return nullptr;
   std::shared_ptr<CHIPGraphMem> Mem(new CHIPGraphMem(Ptr, Size, Dev));
   GraphMems[Ptr] = Mem;
+  auto &Use = usage(Dev);
+  Use.Current += Size;
+  Use.UsedHigh = std::max(Use.UsedHigh, Use.Current);
+  Use.ReservedHigh = std::max(Use.ReservedHigh, Use.Current);
   return Mem;
 }
 
