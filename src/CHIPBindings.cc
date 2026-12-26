@@ -324,6 +324,41 @@ static CHIPGraphNode *findEnableableExecNode(hipGraphExec_t hGraphExec,
   return ExecNode;
 }
 
+/// Validate a graph symbol memcpy node; Ptr is the side that is not Symbol.
+static void checkSymbolNodeArgs(const void *Symbol, const void *Ptr,
+                                size_t Size, size_t Offset, hipMemcpyKind Kind,
+                                hipMemcpyKind HostKind) {
+  if (!Symbol)
+    CHIPERR_LOG_AND_THROW("Invalid symbol", hipErrorInvalidSymbol);
+  if (!Ptr || !Size)
+    CHIPERR_LOG_AND_THROW("Null pointer or zero size", hipErrorInvalidValue);
+  if (Kind != HostKind && Kind != hipMemcpyDeviceToDevice &&
+      Kind != hipMemcpyDefault)
+    CHIPERR_LOG_AND_THROW("Invalid memcpy direction",
+                          hipErrorInvalidMemcpyDirection);
+
+  // The registered size; asking the device would build the module.
+  const SPVModule *Mod = getSPVRegister().getSource(HostPtr(Symbol));
+  const SPVVariable *Var = nullptr;
+  if (Mod)
+    for (const auto &V : Mod->Variables)
+      if (V.Ptr == Symbol)
+        Var = &V;
+  if (!Var)
+    CHIPERR_LOG_AND_THROW("Invalid symbol", hipErrorInvalidSymbol);
+  if (Offset > Var->Size || Size > Var->Size - Offset)
+    CHIPERR_LOG_AND_THROW("Copy has out-of-bounds accesses",
+                          hipErrorInvalidValue);
+
+  // DeviceToDevice needs an allocation, not plain host memory or a symbol.
+  if (Kind == hipMemcpyDeviceToDevice) {
+    for (auto *Dev : Backend->getDevices())
+      if (Dev->AllocTracker->getAllocInfo(Ptr))
+        return;
+    CHIPERR_LOG_AND_THROW("Not a device allocation", hipErrorInvalidValue);
+  }
+}
+
 /// Resolve hNode to its copy of type Type in hGraphExec for the
 /// hipGraphExec*NodeSetParams family. Those update the instantiated graph
 /// only, so the copy is what they must touch; the original node is left as it
@@ -2035,6 +2070,7 @@ hipError_t hipGraphAddMemcpyNodeFromSymbol(hipGraphNode_t *pGraphNode,
   CHIPInitialize();
   if (!validDependencies(graph, pDependencies, numDependencies))
     RETURN(hipErrorInvalidValue);
+  checkSymbolNodeArgs(symbol, dst, count, offset, kind, hipMemcpyDeviceToHost);
   CHIPGraphNodeMemcpyFromSymbol *Node =
       new CHIPGraphNodeMemcpyFromSymbol(dst, symbol, count, offset, kind);
   *pGraphNode = Node;
@@ -2052,6 +2088,8 @@ hipError_t hipGraphMemcpyNodeSetParamsFromSymbol(hipGraphNode_t node, void *dst,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  NULLCHECK(node);
+  checkSymbolNodeArgs(symbol, dst, count, offset, kind, hipMemcpyDeviceToHost);
   static_cast<CHIPGraphNodeMemcpyFromSymbol *>(node)->setParams(
       dst, symbol, count, offset, kind);
   RETURN(hipSuccess);
@@ -2064,9 +2102,12 @@ hipError_t hipGraphExecMemcpyNodeSetParamsFromSymbol(
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  static_cast<CHIPGraphNodeMemcpyFromSymbol *>(
-      findExecNode(hGraphExec, node, hipGraphNodeTypeMemcpyFromSymbol))
-      ->setParams(dst, symbol, count, offset, kind);
+  auto *Node = static_cast<CHIPGraphNodeMemcpyFromSymbol *>(
+      findExecNode(hGraphExec, node, hipGraphNodeTypeMemcpyFromSymbol));
+  if (kind != Node->getKind())
+    RETURN(hipErrorInvalidValue);
+  checkSymbolNodeArgs(symbol, dst, count, offset, kind, hipMemcpyDeviceToHost);
+  Node->setParams(dst, symbol, count, offset, kind);
   RETURN(hipSuccess);
   CHIP_CATCH
 }
@@ -2083,6 +2124,7 @@ hipError_t hipGraphAddMemcpyNodeToSymbol(hipGraphNode_t *pGraphNode,
   CHIPInitialize();
   if (!validDependencies(graph, pDependencies, numDependencies))
     RETURN(hipErrorInvalidValue);
+  checkSymbolNodeArgs(symbol, src, count, offset, kind, hipMemcpyHostToDevice);
   CHIPGraphNodeMemcpyToSymbol *Node = new CHIPGraphNodeMemcpyToSymbol(
       const_cast<void *>(src), symbol, count, offset, kind);
   *pGraphNode = Node;
@@ -2101,6 +2143,8 @@ hipError_t hipGraphMemcpyNodeSetParamsToSymbol(hipGraphNode_t node,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  NULLCHECK(node);
+  checkSymbolNodeArgs(symbol, src, count, offset, kind, hipMemcpyHostToDevice);
   static_cast<CHIPGraphNodeMemcpyToSymbol *>(node)->setParams(
       const_cast<void *>(src), symbol, count, offset, kind);
   RETURN(hipSuccess);
@@ -2113,9 +2157,12 @@ hipError_t hipGraphExecMemcpyNodeSetParamsToSymbol(
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  static_cast<CHIPGraphNodeMemcpyToSymbol *>(
-      findExecNode(hGraphExec, node, hipGraphNodeTypeMemcpyToSymbol))
-      ->setParams(const_cast<void *>(src), symbol, count, offset, kind);
+  auto *Node = static_cast<CHIPGraphNodeMemcpyToSymbol *>(
+      findExecNode(hGraphExec, node, hipGraphNodeTypeMemcpyToSymbol));
+  if (kind != Node->getKind())
+    RETURN(hipErrorInvalidValue);
+  checkSymbolNodeArgs(symbol, src, count, offset, kind, hipMemcpyHostToDevice);
+  Node->setParams(const_cast<void *>(src), symbol, count, offset, kind);
   RETURN(hipSuccess);
   CHIP_CATCH
 }

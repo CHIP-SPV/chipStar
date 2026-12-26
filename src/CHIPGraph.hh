@@ -568,6 +568,8 @@ public:
     Kind_ = Kind;
   }
 
+  hipMemcpyKind getKind() const { return Kind_; }
+
   virtual CHIPGraphNode *clone() const override {
     auto NewNode = new CHIPGraphNodeMemcpyFromSymbol(*this);
     return NewNode;
@@ -597,6 +599,8 @@ public:
   virtual ~CHIPGraphNodeMemcpyToSymbol() override {}
 
   virtual void execute(chipstar::Queue *Queue) const override;
+
+  hipMemcpyKind getKind() const { return Kind_; }
 
   virtual CHIPGraphNode *clone() const override {
     auto NewNode = new CHIPGraphNodeMemcpyToSymbol(*this);
