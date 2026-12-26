@@ -3258,6 +3258,28 @@ public:
   }
 };
 
+// Gives a void function one exit block: its returns and its unreachables, which
+// are undefined behaviour to reach, branch to it.
+class HipVulkanSingleExitPass
+    : public HipRequiredPassInfoMixin<HipVulkanSingleExitPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    SmallVector<Instruction *, 4> Exits;
+    for (BasicBlock &BB : F)
+      if (isa<ReturnInst, UnreachableInst>(BB.getTerminator()))
+        Exits.push_back(BB.getTerminator());
+    if (Exits.size() < 2 || !F.getReturnType()->isVoidTy())
+      return PreservedAnalyses::all();
+    BasicBlock *Exit = BasicBlock::Create(F.getContext(), "exit", &F);
+    ReturnInst::Create(F.getContext(), Exit);
+    for (Instruction *I : Exits) {
+      IRBuilder<>(I).CreateBr(Exit);
+      I->eraseFromParent();
+    }
+    return PreservedAnalyses::none();
+  }
+};
+
 // A pointer known to be global is not local and vice versa: to_local and
 // to_global of it, casts between the two address spaces, are null. Folds the
 // branches on them, whose other side Vulkan could not express.
@@ -5619,6 +5641,10 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   // their selection header does not dominate. Remove when
   // CanaryVulkanStructurizerMergeDominance fires.
   MPM.addPass(createModuleToFunctionPassAdaptor(LowerSwitchPass()));
+  // WORKAROUND(CHIP-SPV/chipStar#1738, no upstream report): the structurizer
+  // breaks dominance too when branches share two exit blocks. Remove when
+  // CanaryVulkanStructurizerTwoReturns fires.
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSingleExitPass()));
   // StructurizeCFG miscompiles a loop with several exits (mr-hip); give each
   // loop one exit first, as AMDGPU does.
   MPM.addPass(createModuleToFunctionPassAdaptor(FixIrreduciblePass()));
