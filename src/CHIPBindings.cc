@@ -216,7 +216,26 @@ hipError_t hipGraphAddMemAllocNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
     RETURN(hipErrorInvalidValue);
   if (!graph)
     RETURN(hipErrorInvalidValue);
-  UNIMPLEMENTED(hipErrorNotSupported);
+  if (!pNodeParams || !validDependencies(graph, pDependencies, numDependencies))
+    RETURN(hipErrorInvalidValue);
+  const auto &Props = pNodeParams->poolProps;
+  if (!pNodeParams->bytesize || Props.allocType != hipMemAllocationTypePinned ||
+      Props.location.type != hipMemLocationTypeDevice ||
+      Props.location.id < 0 ||
+      (size_t)Props.location.id >= Backend->getNumDevices())
+    RETURN(hipErrorInvalidValue);
+  // The address has to be usable as soon as the node exists.
+  auto Mem = CHIPGraphMem::allocate(Backend->getDevices()[Props.location.id],
+                                    pNodeParams->bytesize);
+  if (!Mem)
+    RETURN(hipErrorOutOfMemory);
+  pNodeParams->dptr = Mem->getPtr();
+  auto *Node = new CHIPGraphNodeMemAlloc(*pNodeParams, Mem);
+  Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
+  GRAPH(graph)->addNode(Node);
+  Node->Msg += "MemAlloc";
+  *pGraphNode = Node;
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -230,7 +249,15 @@ hipError_t hipGraphAddMemFreeNode(hipGraphNode_t *pGraphNode, hipGraph_t graph,
     RETURN(hipErrorInvalidValue);
   if (!graph)
     RETURN(hipErrorInvalidValue);
-  UNIMPLEMENTED(hipErrorNotSupported);
+  if (!validDependencies(graph, pDependencies, numDependencies) ||
+      !CHIPGraphMem::find(dptr))
+    RETURN(hipErrorInvalidValue);
+  auto *Node = new CHIPGraphNodeMemFree(dptr);
+  Node->addDependencies(DECONST_NODES(pDependencies), numDependencies);
+  GRAPH(graph)->addNode(Node);
+  Node->Msg += "MemFree";
+  *pGraphNode = Node;
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -284,7 +311,11 @@ hipError_t hipGraphMemAllocNodeGetParams(hipGraphNode_t node,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  if (!node || !pNodeParams ||
+      NODE(node)->getType() != hipGraphNodeTypeMemAlloc)
+    RETURN(hipErrorInvalidValue);
+  *pNodeParams = static_cast<CHIPGraphNodeMemAlloc *>(node)->getParams();
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -292,7 +323,11 @@ hipError_t hipGraphMemFreeNodeGetParams(hipGraphNode_t node, void *dptr) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  if (!node || !dptr || NODE(node)->getType() != hipGraphNodeTypeMemFree)
+    RETURN(hipErrorInvalidValue);
+  *static_cast<void **>(dptr) =
+      static_cast<CHIPGraphNodeMemFree *>(node)->getPtr();
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -1267,7 +1302,7 @@ hipError_t hipGraphDestroy(hipGraph_t graph) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  delete graph;
+  delete GRAPH(graph);
   RETURN(hipSuccess);
   CHIP_CATCH
 }
@@ -1467,6 +1502,10 @@ hipError_t hipGraphDestroyNode(hipGraphNode_t node) {
   if (!node)
     RETURN(hipErrorInvalidValue);
 
+  if (NODE(node)->getType() == hipGraphNodeTypeMemAlloc ||
+      NODE(node)->getType() == hipGraphNodeTypeMemFree)
+    RETURN(hipErrorNotSupported);
+
   if (auto *G = NODE(node)->getGraph())
     G->removeNode(NODE(node));
 
@@ -1524,6 +1563,9 @@ hipError_t hipGraphClone(hipGraph_t *pGraphClone, hipGraph_t originalGraph) {
   if (!pGraphClone)
     RETURN(hipErrorInvalidValue);
 
+  if (GRAPH(originalGraph)->hasMemNodes())
+    RETURN(hipErrorNotSupported);
+
   CHIPGraph *CloneGraph = new CHIPGraph(*GRAPH(originalGraph));
   *pGraphClone = CloneGraph;
   RETURN(hipSuccess);
@@ -1561,6 +1603,9 @@ hipError_t hipGraphInstantiate(hipGraphExec_t *pGraphExec, hipGraph_t graph,
   if (!graph)
     RETURN(hipErrorInvalidValue);
 
+  if (GRAPH(graph)->hasMemNodes() && !GRAPH(graph)->ExecToken.expired())
+    RETURN(hipErrorNotSupported);
+
   CHIPGraphExec *GraphExec = new CHIPGraphExec(GRAPH(graph));
   // Build the schedule now so that a graph no launch could ever schedule is
   // rejected here instead of at hipGraphLaunch.
@@ -1570,6 +1615,7 @@ hipError_t hipGraphInstantiate(hipGraphExec_t *pGraphExec, hipGraph_t graph,
     delete GraphExec;
     throw;
   }
+  GRAPH(graph)->ExecToken = GraphExec->Token;
   *pGraphExec = GraphExec;
 
   RETURN(hipSuccess);
@@ -1615,7 +1661,7 @@ hipError_t hipGraphExecDestroy(hipGraphExec_t graphExec) {
   CHIPInitialize();
   if (!graphExec)
     RETURN(hipErrorInvalidValue);
-  delete graphExec;
+  delete EXEC(graphExec);
   RETURN(hipSuccess);
   CHIP_CATCH
 }
@@ -2316,6 +2362,8 @@ hipError_t hipGraphAddChildGraphNode(hipGraphNode_t *pGraphNode,
 
   if (!validDependencies(graph, pDependencies, numDependencies))
     RETURN(hipErrorInvalidValue);
+  if (GRAPH(childGraph)->hasMemNodes())
+    RETURN(hipErrorNotSupported);
   CHIPGraphNodeGraph *Node = new CHIPGraphNodeGraph(GRAPH(childGraph));
 
   if (!Node)
@@ -4390,6 +4438,9 @@ static inline hipError_t hipFreeInternal(void *Ptr) {
 
   if (!Ptr)
     return hipSuccess;
+  // A graph allocation keeps its address for the next launch of its graph.
+  if (auto Mem = CHIPGraphMem::find(Ptr))
+    return Mem->endLifetime() ? hipSuccess : hipErrorInvalidValue;
   return Backend->getActiveContext()->free(Ptr);
 }
 
