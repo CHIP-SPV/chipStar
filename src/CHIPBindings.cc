@@ -3719,6 +3719,42 @@ const char *hipGetErrorNameInternal(hipError_t HipError) {
     return "hipErrorHostMemoryAlreadyRegistered";
   case hipErrorHostMemoryNotRegistered:
     return "hipErrorHostMemoryNotRegistered";
+  case hipErrorIllegalState:
+    return "hipErrorIllegalState";
+  case hipErrorContextIsDestroyed:
+    return "hipErrorContextIsDestroyed";
+  case hipErrorAssert:
+    return "hipErrorAssert";
+  case hipErrorCooperativeLaunchTooLarge:
+    return "hipErrorCooperativeLaunchTooLarge";
+  case hipErrorInvalidPitchValue:
+    return "hipErrorInvalidPitchValue";
+  case hipErrorInsufficientDriver:
+    return "hipErrorInsufficientDriver";
+  case hipErrorStreamCaptureUnsupported:
+    return "hipErrorStreamCaptureUnsupported";
+  case hipErrorStreamCaptureInvalidated:
+    return "hipErrorStreamCaptureInvalidated";
+  case hipErrorStreamCaptureMerge:
+    return "hipErrorStreamCaptureMerge";
+  case hipErrorStreamCaptureUnmatched:
+    return "hipErrorStreamCaptureUnmatched";
+  case hipErrorStreamCaptureUnjoined:
+    return "hipErrorStreamCaptureUnjoined";
+  case hipErrorStreamCaptureIsolation:
+    return "hipErrorStreamCaptureIsolation";
+  case hipErrorStreamCaptureImplicit:
+    return "hipErrorStreamCaptureImplicit";
+  case hipErrorCapturedEvent:
+    return "hipErrorCapturedEvent";
+  case hipErrorStreamCaptureWrongThread:
+    return "hipErrorStreamCaptureWrongThread";
+  case hipErrorGraphExecUpdateFailure:
+    return "hipErrorGraphExecUpdateFailure";
+  case hipErrorInvalidChannelDescriptor:
+    return "hipErrorInvalidChannelDescriptor";
+  case hipErrorInvalidTexture:
+    return "hipErrorInvalidTexture";
   case hipErrorTbd:
     return "hipErrorTbd";
   default:
