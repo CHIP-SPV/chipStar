@@ -5876,19 +5876,27 @@ hipError_t hipMemcpyFromArray(void *Dst, hipArray_const_t SrcArray,
   CHIP_CATCH
 }
 
+// Like the AMD runtime, a linear array copy must stay within one row.
+static void checkArrayRowRange(const hipArray *Array, size_t Offset,
+                               size_t Count) {
+  auto Info =
+      Backend->getActiveDevice()->AllocTracker->getAllocInfo(Array->data);
+  if (!Info)
+    CHIPERR_LOG_AND_THROW("Array not allocated on device",
+                          hipErrorInvalidValue);
+  size_t RowSize = Info->Size / std::max<size_t>(Array->height, 1);
+  if (Offset > RowSize || Count > RowSize - Offset)
+    CHIPERR_LOG_AND_THROW("Copy outside of the array row",
+                          hipErrorInvalidValue);
+}
+
 hipError_t hipMemcpyAtoH(void *Dst, hipArray *SrcArray, size_t SrcOffset,
                          size_t Count) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
   NULLCHECK(Dst, SrcArray);
-  if (SrcOffset > Count)
-    CHIPERR_LOG_AND_THROW("Offset larger than count", hipErrorTbd);
-
-  auto Info =
-      Backend->getActiveDevice()->AllocTracker->getAllocInfo(SrcArray->data);
-  if (Info->Size < Count)
-    CHIPERR_LOG_AND_THROW("MemCopy larger than allocated size", hipErrorTbd);
+  checkArrayRowRange(SrcArray, SrcOffset, Count);
 
   RETURN(hipMemcpyInternal((char *)Dst, (char *)SrcArray->data + SrcOffset,
                            Count, hipMemcpyDeviceToHost));
@@ -5903,16 +5911,7 @@ hipError_t hipMemcpyHtoA(hipArray *DstArray, size_t DstOffset,
   CHIPInitialize();
   NULLCHECK(SrcHost, DstArray);
 
-  auto AllocTracker = Backend->getActiveDevice()->AllocTracker;
-  auto AllocInfo = AllocTracker->getAllocInfo(DstArray->data);
-  if (!AllocInfo)
-    CHIPERR_LOG_AND_THROW("Destination device pointer not allocated on device",
-                          hipErrorTbd);
-  if (DstOffset > AllocInfo->Size)
-    CHIPERR_LOG_AND_THROW("Offset greater than allocation size", hipErrorTbd);
-  if (Count > AllocInfo->Size)
-    CHIPERR_LOG_AND_THROW("Copy size greater than allocation size",
-                          hipErrorTbd);
+  checkArrayRowRange(DstArray, DstOffset, Count);
 
   RETURN(hipMemcpyInternal((char *)DstArray->data + DstOffset, SrcHost, Count,
                            hipMemcpyHostToDevice));
