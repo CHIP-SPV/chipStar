@@ -4325,6 +4325,7 @@ static inline hipError_t hipHostMallocInternal(void **Ptr, size_t Size,
   }
 
   auto *ActiveDev = Backend->getActiveDevice();
+  unsigned int RequestedFlags = Flags;
   if (ActiveDev->hasUnifiedVirtualAddressing()) {
     // UVA implies hipHostMallocMapped and hipHostMallocPortable.
     // [https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__UNIFIED.html]
@@ -4336,6 +4337,7 @@ static inline hipError_t hipHostMallocInternal(void **Ptr, size_t Size,
   void *RetVal = ActiveDev->getContext()->allocate(
       Size, 0x1000, hipMemoryType::hipMemoryTypeHost, FlagsParsed);
   ERROR_IF((!RetVal), hipErrorMemoryAllocation);
+  ActiveDev->AllocTracker->getAllocInfo(RetVal)->RequestedFlags = RequestedFlags;
 
   int PageLockSuccess = mlock(RetVal, Size);
   if (PageLockSuccess != 0) {
@@ -4664,10 +4666,11 @@ hipError_t hipHostGetFlags(unsigned int *FlagsPtr, void *HostPtr) {
   if (!AllocInfo)
     RETURN(hipErrorInvalidValue);
 
-  if (!AllocInfo->IsHostRegistered)
+  if (AllocInfo->MemoryType != hipMemoryTypeHost &&
+      !AllocInfo->IsHostRegistered)
     RETURN(hipErrorInvalidValue);
 
-  *FlagsPtr = AllocInfo->Flags.getRaw();
+  *FlagsPtr = AllocInfo->RequestedFlags;
 
   RETURN(hipSuccess);
   CHIP_CATCH

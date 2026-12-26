@@ -488,6 +488,7 @@ struct AllocationInfo {
   enum hipMemoryType MemoryType;
   bool RequiresMapUnmap = false;
   bool IsHostRegistered = false; ///< True if registered via hipHostRegister().
+  unsigned int RequestedFlags = 0; ///< hipHostMalloc flags as the caller passed them.
 
   // Managed memory attributes
   int LastPrefetchLocation = -2; ///< Device ID where memory was last prefetched, -2 if never prefetched
