@@ -6367,6 +6367,7 @@ hipError_t hipFuncGetAttributes(hipFuncAttributes *Attr,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
+  NULLCHECK(Attr);
 
   chipstar::Device *Dev = Backend->getActiveDevice();
   chipstar::Kernel *Kernel = Dev->findKernel(HostPtr(HostFunction));
