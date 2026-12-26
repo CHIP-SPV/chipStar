@@ -3067,6 +3067,9 @@ void CHIPDeviceVulkan::populateDevicePropertiesImpl() {
   HipDeviceProps_.major = 2;
   HipDeviceProps_.minor = 0;
   HipDeviceProps_.computeMode = hipComputeModeDefault;
+  static_assert(sizeof(HipDeviceProps_.uuid.bytes) == VK_UUID_SIZE);
+  std::memcpy(HipDeviceProps_.uuid.bytes, IpcUUID_, VK_UUID_SIZE);
+
   HipDeviceProps_.arch = {};
   HipDeviceProps_.arch.hasGlobalInt32Atomics = 1;
   HipDeviceProps_.arch.hasSharedInt32Atomics = 1;

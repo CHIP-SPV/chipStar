@@ -623,7 +623,15 @@ hipError_t hipDeviceGetUuid(hipUUID *uuid, hipDevice_t device) {
   if (device < 0 || device >= Backend->getNumDevices())
     RETURN(hipErrorInvalidDevice);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  hipDeviceProp_t Props;
+  Backend->getDevices()[device]->copyDeviceProperties(&Props);
+  // All zero means the backend has no UUID for this device.
+  if (std::all_of(std::begin(Props.uuid.bytes), std::end(Props.uuid.bytes),
+                  [](char B) { return B == 0; }))
+    RETURN(hipErrorNotSupported);
+
+  *uuid = Props.uuid;
+  RETURN(hipSuccess);
 
   CHIP_CATCH
 }
