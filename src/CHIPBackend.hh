@@ -2422,6 +2422,8 @@ public:
   /// Add Nodes to the current capture dependencies (a join from an event
   /// recorded by another stream of the capture).
   void addCaptureDependencies(const std::vector<CHIPGraphNode *> &Nodes);
+  /// Empty the dependency set; the removed nodes no longer need to be joined.
+  void removeCaptureDependencies();
   unsigned long long getCaptureID() const { return CaptureID_; }
   const std::vector<CHIPGraphNode *> &getCaptureDependencies() const {
     return CaptureDeps_;

@@ -73,6 +73,8 @@ protected:
 
 public:
   std::string Msg; // TODO Graphs cleanup
+  /// Recorded by stream capture, so EndCapture requires it to be joined.
+  bool MustJoin = false;
   CHIPGraphNode(const CHIPGraphNode &Other)
       : Type_(Other.Type_), Enabled_(Other.Enabled_),
         Dependendants_(Other.Dependendants_),

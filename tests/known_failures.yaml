@@ -342,7 +342,6 @@ ANY:
     Unit_hipStreamIsCapturing_Positive_Thread_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipStreamIsCapturing_hipStreamPerThread_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipStreamSetCaptureDependencies_Positive_Functional_GraphsTest2: 'All HIP graph API and stream capture tests'
-    Unit_hipStreamUpdateCaptureDependencies_Negative_Parameters_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipStreamUpdateCaptureDependencies_Positive_Parameters_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipThreadExchangeStreamCaptureMode_Positive_Functional_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipUserObj_Negative_Test_GraphsTest2: 'All HIP graph API and stream capture tests'
