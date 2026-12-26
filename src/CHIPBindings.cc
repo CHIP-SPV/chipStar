@@ -672,10 +672,19 @@ static chipstar::AllocationInfo *findAllocInfo(const void *Ptr) {
 /// Live array handles, which are not device memory. Guarded by ApiMtx.
 static std::unordered_set<const void *> LiveArrays;
 
-static hipError_t getPointerAttribute(void *Data,
-                                      hipPointer_attribute Attribute,
-                                      const chipstar::AllocationInfo &Info,
-                                      const void *Ptr) {
+static hipError_t hostGetDevicePointer(void **DevPtr, void *HostPtr);
+
+static hipError_t
+getPointerAttribute(void *Data, hipPointer_attribute Attribute, void *Ptr) {
+  if (Attribute == HIP_POINTER_ATTRIBUTE_MEMORY_TYPE && LiveArrays.count(Ptr)) {
+    *static_cast<unsigned *>(Data) = hipMemoryTypeArray;
+    return hipSuccess;
+  }
+
+  const auto *AllocInfo = findAllocInfo(Ptr);
+  if (!AllocInfo)
+    return hipErrorInvalidValue;
+  const auto &Info = *AllocInfo;
   const char *CharPtr = static_cast<const char *>(Ptr);
   char *HostBase = static_cast<char *>(Info.HostPtr);
   char *DevBase = static_cast<char *>(Info.DevPtr);
@@ -691,6 +700,9 @@ static hipError_t getPointerAttribute(void *Data,
         Info.IsHostRegistered ? hipMemoryTypeHost : Info.MemoryType;
     break;
   case HIP_POINTER_ATTRIBUTE_DEVICE_POINTER:
+    // Registered memory gets its device side on the first query.
+    if (Info.IsHostRegistered)
+      return hostGetDevicePointer(static_cast<void **>(Data), Ptr);
     if (!DevBase)
       return hipErrorInvalidValue;
     *static_cast<void **>(Data) = DevBase + Offset;
@@ -718,7 +730,7 @@ static hipError_t getPointerAttribute(void *Data,
     *static_cast<unsigned *>(Data) = Info.Size;
     break;
   case HIP_POINTER_ATTRIBUTE_MAPPED:
-    *static_cast<bool *>(Data) = true;
+    *static_cast<bool *>(Data) = DevBase || Info.IsHostRegistered;
     break;
   case HIP_POINTER_ATTRIBUTE_CONTEXT:
   case HIP_POINTER_ATTRIBUTE_P2P_TOKENS:
@@ -751,20 +763,13 @@ hipError_t hipDrvPointerGetAttributes(unsigned int numAttributes,
   if (ptr == 0)
     RETURN(hipErrorInvalidValue);
 
-  auto *AllocInfo = findAllocInfo(ptr);
-  if (!AllocInfo)
-    RETURN(hipErrorInvalidValue);
-
   for (unsigned i = 0; i < numAttributes; i++) {
+    hipError_t Err = getPointerAttribute(data[i], attributes[i], ptr);
     // Unlike the single query, no host pointer is reported as null here.
     if (attributes[i] == HIP_POINTER_ATTRIBUTE_HOST_POINTER &&
-        !AllocInfo->HostPtr) {
+        Err != hipSuccess && findAllocInfo(ptr))
       *static_cast<void **>(data[i]) = nullptr;
-      continue;
-    }
-    hipError_t Err =
-        getPointerAttribute(data[i], attributes[i], *AllocInfo, ptr);
-    if (Err != hipSuccess)
+    else if (Err != hipSuccess)
       RETURN(Err);
   }
   RETURN(hipSuccess);
@@ -917,16 +922,7 @@ hipError_t hipPointerGetAttribute(void *data, hipPointer_attribute attribute,
   if (!ptr)
     RETURN(hipErrorInvalidValue);
 
-  if (attribute == HIP_POINTER_ATTRIBUTE_MEMORY_TYPE && LiveArrays.count(ptr)) {
-    *static_cast<unsigned *>(data) = hipMemoryTypeArray;
-    RETURN(hipSuccess);
-  }
-
-  auto *AllocInfo = findAllocInfo(ptr);
-  if (!AllocInfo)
-    RETURN(hipErrorInvalidValue);
-
-  RETURN(getPointerAttribute(data, attribute, *AllocInfo, ptr));
+  RETURN(getPointerAttribute(data, attribute, ptr));
   CHIP_CATCH
 }
 
@@ -4690,18 +4686,7 @@ hipError_t hipMemAdvise(const void *Ptr, size_t Count, hipMemoryAdvise Advice,
   CHIP_CATCH
 }
 
-hipError_t hipHostGetDevicePointer(void **DevPtr, void *HostPtr,
-                                   unsigned int Flags) {
-  CHIP_TRY
-  LOCK(ApiMtx);
-  CHIPInitialize();
-
-  if (!DevPtr || Flags)
-    RETURN(hipErrorInvalidValue);
-
-  if (!HostPtr)
-    RETURN(hipErrorInvalidValue);
-
+static hipError_t hostGetDevicePointer(void **DevPtr, void *HostPtr) {
   auto *Device = Backend->getActiveDevice();
   auto *AllocInfo = Device->AllocTracker->getAllocInfo(HostPtr);
   if (!AllocInfo)
@@ -4726,23 +4711,40 @@ hipError_t hipHostGetDevicePointer(void **DevPtr, void *HostPtr,
     // First call: erase the deferred placeholder and allocate backing device
     // memory now.
     size_t Size = AllocInfo->Size;
+    unsigned BufferId = AllocInfo->BufferId;
     Device->AllocTracker->eraseRecord(AllocInfo);
 
     void *DevPtr_internal;
     CHIP_TRY
     if (hipMallocInternal(&DevPtr_internal, Size) != hipSuccess)
-      RETURN(hipErrorInvalidValue);
+      return hipErrorInvalidValue;
     CHIP_CATCH_RETURN_CODE(hipErrorInvalidValue)
 
     // Register the base of the host range, not the queried pointer, so that
     // later queries at any offset resolve to this record.
     Device->AllocTracker->registerHostPointer(Base, DevPtr_internal);
+    Device->AllocTracker->getAllocInfo(Base)->BufferId = BufferId;
     *DevPtr = static_cast<char *>(DevPtr_internal) + Offset;
   }
   else {
     *DevPtr = static_cast<char *>(AllocInfo->DevPtr) + Offset;
   }
-  RETURN(hipSuccess);
+  return hipSuccess;
+}
+
+hipError_t hipHostGetDevicePointer(void **DevPtr, void *HostPtr,
+                                   unsigned int Flags) {
+  CHIP_TRY
+  LOCK(ApiMtx);
+  CHIPInitialize();
+
+  if (!DevPtr || Flags)
+    RETURN(hipErrorInvalidValue);
+
+  if (!HostPtr)
+    RETURN(hipErrorInvalidValue);
+
+  RETURN(hostGetDevicePointer(DevPtr, HostPtr));
   CHIP_CATCH
 }
 
