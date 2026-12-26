@@ -293,6 +293,13 @@ private:
   chipstar::ExecItem *ExecItem_ = nullptr;
 
 public:
+  /// Stored for Get/CopyAttributes; no backend acts on these hints.
+  struct Attributes {
+    hipAccessPolicyWindow AccessPolicyWindow;
+    int Cooperative;
+    int Priority;
+  } Attrs{};
+
   CHIPGraphNodeKernel(const CHIPGraphNodeKernel &Other);
 
   CHIPGraphNodeKernel(const hipKernelNodeParams *TheParams);
