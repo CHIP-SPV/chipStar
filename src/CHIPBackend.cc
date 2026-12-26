@@ -34,8 +34,13 @@ thread_local std::unique_ptr<chipstar::Queue, chipstar::Device::ThreadQueueDelet
 // waits for a destructor already running and later ones leak.
 void chipstar::Device::ThreadQueueDeleter::operator()(chipstar::Queue *Q) const {
   ApiCall InFlight;
-  if (!ChipExiting)
-    delete Q;
+  if (ChipExiting)
+    return;
+  if (Q->getCaptureStatus() != hipStreamCaptureStatusNone) {
+    LOCK(ApiMtx); // chipstar::Queue capture state
+    Q->endCapture();
+  }
+  delete Q;
 }
 
 // Trivially destructible, so it stays readable after PerThreadDefaultQueue's TLS
