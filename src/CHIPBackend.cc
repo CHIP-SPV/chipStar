@@ -1661,7 +1661,8 @@ hipError_t chipstar::Context::free(void *Ptr) {
   chipstar::Device *ChipDev = ::Backend->getActiveDevice();
   chipstar::AllocationInfo *AllocInfo =
       ChipDev->AllocTracker->getAllocInfo(Ptr);
-  if (!AllocInfo)
+  // Array handles are tracked for pointer queries but are not freeable memory.
+  if (!AllocInfo || AllocInfo->MemoryType == hipMemoryTypeArray)
     // HIP API doc says we should return hipErrorInvalidDevicePointer but HIP
     // test suite excepts hipErrorInvalidValue. Go with the latter.
     return hipErrorInvalidValue;
