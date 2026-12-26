@@ -122,7 +122,7 @@ void CHIPGraphNodeMemset::execute(chipstar::Queue *Queue) const {
 }
 
 void CHIPGraphNodeMemcpy::execute(chipstar::Queue *Queue) const {
-  if (Dst_ && Src_) {
+  if (is1D()) {
     // Use Queue's memCopyAsync to ensure work goes to the correct queue
     Queue->memCopyAsync(Dst_, Src_, Count_, Kind_);
   } else {
@@ -222,6 +222,34 @@ static std::string ptrToString(const void *Ptr) {
   return Out.str();
 }
 
+/// Copy direction as CUDA's DOT output spells it: H(ost), D(evice), A(rray).
+static std::string copyDirection(hipMemcpyKind Kind, bool SrcArray = false,
+                                 bool DstArray = false) {
+  if (SrcArray && DstArray)
+    return "AtoA";
+  char Src = 'H', Dst = 'H';
+  switch (Kind) {
+  case hipMemcpyHostToHost:
+    break;
+  case hipMemcpyHostToDevice:
+    Dst = 'D';
+    break;
+  case hipMemcpyDeviceToHost:
+    Src = 'D';
+    break;
+  case hipMemcpyDeviceToDevice:
+    Src = Dst = 'D';
+    break;
+  default:
+    return "DEFAULT";
+  }
+  if (SrcArray)
+    Src = 'A';
+  if (DstArray)
+    Dst = 'A';
+  return std::string{Src} + "to" + Dst;
+}
+
 /// Emits the nodes and edges of Graph; child graphs become nested clusters.
 static void writeDotBody(CHIPGraph *Graph, std::ostream &Out, unsigned Flags) {
   const bool Verbose = Flags & hipGraphDebugDotFlagsVerbose;
@@ -249,9 +277,14 @@ static void writeDotBody(CHIPGraph *Graph, std::ostream &Out, unsigned Flags) {
       }
       break;
     }
-    case hipGraphNodeTypeMemcpy:
-      Label = "MEMCPY";
+    case hipGraphNodeTypeMemcpy: {
+      auto *Copy = static_cast<CHIPGraphNodeMemcpy *>(Node);
+      auto Params = Copy->getParams();
+      Label = "MEMCPY\\n" + copyDirection(Copy->getKind(),
+                                          !Copy->is1D() && Params.srcArray,
+                                          !Copy->is1D() && Params.dstArray);
       break;
+    }
     case hipGraphNodeTypeMemset: {
       Label = "MEMSET";
       if (MemsetParams) {
@@ -280,7 +313,7 @@ static void writeDotBody(CHIPGraph *Graph, std::ostream &Out, unsigned Flags) {
       Label = "EMPTY";
       break;
     case hipGraphNodeTypeWaitEvent: {
-      Label = "WAIT_EVENT";
+      Label = "EVENT_WAIT";
       if (EventParams)
         Label += "\\nevent " +
                  ptrToString(
@@ -297,10 +330,15 @@ static void writeDotBody(CHIPGraph *Graph, std::ostream &Out, unsigned Flags) {
       break;
     }
     case hipGraphNodeTypeMemcpyFromSymbol:
-      Label = "MEMCPY_FROM_SYMBOL";
+      Label =
+          "MEMCPY_FROM_SYMBOL\\n" +
+          copyDirection(
+              static_cast<CHIPGraphNodeMemcpyFromSymbol *>(Node)->getKind());
       break;
     case hipGraphNodeTypeMemcpyToSymbol:
-      Label = "MEMCPY_TO_SYMBOL";
+      Label = "MEMCPY_TO_SYMBOL\\n" +
+              copyDirection(
+                  static_cast<CHIPGraphNodeMemcpyToSymbol *>(Node)->getKind());
       break;
     default:
       Label = "NODE_TYPE_" + std::to_string(Node->getType());
@@ -328,8 +366,10 @@ static void writeDotBody(CHIPGraph *Graph, std::ostream &Out, unsigned Flags) {
 
 void CHIPGraph::writeDot(std::ostream &Out, unsigned Flags) {
   Out << "digraph {\n  node [shape=box];\n";
+  Out << "  subgraph \"cluster_" << ptrToString(this)
+      << "\" {\n  label=\"GRAPH\";\n";
   writeDotBody(this, Out, Flags);
-  Out << "}\n";
+  Out << "  }\n}\n";
 }
 
 int NodeCounter = 1;
@@ -506,7 +546,7 @@ void CHIPGraphExec::compile() {
   std::vector<CHIPGraphNode *> Nodes = OriginalGraph_->getNodes();
   auto RootNodesVec = OriginalGraph_->getRootNodes();
   std::set<CHIPGraphNode *> RootNodes(RootNodesVec.begin(), RootNodesVec.end());
-  ExecQueues_.push(RootNodes);
+  ExecQueues_.push(RootNodesVec);
   //  Remove root nodes from the set of nodes
   for (auto Node : RootNodes) {
     Nodes.erase(std::find(Nodes.begin(), Nodes.end(), Node));
@@ -519,7 +559,8 @@ void CHIPGraphExec::compile() {
    * find all the nodes that depend only the nodes in the back of the exec
    * queue.
    */
-  std::set<CHIPGraphNode *> NextSet;
+  // A vector, so that independent nodes run in the order they were added.
+  std::vector<CHIPGraphNode *> NextSet;
   std::set<CHIPGraphNode *> PrevLevelNodes = RootNodes;
   auto NodeIter = Nodes.begin();
   while (Nodes.size()) { // while more unnasigned nodes available
@@ -540,7 +581,7 @@ void CHIPGraphExec::compile() {
     std::sort(CurrentNodeDeps.begin(), CurrentNodeDeps.end());
     if (std::includes(PrevLevelNodes.begin(), PrevLevelNodes.end(),
                       CurrentNodeDeps.begin(), CurrentNodeDeps.end())) {
-      NextSet.insert(*NodeIter);
+      NextSet.push_back(*NodeIter);
       Nodes.erase(NodeIter);
       NodeIter = Nodes.begin();
     } else {
