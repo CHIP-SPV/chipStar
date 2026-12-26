@@ -6006,7 +6006,8 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
     }
 
     if (ArraySrc) {
-      YSize = Params->srcArray->height;
+      // 1D and 1D layered arrays have height 0 but one row per slice.
+      YSize = std::max<size_t>(Params->srcArray->height, 1);
       XSize = Params->srcArray->width;
     } else {
       YSize = Params->srcPtr.ysize;
