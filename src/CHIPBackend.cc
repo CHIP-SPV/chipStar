@@ -1297,7 +1297,8 @@ hipFuncCache_t chipstar::Device::getCacheConfig() {
 }
 
 hipSharedMemConfig chipstar::Device::getSharedMemConfig() {
-  return hipSharedMemBankSizeDefault;
+  // Banks are not configurable: CUDA says to report the fixed bank size.
+  return hipSharedMemBankSizeFourByte;
 }
 
 void chipstar::Device::removeContext(chipstar::Context *Context) {}
