@@ -5675,6 +5675,9 @@ hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
                                 const void *Src, size_t SPitch, size_t Width,
                                 size_t Height, hipMemcpyKind Kind,
                                 hipStream_t Stream) {
+  if (!Dst)
+    return hipErrorInvalidHandle;
+
   if (Width == 0 || Height == 0)
     return hipSuccess;
 
@@ -5695,9 +5698,6 @@ hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
   }
-
-  if (!Dst)
-    return hipErrorUnknown;
 
   size_t ByteSize = getChannelByteSize(Dst->desc);
 
@@ -5725,7 +5725,7 @@ hipError_t hipMemcpy2DToArrayAsync(hipArray *Dst, size_t WOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Src);
   RETURN(hipMemcpy2DToArrayAsyncInternal(Dst, WOffset, HOffset, Src, SPitch,
                                          Width, Height, Kind, Stream));
   CHIP_CATCH
@@ -5737,7 +5737,7 @@ hipError_t hipMemcpy2DToArray(hipArray *Dst, size_t WOffset, size_t HOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Src);
   auto ChipQueue = Backend->getActiveDevice()->getDefaultQueue();
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
 
@@ -5756,6 +5756,9 @@ hipMemcpy2DFromArrayAsyncInternal(void *Dst, size_t DPitch,
                                   hipArray_const_t Src, size_t WOffset,
                                   size_t HOffset, size_t Width, size_t Height,
                                   hipMemcpyKind Kind, hipStream_t Stream) {
+  if (!Src)
+    return hipErrorInvalidHandle;
+
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
   LOCK(ChipQueue->QueueMtx);
@@ -5825,7 +5828,7 @@ hipError_t hipMemcpy2DFromArrayAsync(void *Dst, size_t DPitch,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Dst);
   RETURN(hipMemcpy2DFromArrayAsyncInternal(Dst, DPitch, Src, WOffset, HOffset,
                                            Width, Height, Kind, Stream));
   CHIP_CATCH
@@ -5837,7 +5840,7 @@ hipError_t hipMemcpy2DFromArray(void *Dst, size_t DPitch, hipArray_const_t Src,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Dst);
   auto ChipQueue = Backend->getActiveDevice()->getDefaultQueue();
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
 
@@ -7288,7 +7291,7 @@ hipError_t hipMemcpy2DToArray_spt(hipArray *dst, size_t wOffset, size_t hOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(dst, src);
+  NULLCHECK(src);
   hipError_t Res =
       hipMemcpy2DToArrayAsyncInternal(dst, wOffset, hOffset, src, spitch, width,
                                       height, kind, hipStreamPerThread);
@@ -7305,7 +7308,7 @@ hipError_t hipMemcpy2DFromArray_spt(void *dst, size_t dpitch,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(dst, src);
+  NULLCHECK(dst);
   hipError_t Res = hipMemcpy2DFromArrayAsyncInternal(dst, dpitch, src, wOffset,
                                                      hOffset, width, height,
                                                      kind, hipStreamPerThread);
