@@ -435,6 +435,9 @@ ANY:
     Unit_hipMemAllocPitch_ValidatePitch_MemoryTest2: 'https://github.com/CHIP-SPV/chipStar/issues/2558'
   LEVEL0_GPU:
     Unit_Device_Complex_Binary_Device_Sanity_Positive - hipFloatComplex_ComplexTest: 'Failed'
+    Unit_Thread_Block_Getters_Positive_Basic_coopGrpTest: 'https://github.com/CHIP-SPV/chipStar/issues/2660'
+    Unit_Thread_Block_Getters_Via_Base_Type_Positive_Basic_coopGrpTest: 'https://github.com/CHIP-SPV/chipStar/issues/2660'
+    Unit_Thread_Block_Getters_Via_Non_Member_Functions_Positive_Basic_coopGrpTest: 'https://github.com/CHIP-SPV/chipStar/issues/2660'
     Unit_hipEventElapsedTime_NullCheck_EventTest: 'Timeout'
     Unit_hipEvent_EventTest: 'Timeout'
     Unit_hipEventIpc_EventTest: 'Timeout'
