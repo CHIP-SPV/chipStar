@@ -861,9 +861,15 @@ hipError_t hipArrayDestroy(hipArray *Array) { return hipFreeArray(Array); }
 hipError_t hipArray3DCreate(hipArray **array,
                             const HIP_ARRAY3D_DESCRIPTOR *pAllocateArray) {
   CHIP_TRY
-  LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  NULLCHECK(array, pAllocateArray);
+  // Only what a 2D array can hold: a single slice and no flags.
+  if (pAllocateArray->Depth > 1 || pAllocateArray->Flags != 0)
+    UNIMPLEMENTED(hipErrorNotSupported);
+  const HIP_ARRAY_DESCRIPTOR Desc2D = {
+      pAllocateArray->Width, pAllocateArray->Height, pAllocateArray->Format,
+      pAllocateArray->NumChannels};
+  RETURN(hipArrayCreate(array, &Desc2D));
   CHIP_CATCH
 }
 
