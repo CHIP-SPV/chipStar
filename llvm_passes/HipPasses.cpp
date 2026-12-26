@@ -3792,26 +3792,34 @@ class HipVulkanRetypeArraysPass
   // The element type for Is: their narrowest type or a wider atomic's, if the
   // others are plain loads and stores of a whole number or a part of it.
   static Type *uniformType(ArrayRef<Instruction *> Is, uint64_t Total,
-                           const DataLayout &DL) {
+                           const DataLayout &DL, Type *PtrAs = nullptr) {
+    // PtrAs: the type pointer loads and stores are about to be moved as.
+    auto TypeOf = [&](Instruction *I) {
+      Type *A = accessType(I);
+      auto *L = dyn_cast<LoadInst>(I);
+      auto *S = dyn_cast<StoreInst>(I);
+      bool Simple = L ? L->isSimple() : S && S->isSimple();
+      return PtrAs && A->isPointerTy() && Simple ? PtrAs : A;
+    };
     // The smallest access type; of equal ones an atomic's, which cannot change.
-    Type *T = accessType(Is[0]);
+    Type *T = TypeOf(Is[0]);
     for (Instruction *I : Is) {
-      TypeSize S = DL.getTypeAllocSize(accessType(I));
+      TypeSize S = DL.getTypeAllocSize(TypeOf(I));
       if (S < DL.getTypeAllocSize(T) ||
           (S == DL.getTypeAllocSize(T) && !isa<LoadInst, StoreInst>(I)))
-        T = accessType(I);
+        T = TypeOf(I);
     }
     // An atomic cannot be split: a wider one sets the type, and the narrower
     // accesses take a part of an element.
     for (Instruction *I : Is)
       if (!isa<LoadInst, StoreInst>(I) &&
-          DL.getTypeAllocSize(accessType(I)) > DL.getTypeAllocSize(T))
-        T = accessType(I);
+          DL.getTypeAllocSize(TypeOf(I)) > DL.getTypeAllocSize(T))
+        T = TypeOf(I);
     uint64_t Size = DL.getTypeAllocSize(T);
     if (!isPowerOf2_64(Size) || Total % Size || T->isAggregateType())
       return nullptr;
     for (Instruction *I : Is) {
-      Type *A = accessType(I);
+      Type *A = TypeOf(I);
       uint64_t ASize = DL.getTypeAllocSize(A);
       // The index drops the offset's low bits: each must be aligned to T, or
       // to itself inside an element. A packed member's align 1 says less than
@@ -4139,31 +4147,9 @@ public:
                  getLoadStorePointerOperand(I)
                          ->stripInBoundsConstantOffsets() != AI;
         });
-        for (Instruction *&I : Accesses) {
-          if (!Indexed)
-            break;
-          IRBuilder<> B(I);
-          if (auto *L = dyn_cast<LoadInst>(I);
-              L && L->isSimple() && L->getType()->isPointerTy()) {
-            auto *N = B.CreateAlignedLoad(I64, L->getPointerOperand(),
-                                          L->getAlign());
-            L->replaceAllUsesWith(B.CreateIntToPtr(N, L->getType()));
-            L->eraseFromParent();
-            I = N;
-            Changed = true;
-          } else if (auto *S = dyn_cast<StoreInst>(I);
-                     S && S->isSimple() &&
-                     S->getValueOperand()->getType()->isPointerTy()) {
-            auto *N = B.CreateAlignedStore(
-                B.CreatePtrToInt(S->getValueOperand(), I64),
-                S->getPointerOperand(), S->getAlign());
-            S->eraseFromParent();
-            I = N;
-            Changed = true;
-          }
-        }
         uint64_t Total = DL.getTypeAllocSize(AI->getAllocatedType());
-        Type *T = uniformType(Accesses, Total, DL);
+        Type *T =
+            uniformType(Accesses, Total, DL, Indexed ? I64 : nullptr);
         // Private memory has no atomics to take a part of an element with.
         if (!T || any_of(Accesses, [&](Instruction *I) {
               return DL.getTypeAllocSize(accessType(I)) <
@@ -4179,6 +4165,27 @@ public:
               return L ? L->isSimple() : S && S->isSimple();
             }))
           T = Type::getInt32Ty(M.getContext());
+        for (Instruction *&I : Accesses) {
+          if (!Indexed)
+            break;
+          IRBuilder<> B(I);
+          if (auto *L = dyn_cast<LoadInst>(I);
+              L && L->isSimple() && L->getType()->isPointerTy()) {
+            auto *N = B.CreateAlignedLoad(I64, L->getPointerOperand(),
+                                          L->getAlign());
+            L->replaceAllUsesWith(B.CreateIntToPtr(N, L->getType()));
+            L->eraseFromParent();
+            I = N;
+          } else if (auto *S = dyn_cast<StoreInst>(I);
+                     S && S->isSimple() &&
+                     S->getValueOperand()->getType()->isPointerTy()) {
+            auto *N = B.CreateAlignedStore(
+                B.CreatePtrToInt(S->getValueOperand(), I64),
+                S->getPointerOperand(), S->getAlign());
+            S->eraseFromParent();
+            I = N;
+          }
+        }
         auto *ArrTy = ArrayType::get(T, Total / DL.getTypeAllocSize(T));
         auto *NewAI = new AllocaInst(ArrTy, AI->getAddressSpace(), "",
                                      AI->getIterator());
