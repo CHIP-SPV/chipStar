@@ -62,6 +62,70 @@ void CHIPGraphNode::DFS(std::vector<CHIPGraphNode *> CurrPath,
   return;
 }
 
+static std::map<hipUserObject_t, CHIPUserObject> UserObjects;
+static thread_local std::vector<std::pair<hipHostFn_t, void *>> Destructors;
+
+hipUserObject_t CHIPUserObject::create(void *Ptr, hipHostFn_t Destroy,
+                                       size_t Refs) {
+  // A counter, so that a stale handle never names a newer object.
+  static uintptr_t NextHandle = 0;
+  auto Handle = reinterpret_cast<hipUserObject_t>(++NextHandle);
+  UserObjects[Handle] = {Ptr, Destroy, Refs};
+  return Handle;
+}
+
+CHIPUserObject *CHIPUserObject::find(hipUserObject_t Handle) {
+  auto Found = UserObjects.find(Handle);
+  return Found == UserObjects.end() ? nullptr : &Found->second;
+}
+
+void CHIPUserObject::reap(hipUserObject_t Handle) {
+  auto *Object = find(Handle);
+  if (!Object || Object->UserRefs || Object->GraphRefs)
+    return;
+  Destructors.push_back({Object->Destroy, Object->Ptr});
+  UserObjects.erase(Handle);
+}
+
+CHIPUserObjectReaper::~CHIPUserObjectReaper() {
+  // A destructor may get here again, so detach the list first.
+  auto Pending = std::move(Destructors);
+  Destructors.clear();
+  for (auto &[Destroy, Ptr] : Pending)
+    Destroy(Ptr);
+}
+
+void CHIPGraph::retainUserObject(hipUserObject_t Handle, size_t Count,
+                                 bool Move) {
+  auto *Object = CHIPUserObject::find(Handle);
+  if (!Object)
+    return;
+  if (Move)
+    Object->UserRefs -= std::min(Count, Object->UserRefs);
+  Object->GraphRefs += Count;
+  UserObjects_[Handle] += Count;
+}
+
+void CHIPGraph::releaseUserObject(hipUserObject_t Handle, size_t Count) {
+  auto Held = UserObjects_.find(Handle);
+  if (Held == UserObjects_.end())
+    return;
+  Count = std::min(Count, Held->second);
+  CHIPUserObject::find(Handle)->GraphRefs -= Count;
+  if (!(Held->second -= Count))
+    UserObjects_.erase(Held);
+  CHIPUserObject::reap(Handle);
+}
+
+void CHIPGraph::releaseUserObjects() {
+  while (!UserObjects_.empty())
+    releaseUserObject(UserObjects_.begin()->first,
+                      UserObjects_.begin()->second);
+  for (auto *Node : Nodes_)
+    if (Node->getType() == hipGraphNodeTypeGraph)
+      static_cast<CHIPGraphNodeGraph *>(Node)->getGraph()->releaseUserObjects();
+}
+
 CHIPGraph::CHIPGraph(const CHIPGraph &OriginalGraph) {
   /**
    * Create another Graph using the copy constructor.
@@ -75,6 +139,9 @@ CHIPGraph::CHIPGraph(const CHIPGraph &OriginalGraph) {
    * 3. Remap the cloned graph.
    *
    */
+  for (auto &[Handle, Count] : OriginalGraph.UserObjects_)
+    retainUserObject(Handle, Count, false);
+
   for (CHIPGraphNode *OriginalNode : OriginalGraph.Nodes_) {
     CHIPGraphNode *CloneNode = OriginalNode->clone();
     CloneNode->Graph_ = this;
@@ -578,10 +645,14 @@ CHIPGraphNodeGraph::CHIPGraphNodeGraph(const CHIPGraph *Graph)
 CHIPGraphNodeGraph::CHIPGraphNodeGraph(const CHIPGraphNodeGraph &Other)
     : CHIPGraphNode(Other), SubGraph_(new CHIPGraph(*Other.SubGraph_)) {}
 
-CHIPGraphNodeGraph::~CHIPGraphNodeGraph() { delete SubGraph_; }
+CHIPGraphNodeGraph::~CHIPGraphNodeGraph() {
+  SubGraph_->releaseUserObjects();
+  delete SubGraph_;
+}
 
 void CHIPGraphNodeGraph::setGraph(const CHIPGraph *Graph) {
   auto *Clone = new CHIPGraph(*Graph);
+  SubGraph_->releaseUserObjects();
   delete SubGraph_;
   SubGraph_ = Clone;
 }
