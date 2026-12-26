@@ -1574,7 +1574,6 @@ hipError_t hipGraphInstantiate(hipGraphExec_t *pGraphExec, hipGraph_t graph,
   try {
     GraphExec->compile();
   } catch (...) {
-    GraphExec->releaseUserObjects();
     delete GraphExec;
     throw;
   }

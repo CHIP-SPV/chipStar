@@ -752,7 +752,7 @@ public:
                                              a clone of the graph */
   {}
 
-  ~CHIPGraphExec() {}
+  ~CHIPGraphExec() { releaseUserObjects(); }
 
   // launch() is synchronous, so no launch can still be using them.
   void releaseUserObjects() { CompiledGraph_.releaseUserObjects(); }
