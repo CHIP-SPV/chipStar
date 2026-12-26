@@ -5930,6 +5930,12 @@ hipError_t hipMemcpy3DAsyncInternal(const struct hipMemcpy3DParms *Params,
       !Params->dstArray == !Params->dstPtr.ptr)
     return hipErrorInvalidValue;
 
+  // A pitch equal to the maximum is rejected too, as by HIP on AMD.
+  size_t MaxPitch =
+      ChipQueue->getDevice()->getAttr(hipDeviceAttributeMaxPitch);
+  if (Params->srcPtr.pitch >= MaxPitch || Params->dstPtr.pitch >= MaxPitch)
+    return hipErrorInvalidValue;
+
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
   }

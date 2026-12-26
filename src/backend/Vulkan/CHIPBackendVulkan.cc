@@ -3106,7 +3106,7 @@ void CHIPDeviceVulkan::populateDevicePropertiesImpl() {
   HipDeviceProps_.cooperativeMultiDeviceUnmatchedBlockDim = 0;
   HipDeviceProps_.cooperativeMultiDeviceUnmatchedSharedMem = 0;
 
-  HipDeviceProps_.memPitch = 1;
+  HipDeviceProps_.memPitch = INT32_MAX;
   HipDeviceProps_.textureAlignment = 1;
   HipDeviceProps_.texturePitchAlignment = 1;
   HipDeviceProps_.kernelExecTimeoutEnabled = 0;
