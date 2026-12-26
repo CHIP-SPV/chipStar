@@ -162,20 +162,26 @@ hipError_t hipDeviceSetGraphMemAttribute(int device,
   CHIP_CATCH
 }
 
+// hipGetErrorName answers "hipErrorUnknown" for codes it does not recognize.
+static bool isKnownError(hipError_t Err) {
+  return Err == hipErrorUnknown ||
+         strcmp(hipGetErrorName(Err), "hipErrorUnknown") != 0;
+}
+
 hipError_t hipDrvGetErrorName(hipError_t hipError, const char **errorString) {
-  CHIP_TRY
-  LOCK(ApiMtx);
-  CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
-  CHIP_CATCH
+  if (!errorString)
+    RETURN(hipErrorInvalidValue);
+  bool Known = isKnownError(hipError);
+  *errorString = Known ? hipGetErrorName(hipError) : nullptr;
+  RETURN(Known ? hipSuccess : hipErrorInvalidValue);
 }
 
 hipError_t hipDrvGetErrorString(hipError_t hipError, const char **errorString) {
-  CHIP_TRY
-  LOCK(ApiMtx);
-  CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
-  CHIP_CATCH
+  if (!errorString)
+    RETURN(hipErrorInvalidValue);
+  bool Known = isKnownError(hipError);
+  *errorString = Known ? hipGetErrorString(hipError) : nullptr;
+  RETURN(Known ? hipSuccess : hipErrorInvalidValue);
 }
 
 hipError_t hipFreeMipmappedArray(hipMipmappedArray_t mipmappedArray) {
@@ -3719,6 +3725,42 @@ const char *hipGetErrorNameInternal(hipError_t HipError) {
     return "hipErrorHostMemoryAlreadyRegistered";
   case hipErrorHostMemoryNotRegistered:
     return "hipErrorHostMemoryNotRegistered";
+  case hipErrorIllegalState:
+    return "hipErrorIllegalState";
+  case hipErrorContextIsDestroyed:
+    return "hipErrorContextIsDestroyed";
+  case hipErrorAssert:
+    return "hipErrorAssert";
+  case hipErrorCooperativeLaunchTooLarge:
+    return "hipErrorCooperativeLaunchTooLarge";
+  case hipErrorInvalidPitchValue:
+    return "hipErrorInvalidPitchValue";
+  case hipErrorInsufficientDriver:
+    return "hipErrorInsufficientDriver";
+  case hipErrorStreamCaptureUnsupported:
+    return "hipErrorStreamCaptureUnsupported";
+  case hipErrorStreamCaptureInvalidated:
+    return "hipErrorStreamCaptureInvalidated";
+  case hipErrorStreamCaptureMerge:
+    return "hipErrorStreamCaptureMerge";
+  case hipErrorStreamCaptureUnmatched:
+    return "hipErrorStreamCaptureUnmatched";
+  case hipErrorStreamCaptureUnjoined:
+    return "hipErrorStreamCaptureUnjoined";
+  case hipErrorStreamCaptureIsolation:
+    return "hipErrorStreamCaptureIsolation";
+  case hipErrorStreamCaptureImplicit:
+    return "hipErrorStreamCaptureImplicit";
+  case hipErrorCapturedEvent:
+    return "hipErrorCapturedEvent";
+  case hipErrorStreamCaptureWrongThread:
+    return "hipErrorStreamCaptureWrongThread";
+  case hipErrorGraphExecUpdateFailure:
+    return "hipErrorGraphExecUpdateFailure";
+  case hipErrorInvalidChannelDescriptor:
+    return "hipErrorInvalidChannelDescriptor";
+  case hipErrorInvalidTexture:
+    return "hipErrorInvalidTexture";
   case hipErrorTbd:
     return "hipErrorTbd";
   default:
