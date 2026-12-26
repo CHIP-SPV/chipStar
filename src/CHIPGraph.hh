@@ -43,6 +43,7 @@ namespace chipstar {
 class Queue;
 class Event;
 class ExecItem;
+class Device;
 } // namespace chipstar
 
 class CHIPGraph;
@@ -613,6 +614,71 @@ public:
   }
 };
 
+/// Device memory of a MemAlloc node; freed once no node holds it and it is not
+/// live. Guarded by ApiMtx.
+class CHIPGraphMem : public std::enable_shared_from_this<CHIPGraphMem> {
+  void *Ptr_;
+  size_t Size_;
+  chipstar::Device *Dev_;
+  /// Self reference held between a launch and the free of the allocation.
+  std::shared_ptr<CHIPGraphMem> Live_;
+
+  CHIPGraphMem(void *Ptr, size_t Size, chipstar::Device *Dev);
+
+public:
+  ~CHIPGraphMem();
+  /// Returns nullptr if the device is out of memory.
+  static std::shared_ptr<CHIPGraphMem> allocate(chipstar::Device *Dev,
+                                                size_t Size);
+  /// Returns nullptr if Ptr is not a graph allocation.
+  static std::shared_ptr<CHIPGraphMem> find(void *Ptr);
+  /// Bytes of graph memory on a device; every reserved byte is also used.
+  struct Usage {
+    size_t Current, UsedHigh, ReservedHigh;
+  };
+  static Usage &usage(chipstar::Device *Dev);
+  void *getPtr() const { return Ptr_; }
+  bool isLive() const { return Live_ != nullptr; }
+  void beginLifetime() { Live_ = shared_from_this(); }
+  /// Waits for the owner device. Returns false if the allocation is not live.
+  bool endLifetime();
+};
+
+class CHIPGraphNodeMemAlloc : public CHIPGraphNode {
+  hipMemAllocNodeParams Params_;
+  std::shared_ptr<CHIPGraphMem> Mem_;
+
+public:
+  CHIPGraphNodeMemAlloc(const hipMemAllocNodeParams &Params,
+                        std::shared_ptr<CHIPGraphMem> Mem)
+      : CHIPGraphNode(hipGraphNodeTypeMemAlloc), Params_(Params), Mem_(Mem) {}
+
+  virtual void execute(chipstar::Queue *Queue) const override {
+    Mem_->beginLifetime();
+  }
+  virtual CHIPGraphNode *clone() const override {
+    return new CHIPGraphNodeMemAlloc(*this);
+  }
+  const hipMemAllocNodeParams &getParams() const { return Params_; }
+  bool isLive() const { return Mem_->isLive(); }
+  /// Drop the node's hold on the memory; the node can no longer run.
+  void release() { Mem_.reset(); }
+};
+
+class CHIPGraphNodeMemFree : public CHIPGraphNode {
+  void *Ptr_;
+
+public:
+  CHIPGraphNodeMemFree(void *Ptr)
+      : CHIPGraphNode(hipGraphNodeTypeMemFree), Ptr_(Ptr) {}
+
+  virtual void execute(chipstar::Queue *Queue) const override;
+  virtual CHIPGraphNode *clone() const override {
+    return new CHIPGraphNodeMemFree(*this);
+  }
+  void *getPtr() const { return Ptr_; }
+};
+
 class CHIPGraph : public ihipGraph {
 protected:
   std::vector<CHIPGraphNode *> Nodes_;
@@ -622,6 +688,19 @@ protected:
 public:
   CHIPGraph(const CHIPGraph &OriginalGraph);
   CHIPGraph() {}
+  ~CHIPGraph() {
+    for (auto *Node : Nodes_)
+      if (Node->getType() == hipGraphNodeTypeMemAlloc)
+        static_cast<CHIPGraphNodeMemAlloc *>(Node)->release();
+  }
+  /// Alive while the executable graph made last from this graph is.
+  std::weak_ptr<void> ExecToken;
+  bool hasMemNodes() const {
+    return std::any_of(Nodes_.begin(), Nodes_.end(), [](CHIPGraphNode *Node) {
+      return Node->getType() == hipGraphNodeTypeMemAlloc ||
+             Node->getType() == hipGraphNodeTypeMemFree;
+    });
+  }
   void addNode(CHIPGraphNode *TheNode);
   void removeNode(CHIPGraphNode *TheNode);
   /**
@@ -728,6 +807,8 @@ public:
   {}
 
   ~CHIPGraphExec() {}
+
+  std::shared_ptr<void> Token = std::make_shared<char>();
 
   void launch(chipstar::Queue *Queue);
 
