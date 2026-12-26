@@ -2209,9 +2209,14 @@ hipError_t hipGraphExecMemsetNodeSetParams(hipGraphExec_t hGraphExec,
   CHIPInitialize();
   if (!isValidMemsetElementSize(pNodeParams->elementSize))
     RETURN(hipErrorInvalidValue);
-  static_cast<CHIPGraphNodeMemset *>(
-      findExecNode(hGraphExec, node, hipGraphNodeTypeMemset))
-      ->setParams(pNodeParams);
+  auto *ExecNode = static_cast<CHIPGraphNodeMemset *>(
+      findExecNode(hGraphExec, node, hipGraphNodeTypeMemset));
+  // A 2D memset keeps both dimensions, a 1D memset keeps its height.
+  auto Old = ExecNode->getParams();
+  if (pNodeParams->height != Old.height ||
+      (Old.height > 1 && pNodeParams->width != Old.width))
+    RETURN(hipErrorInvalidValue);
+  ExecNode->setParams(pNodeParams);
   RETURN(hipSuccess);
   CHIP_CATCH
 }

@@ -405,7 +405,6 @@ ANY:
     Unit_hipMalloc3DArray_Negative_NumericLimit_MemoryTest2: 'https://github.com/CHIP-SPV/chipStar/issues/2651'
     Unit_hipGraphExecMemsetNodeSetParams_Negative_Parameters_GraphsTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2653'
     Unit_hipGraphClone_Test_hipGraphMemcpyNodeSetParams_GraphsTest2: 'https://github.com/CHIP-SPV/chipStar/issues/2654'
-    Unit_hipGraphExecMemsetNodeSetParams_Negative_Updating_Non1D_Node_GraphsTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2655'
     Unit_hipGraphDebugDotPrint_Functional_GraphsTest2: 'https://github.com/CHIP-SPV/chipStar/issues/2656'
     Unit_hipMemcpy3D_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2657 and https://github.com/CHIP-SPV/chipStar/issues/2555'
     Unit_hipMemcpy3DAsync_Negative_Parameters_MemoryTest1: 'https://github.com/CHIP-SPV/chipStar/issues/2657 and https://github.com/CHIP-SPV/chipStar/issues/2555'
