@@ -69,6 +69,42 @@ chipStar has so far been tested using the following applications:
 - [HeCBench](https://github.com/zjin-lcf/HeCBench) CUDA Benchmarks. 
 - [OpenMM](https://github.com/openmm/openmm) HIP platform.
 
+The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B570, AMD Radeon W6400), running each application's own validation:
+- [BabelStream](https://github.com/UoB-HPC/BabelStream) HIP. All backends.
+- [miniBUDE](https://github.com/UoB-HPC/miniBUDE) HIP. All backends.
+- [XSBench](https://github.com/ANL-CESAR/XSBench) HIP. All backends (on Vulkan the large problem exceeds the 4 GB buffer limit).
+- [RSBench](https://github.com/ANL-CESAR/RSBench) HIP. All backends.
+- [CloverLeaf](https://github.com/UoB-HPC/CloverLeaf) HIP. All backends.
+- [TeaLeaf](https://github.com/UoB-HPC/TeaLeaf) HIP. All backends.
+- [Cholla](https://github.com/cholla-hydro/cholla) HIP. All backends (all system tests pass).
+- [miniWeather](https://github.com/mrnorman/miniWeather) HIP via YAKL. Level Zero and OpenCL.
+- [Gpufit](https://github.com/gpufit/Gpufit) CUDA. Level Zero and OpenCL; native Vulkan (W6400, GTX 1650) needs https://github.com/CHIP-SPV/chipStar/pull/2790.
+- [AutoDock-GPU](https://github.com/ccsb-scripps/AutoDock-GPU) CUDA. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650).
+- [cuSZ](https://github.com/szcompressor/cuSZ) CUDA. Level Zero and OpenCL for the Lorenzo, spline and Huffman codecs; the LC codecs decode wrong data. Native Vulkan does not compile yet (#2834, #2835).
+- [Quicksilver](https://github.com/LLNL/Quicksilver) HIP. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan about 20x slower than the CPU on `small.inp`).
+- [GPUMD](https://github.com/brucefan1983/GPUMD) CUDA, built as HIP. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan the Tersoff potential works, NEP needs https://github.com/CHIP-SPV/chipStar/issues/2781).
+- [LAMMPS](https://github.com/lammps/lammps) HIP, GPU package. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan its kernels must be launched through `kernelParams` instead of a packed argument buffer, see https://github.com/CHIP-SPV/chipStar/issues/2714).
+- [SPECFEM3D](https://github.com/SPECFEM/specfem3d) HIP. Native Vulkan (W6400, GTX 1650).
+- [AWP-ODC](https://github.com/HPGeoC/awp-odc-os) CUDA. Native Vulkan (W6400, GTX 1650).
+- [zfp](https://github.com/LLNL/zfp) CUDA. Native Vulkan (GTX 1650; the W6400 also passes once zfp stops shifting a 64-bit word by 64).
+- [miniFE](https://github.com/Mantevo/miniFE) CUDA. Native Vulkan (W6400; the GTX 1650 needs `__syncwarp()` in the dot product reduction, see https://github.com/CHIP-SPV/chipStar/issues/2544).
+- [Kripke](https://github.com/LLNL/Kripke) HIP through RAJA. Native Vulkan (W6400, GTX 1650; CMake 4.3 adds `-nogpulib` to chipStar HIP compiles, which must be removed on Vulkan).
+- [PENNANT](https://github.com/lanl/PENNANT) CUDA (`cuda` branch). Native Vulkan (W6400, GTX 1650; its Thrust sort runs on the host, see https://github.com/CHIP-SPV/chipStar/issues/1429, and its own `atomicMin(double*)` needs https://github.com/CHIP-SPV/chipStar/pull/2824).
+- [SIMULATeQCD](https://github.com/LatticeQCD/SIMULATeQCD) HIP. Native Vulkan (W6400, GTX 1650) with the pending Vulkan fixes (#2781, #2791, #2832, #2833) and https://github.com/CHIP-SPV/rocPRIM/pull/9: the correlator, dslash, gauge fixing, HISQ smearing and RNG reference tests pass; the improved topological charge is wrong on the W6400 (#2854); gradientFlowTest generates its start configuration by heatbath and does not match the stored reference.
+- [SPH-EXA](https://github.com/sphexa-org/sphexa) HIP. Native Vulkan does not compile yet: rocThrust kernels need #2850, and the system thrust headers must not shadow rocThrust (#1429).
+- [CoMD-CUDA](https://github.com/NVIDIA/CoMD-CUDA) CUDA. Native Vulkan (W6400, GTX 1650) matches the CPU reference for LJ and EAM with app patches (inline PTX, the cub scan) and `-D__CUDA_ARCH__=750` (#2692); the EAM `cta_cell` kernel needs #1741.
+- [SU2](https://github.com/su2code/SU2) CUDA linear solver, built as HIP with a meson patch. Native Vulkan (W6400, GTX 1650) matches the single-thread CPU run of NACA0012 to every printed digit with the pending Vulkan fixes (#2781, #2832); Level Zero aborts on #1867.
+- [rocHPCG](https://github.com/ROCm/rocHPCG) HIP. Native Vulkan on the GTX 1650 gives a VALID result, with `hipMallocManaged` for the arrays the host reads directly; on the W6400 its rocPRIM radix sort comes back wrong (#2853).
+- [hipBone](https://github.com/paranumal/hipBone) HIP through OCCA, with OCCA's unknown architecture check removed. Native Vulkan (W6400, GTX 1650) gives the same CG residual on both GPUs; on the GTX 1650 the process can segfault at exit after the results.
+- [HOOMD-blue](https://github.com/glotzerlab/hoomd-blue) HIP. Native Vulkan on the GTX 1650 matches the CPU on a Lennard-Jones run with the pending Vulkan fixes and an app patch (no PPPM, four rocThrust calls disabled, one file at `-O0` for #1741); the W6400 fails on #2853.
+- [MCX](https://github.com/fangq/mcx) CUDA. Native Vulkan with an app patch for byte-offset shared memory (#1741): the cube60 benchmark gives the expected absorbed fraction on the W6400 and the GTX 1650; with refractive-index mismatch on (`DoMismatch`) the simulated energy is 0 on both.
+- [Laghos](https://github.com/CEED/Laghos) HIP through MFEM. Native Vulkan with the pending Vulkan fixes and an MFEM patch (no hipSPARSE/hipBLAS; two files left out): the GTX 1650 reproduces the README energies of runs 1 to 4 on one rank; so does the W6400.
+- [PIConGPU](https://github.com/ComputationalRadiationPhysics/picongpu) HIP through alpaka. The alpaka examples run on native Vulkan (W6400, GTX 1650) with a patch; PIConGPU does not build yet (#2858, #1741).
+- [AMReX](https://github.com/AMReX-Codes/amrex) HIP. Native Vulkan (W6400, GTX 1650) on chipStar main with an app patch: HeatEquation matches the CPU and the particle tests pass; WarpX does not build yet (#2890, #2864).
+- [SeisSol](https://github.com/SeisSol/SeisSol) HIP. Native Vulkan (W6400, GTX 1650) runs elastic and plasticity test cases to the CPU result (within 4e-13); the dynamic rupture kernels do not load yet (#2864).
+- [RAJAPerf](https://github.com/LLNL/RAJAPerf) HIP, configured with `-DRAJA_HIP_WAVESIZE=32`. Native Vulkan (W6400, GTX 1650) with pending Vulkan fixes and a patch: 71 of the 76 kernels that build match the CPU checksums; offset view kernels are wrong (#2871), and two others hit #2781 and #2873.
+- [QUDA](https://github.com/lattice/quda) HIP. Native Vulkan does not build yet: 12 of 122 kernel files crash the compiler (#1740, #1741, #1739, #2877), and its math library dependencies have to be patched out.
+
 ## Getting Started
 
 Quickest way to get started is by using a prebuilt Docker container. Please refer to [Docker README](docker/docker.md)
