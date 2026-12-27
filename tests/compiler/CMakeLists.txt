@@ -351,6 +351,7 @@ add_shell_test(TestFix1640AggregateInitGlobalAddress.bash)
 # A float division allowed 2.5 ulp keeps its plain fdiv (#2778).
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanRelaxedDivide.bash)
+  add_shell_test(TestVulkanRetypeVectorSize.bash)
 endif()
 if(CHIP_LLVM_USE_INTERGRATED_SPIRV)
   add_shell_test(TestFix1654FPContract.bash)
