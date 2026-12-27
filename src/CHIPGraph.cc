@@ -603,7 +603,7 @@ void CHIPGraphNodeEventRecord::execute(chipstar::Queue *Queue) const {
 }
 
 void CHIPGraphNodeMemcpyFromSymbol::execute(chipstar::Queue *Queue) const {
-  NULLCHECK(Dst_, Symbol_);
+  NULLCHECK(Symbol_);
   auto Status = hipMemcpyFromSymbolAsyncInternal(Dst_, Symbol_, SizeBytes_,
                                                  Offset_, Kind_, Queue);
   if (Status != hipSuccess)
@@ -612,7 +612,7 @@ void CHIPGraphNodeMemcpyFromSymbol::execute(chipstar::Queue *Queue) const {
 }
 
 void CHIPGraphNodeMemcpyToSymbol::execute(chipstar::Queue *Queue) const {
-  NULLCHECK(Symbol_, Src_);
+  NULLCHECK(Symbol_);
   auto Status = hipMemcpyToSymbolAsyncInternal(Symbol_, Src_, SizeBytes_,
                                                Offset_, Kind_, Queue);
   if (Status != hipSuccess)
