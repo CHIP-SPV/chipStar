@@ -163,6 +163,10 @@ set_tests_properties(cucc-dc PROPERTIES
   ENVIRONMENT CHIP_CUCC_VERBOSE=1
   PASS_REGULAR_EXPRESSION "Executing: .*hipcc .*-fgpu-rdc.*-c.*")
 
+# __CUDA_ARCH__ must not be defined in host code.
+add_compile_test(NAME TestFix2960CudaArchHost
+  COMPILE_OPTIONS "-c TestFix2960CudaArchHost.cu -o /dev/null")
+
 # Test that cucc translates --relocatable-device-code=true --compile to -fgpu-rdc -c
 add_compile_test(NAME cucc-relocatable-device-code-true-compile
   COMPILE_OPTIONS "--relocatable-device-code=true --compile hello.cu -o /dev/null")
