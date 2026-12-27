@@ -41,6 +41,9 @@
 #include "LLVMSPIRV.h"
 #include "../src/common.hh"
 
+#include "llvm/IR/InstIterator.h"
+#include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Analysis/ConstantFolding.h"
 #include "llvm/IR/Function.h"
@@ -921,6 +924,54 @@ static bool lowerGlobalsToKernelArgs(Module &M, GVarMapT &GVarMap) {
   return true;
 }
 
+static bool callsItself(const Function &F) {
+  SmallPtrSet<const Function *, 16> Seen;
+  SmallVector<const Function *, 16> Work{&F};
+  while (!Work.empty())
+    for (const Instruction &I : instructions(*Work.pop_back_val()))
+      if (auto *CB = dyn_cast<CallBase>(&I))
+        if (const Function *C = CB->getCalledFunction()) {
+          if (C == &F)
+            return true;
+          if (Seen.insert(C).second)
+            Work.push_back(C);
+        }
+  return false;
+}
+
+// A helper function cannot take the kernel's argument, so inline the helpers
+// that read a variable's address. Vulkan has no recursion to stop on.
+static void inlineGlobalReaders(GVarMapT &GVarMap) {
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (auto &Kv : GVarMap) {
+      SmallSetVector<Function *, 8> Readers;
+      for (User *U : Kv.second->users())
+        if (auto *LD = dyn_cast<LoadInst>(U);
+            LD && LD->getFunction()->getCallingConv() != CallingConv::SPIR_KERNEL)
+          Readers.insert(LD->getFunction());
+      for (Function *F : Readers) {
+        // Inlining a recursive function would never end.
+        if (callsItself(*F))
+          continue;
+        SmallSetVector<CallInst *, 8> Calls;
+        for (User *U : F->users())
+          if (auto *CB = dyn_cast<CallInst>(U); CB && CB->getCalledFunction() == F)
+            Calls.insert(CB);
+        for (CallInst *CB : Calls) {
+          InlineFunctionInfo IFI;
+          Changed |= InlineFunction(*CB, IFI).isSuccess();
+        }
+        // Its own read would still keep the variable from becoming an argument.
+        if (F->use_empty()) {
+          F->eraseFromParent();
+          Changed = true;
+        }
+      }
+    }
+  }
+}
+
 // Vulkan has no program-scope storage buffers.
 static bool globalsAsKernelArgs(const Module &M) {
 #ifdef CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS
@@ -972,6 +1023,8 @@ static bool lowerGlobalVariables(Module &M) {
         emitGlobalVarInitShadowKernel(M, Pair.first, Pair.second, GVarMap);
     replaceGlobalVariableUses(GVarMap);
     eraseMappedGlobalVariables(GVarMap);
+    if (Triple(M.getTargetTriple()).getEnvironmentName() == "shadervulkan")
+      inlineGlobalReaders(GVarMap);
     Changed |= true;
     // rusticl path: convert the lowered address-holder globals to implicit
     // kernel arguments (the globals themselves are removed here).
