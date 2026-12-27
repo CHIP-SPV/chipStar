@@ -47,6 +47,7 @@
 #include "HipCanonicalizeGEP.h"
 #include "HipCoalesceDuplicatePhiPreds.h"
 
+#include "llvm/Analysis/VectorUtils.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Analysis/ConstantFolding.h"
@@ -1702,6 +1703,93 @@ private:
     F.replaceAllUsesWith(NF);
     F.eraseFromParent();
     return true;
+  }
+};
+
+// SROA packs a struct of pointers (a zip iterator) into <N x ptr>, which Vulkan
+// cannot express: store its elements one by one, through an array.
+class HipVulkanSplitPointerVectorsPass
+    : public HipRequiredPassInfoMixin<HipVulkanSplitPointerVectorsPass> {
+  static FixedVectorType *ptrVector(Type *T) {
+    auto *VT = dyn_cast<FixedVectorType>(T);
+    return VT && VT->getElementType()->isPointerTy() ? VT : nullptr;
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    const DataLayout &DL = F.getDataLayout();
+    bool Changed = false;
+    // Loads first, so that every extract and store below finds scalars.
+    SmallVector<WeakTrackingVH> Uses;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      if (isa<ExtractElementInst, StoreInst>(I))
+        Uses.push_back(&I);
+      else if (auto *AI = dyn_cast<AllocaInst>(&I)) {
+        if (auto *VT = ptrVector(AI->getAllocatedType())) {
+          // The same size: <3 x ptr> is padded to four pointers.
+          AI->setAllocatedType(ArrayType::get(
+              VT->getElementType(),
+              DL.getTypeAllocSize(VT) /
+                  DL.getTypeStoreSize(VT->getElementType())));
+          Changed = true;
+        }
+      } else if (auto *LI = dyn_cast<LoadInst>(&I)) {
+        auto *VT = ptrVector(LI->getType());
+        if (!VT || !LI->isSimple())
+          continue;
+        IRBuilder<> B(LI);
+        uint64_t Size = DL.getTypeStoreSize(VT->getElementType());
+        Value *Vec = PoisonValue::get(VT);
+        for (unsigned E = 0; E < VT->getNumElements(); ++E)
+          Vec = B.CreateInsertElement(
+              Vec,
+              B.CreateAlignedLoad(
+                  VT->getElementType(),
+                  B.CreateConstInBoundsGEP1_64(B.getInt8Ty(),
+                                               LI->getPointerOperand(),
+                                               E * Size),
+                  commonAlignment(LI->getAlign(), E * Size)),
+              E);
+        LI->replaceAllUsesWith(Vec);
+        LI->eraseFromParent();
+        Changed = true;
+      }
+    }
+    for (WeakTrackingVH &H : Uses) {
+      if (auto *EE = dyn_cast_or_null<ExtractElementInst>(H)) {
+        auto *VT = ptrVector(EE->getVectorOperandType());
+        auto *Idx = dyn_cast<ConstantInt>(EE->getIndexOperand());
+        if (!VT || !Idx || !Idx->getValue().ult(VT->getNumElements()))
+          continue;
+        if (Value *V = findScalarElement(EE->getVectorOperand(),
+                                         Idx->getZExtValue())) {
+          EE->replaceAllUsesWith(V);
+          RecursivelyDeleteTriviallyDeadInstructions(EE);
+          Changed = true;
+        }
+      } else if (auto *SI = dyn_cast_or_null<StoreInst>(H)) {
+        auto *VT = ptrVector(SI->getValueOperand()->getType());
+        if (!VT || !SI->isSimple())
+          continue;
+        IRBuilder<> B(SI);
+        uint64_t Size = DL.getTypeStoreSize(VT->getElementType());
+        for (unsigned E = 0; E < VT->getNumElements(); ++E) {
+          Value *V = findScalarElement(SI->getValueOperand(), E);
+          if (!V)
+            V = B.CreateExtractElement(SI->getValueOperand(), E);
+          B.CreateAlignedStore(
+              V,
+              B.CreateConstInBoundsGEP1_64(B.getInt8Ty(),
+                                           SI->getPointerOperand(), E * Size),
+              commonAlignment(SI->getAlign(), E * Size));
+        }
+        Value *Vec = SI->getValueOperand();
+        SI->eraseFromParent();
+        RecursivelyDeleteTriviallyDeadInstructions(Vec);
+        Changed = true;
+      }
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
 };
 
@@ -5741,6 +5829,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
       createModuleToFunctionPassAdaptor(HipVulkanDropPrivateVolatilePass()));
   // printf needs its constant strings out of the -O0 argument spills.
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
+  MPM.addPass(
+      createModuleToFunctionPassAdaptor(HipVulkanSplitPointerVectorsPass()));
   MPM.addPass(HipVulkanLowerPrintfPass());
   MPM.addPass(GlobalDCEPass());
   MPM.addPass(HipVulkanExposeStaticGlobalsPass());
