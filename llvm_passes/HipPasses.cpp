@@ -4508,7 +4508,8 @@ class HipVulkanRetypeArraysPass
       return nullptr;
     for (Instruction *I : Is) {
       Type *A = TypeOf(I);
-      uint64_t ASize = DL.getTypeAllocSize(A);
+      // Not the alloc size, which pads <6 x i32> to 32 bytes.
+      uint64_t ASize = DL.getTypeStoreSize(A);
       // The index drops the offset's low bits: each must be aligned to T, or
       // to itself inside an element. A packed member's align 1 says less than
       // its offset does.
