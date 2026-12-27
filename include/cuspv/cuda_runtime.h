@@ -79,8 +79,8 @@
 #define CUDART_VERSION 8000
 #endif
 
-// Pretend compute capability to be 2.0
-#ifndef __CUDA_ARCH__
+// Pretend compute capability to be 2.0 (device pass only).
+#if defined(__HIP_DEVICE_COMPILE__) && !defined(__CUDA_ARCH__)
 #define __CUDA_ARCH__ 200
 #endif
 
