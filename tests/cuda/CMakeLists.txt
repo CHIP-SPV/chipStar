@@ -161,3 +161,11 @@ endif()
 
 add_compile_test(NAME TestFix2800FuncSetAttribute
   COMPILE_OPTIONS "-c TestFix2800FuncSetAttribute.cu -o /dev/null")
+
+# nvcc device-links -dc objects implicitly on a plain link.
+if(UNIX AND NOT APPLE)
+  add_test(NAME cucc-implicit-dlink
+    COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc -dc dlink-implicit.cu -o ${CMAKE_CURRENT_BINARY_DIR}/dlink-implicit.o && ${CMAKE_BINARY_DIR}/bin/cucc ${CMAKE_CURRENT_BINARY_DIR}/dlink-implicit.o -o ${CMAKE_CURRENT_BINARY_DIR}/dlink-implicit && ${CMAKE_CURRENT_BINARY_DIR}/dlink-implicit"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
+endif()
