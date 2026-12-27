@@ -203,6 +203,10 @@ if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS AND NOT CHIP_USE_NATIVE_VULKAN_S
   # Reading a device variable outside a kernel needs program-scope globals.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2952VulkanGlobalVarInHelper.hip)
 endif()
+# Native Vulkan only: it turns calls through function pointers into a switch.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2947VulkanFunctionPointer.hip)
+endif()
 # Native Vulkan only: its lowering of shared float atomics.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES
