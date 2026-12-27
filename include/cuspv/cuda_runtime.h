@@ -209,6 +209,7 @@
 #define cudaDevAttrCooperativeMultiDeviceLaunch                                \
   hipDeviceAttributeCooperativeMultiDeviceLaunch
 #define cudaDevAttrDeviceOverlap hipDeviceAttributeDeviceOverlap
+#define cudaDevAttrGpuOverlap hipDeviceAttributeDeviceOverlap
 #define cudaDevAttrDirectManagedMemAccessFromHost                              \
   hipDeviceAttributeDirectManagedMemAccessFromHost
 #define cudaDevAttrGlobalL1CacheSupported                                      \
