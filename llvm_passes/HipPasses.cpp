@@ -1554,6 +1554,157 @@ static Value *blockSum(Module &M, IRBuilder<> &B, Value *V) {
   return N;
 }
 
+// Logical SPIR-V has no function pointers: an address-taken device function
+// gets a number, and an indirect call switches over the functions of its type.
+class HipVulkanLowerIndirectCallsPass
+    : public HipRequiredPassInfoMixin<HipVulkanLowerIndirectCallsPass> {
+public:
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    SmallVector<CallInst *> Calls;
+    for (Function &F : M)
+      for (Instruction &I : instructions(F))
+        if (auto *CI = dyn_cast<CallInst>(&I); CI && CI->isIndirectCall())
+          Calls.push_back(CI);
+
+    auto *I64 = Type::getInt64Ty(M.getContext());
+    auto TakesAddress = [](Use &U) {
+      if (isa<GlobalAlias, BlockAddress>(U.getUser()))
+        return false;
+      auto *CB = dyn_cast<CallBase>(U.getUser());
+      return !CB || !CB->isCallee(&U);
+    };
+    SmallVector<std::pair<Function *, ConstantInt *>> Targets;
+    for (Function &F : M)
+      if (!F.isDeclaration() && F.getCallingConv() != CallingConv::SPIR_KERNEL &&
+          F.hasAddressTaken(nullptr, false, true, true) &&
+          any_of(F.uses(), TakesAddress))
+        Targets.push_back({&F, ConstantInt::get(cast<IntegerType>(I64),
+                                                Targets.size() + 1)});
+    bool Changed = false;
+    for (Function &F : make_early_inc_range(M))
+      Changed |= passAsIntegers(F);
+    if (Calls.empty() && Targets.empty())
+      return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+
+    for (auto [F, Id] : Targets)
+      F->replaceUsesWithIf(ConstantExpr::getIntToPtr(Id, F->getType()),
+                           TakesAddress);
+
+    for (CallInst *CI : Calls) {
+      IRBuilder<> B(CI);
+      if (auto *Load = dyn_cast<LoadInst>(CI->getCalledOperand()))
+        loadAsInteger(Load);
+      auto *FromInt = dyn_cast<IntToPtrInst>(CI->getCalledOperand());
+      Value *Id = FromInt ? B.CreateZExtOrTrunc(FromInt->getOperand(0), I64)
+                          : B.CreatePtrToInt(CI->getCalledOperand(), I64);
+      CI->setTailCallKind(CallInst::TCK_None);
+      BasicBlock *Head = CI->getParent();
+      BasicBlock *Tail = Head->splitBasicBlock(CI);
+      auto *None = BasicBlock::Create(M.getContext(), "", Head->getParent(), Tail);
+      Head->getTerminator()->eraseFromParent();
+      auto *Switch = SwitchInst::Create(Id, None, Targets.size(), Head);
+
+      // A pointer to no function here aborts the launch.
+      B.SetInsertPoint(None);
+      // The argument is the abort message.
+      B.CreateCall(M.getOrInsertFunction("__chipspv_abort", B.getVoidTy(),
+                                         B.getPtrTy(4)),
+                   ConstantPointerNull::get(B.getPtrTy(4)));
+      B.CreateBr(Tail);
+
+      PHINode *Result = nullptr;
+      if (!CI->getType()->isVoidTy()) {
+        B.SetInsertPoint(Tail, Tail->begin());
+        Result = B.CreatePHI(CI->getType(), Targets.size() + 1);
+        Result->addIncoming(PoisonValue::get(CI->getType()), None);
+      }
+      for (auto [F, Num] : Targets) {
+        if (F->getFunctionType() != CI->getFunctionType() ||
+            any_of(seq(CI->arg_size()), [&, F = F](unsigned I) {
+              return F->getParamByValType(I) != CI->getParamByValType(I);
+            }))
+          continue;
+        auto *Case =
+            BasicBlock::Create(M.getContext(), "", Head->getParent(), Tail);
+        Switch->addCase(Num, Case);
+        B.SetInsertPoint(Case);
+        auto *Direct = cast<CallInst>(B.Insert(CI->clone()));
+        Direct->setCalledFunction(F);
+        B.CreateBr(Tail);
+        if (Result)
+          Result->addIncoming(Direct, Case);
+      }
+      if (Result)
+        CI->replaceAllUsesWith(Result);
+      CI->eraseFromParent();
+      if (FromInt && FromInt->use_empty())
+        FromInt->eraseFromParent();
+    }
+    return PreservedAnalyses::none();
+  }
+
+private:
+  // Loaded as an integer, a function pointer in a struct or a device variable
+  // is not taken for a data pointer by the later passes.
+  static void loadAsInteger(LoadInst *Load) {
+    IRBuilder<> B(Load);
+    Value *Int = B.CreateAlignedLoad(B.getInt64Ty(), Load->getPointerOperand(),
+                                     Load->getAlign(), Load->isVolatile());
+    for (User *U : make_early_inc_range(Load->users())) {
+      auto *Cmp = dyn_cast<ICmpInst>(U);
+      if (!Cmp || !isa<ConstantPointerNull>(Cmp->getOperand(1)))
+        continue;
+      B.SetInsertPoint(Cmp);
+      Cmp->replaceAllUsesWith(
+          B.CreateICmp(Cmp->getPredicate(), Int, B.getInt64(0)));
+      Cmp->eraseFromParent();
+    }
+    if (!Load->use_empty()) {
+      B.SetInsertPoint(Load);
+      Load->replaceAllUsesWith(B.CreateIntToPtr(Int, Load->getType()));
+    }
+    Load->eraseFromParent();
+  }
+
+  // A kernel's data pointers are CrossWorkgroup, so a generic one that is not
+  // byval points to a function: the kernel takes its number as an integer.
+  static bool passAsIntegers(Function &F) {
+    if (F.getCallingConv() != CallingConv::SPIR_KERNEL || F.isDeclaration())
+      return false;
+    auto IsFnPtr = [](Argument &A) {
+      return A.getType()->isPointerTy() && !A.hasByValAttr() &&
+             A.getType()->getPointerAddressSpace() == 0;
+    };
+    if (none_of(F.args(), IsFnPtr))
+      return false;
+    auto *I64 = Type::getInt64Ty(F.getContext());
+    SmallVector<Type *> Tys;
+    for (Argument &A : F.args())
+      Tys.push_back(IsFnPtr(A) ? I64 : A.getType());
+    auto *NF = Function::Create(
+        FunctionType::get(F.getReturnType(), Tys, false), F.getLinkage(),
+        F.getAddressSpace(), "", F.getParent());
+    NF->takeName(&F);
+    NF->copyAttributesFrom(&F);
+    NF->copyMetadata(&F, 0);
+    NF->splice(NF->begin(), &F);
+    IRBuilder<> B(&NF->getEntryBlock(), NF->getEntryBlock().begin());
+    for (auto [Old, New] : zip(F.args(), NF->args())) {
+      New.takeName(&Old);
+      Value *V = &New;
+      if (IsFnPtr(Old)) {
+        NF->setAttributes(NF->getAttributes().removeParamAttributes(
+            F.getContext(), New.getArgNo()));
+        V = B.CreateIntToPtr(&New, Old.getType());
+      }
+      Old.replaceAllUsesWith(V);
+    }
+    F.replaceAllUsesWith(NF);
+    F.eraseFromParent();
+    return true;
+  }
+};
+
 // Vulkan has no inline assembly. An empty one only hides a value from the
 // optimiser, which is done with it here.
 class HipVulkanDropEmptyAsmPass
@@ -3377,7 +3528,9 @@ class HipVulkanSplitPointerFieldsPass
   static Type *withoutPtrs(const DataLayout &DL, Type *T, uint64_t Off,
                            SmallVectorImpl<std::pair<uint64_t, Type *>> &PtrOffs) {
     if (T->isPointerTy()) {
-      PtrOffs.emplace_back(Off, T);
+      // A function pointer (address space 0) is a number, not a buffer.
+      if (T->getPointerAddressSpace() != 0)
+        PtrOffs.emplace_back(Off, T);
       return DL.getIntPtrType(T);
     }
     if (auto *ST = dyn_cast<StructType>(T)) {
@@ -5564,6 +5717,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(RemoveNoInlineOptNoneAttrsPass());
   MPM.addPass(HipEmitLoweredNamesPass());
   MPM.addPass(HipStripUsedIntrinsicsPass());
+  MPM.addPass(HipVulkanLowerIndirectCallsPass());
   MPM.addPass(HipAbortPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanDropEmptyAsmPass()));
   MPM.addPass(HipVulkanLowerBuiltinsPass());
