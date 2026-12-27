@@ -2344,6 +2344,12 @@ void CHIPExecItemVulkan::setupAllArgs() {
     if (IsNull)
       HipPtr = Ctx->getNullArgPlaceholder();
     const auto *Entry = Ctx->getDevPtrEntryContaining(HipPtr, Offset);
+    // One past the end of an allocation is a valid pointer to step back from.
+    if (Entry == nullptr) {
+      Entry = Ctx->getDevPtrEntryContaining(
+          static_cast<const char *>(HipPtr) - 1, Offset);
+      Offset += Entry != nullptr;
+    }
     // Pointers chipStar did not allocate (plain host memory) are not
     // accessible from the device; bind the placeholder, so a kernel that only
     // passes the pointer along (e.g. to a stateless functor) still runs.
@@ -2411,7 +2417,8 @@ void *CHIPContextVulkan::allocateImpl(size_t Size, size_t Alignment,
 
   VkBufferCreateInfo BufInfo{};
   BufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  BufInfo.size = Size;
+  // A spare byte keeps one allocation's end from being the next one's start.
+  BufInfo.size = Size + 1;
   BufInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                   VK_BUFFER_USAGE_TRANSFER_DST_BIT |
