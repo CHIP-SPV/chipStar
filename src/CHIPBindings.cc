@@ -6272,7 +6272,7 @@ hipError_t hipMemcpyToSymbolAsyncInternal(const void *Symbol, const void *Src,
   if (!Symbol)
     CHIPERR_LOG_AND_THROW("Destination is invalid symbol!",
                           hipErrorInvalidSymbol);
-  if (!Src)
+  if (!Src && SizeBytes)
     CHIPERR_LOG_AND_THROW("Source is nullptr!", hipErrorInvalidValue);
   if (!(Kind == hipMemcpyHostToDevice || Kind == hipMemcpyDeviceToDevice ||
         Kind == hipMemcpyDefault))
@@ -6293,6 +6293,8 @@ hipError_t hipMemcpyToSymbolAsyncInternal(const void *Symbol, const void *Src,
   if (Offset + SizeBytes > Var->getSize())
     CHIPERR_LOG_AND_THROW("Copy has out-of-bounds accesses!",
                           hipErrorInvalidValue);
+  if (!SizeBytes)
+    return hipSuccess;
   void *DevPtr = Var->getDevAddr();
   assert(DevPtr && "Found the symbol but not its device address?");
 
@@ -6335,7 +6337,7 @@ hipError_t hipMemcpyFromSymbolAsyncInternal(void *Dst, const void *Symbol,
                                             hipMemcpyKind Kind,
                                             hipStream_t Stream) {
 
-  if (!Dst)
+  if (!Dst && SizeBytes)
     CHIPERR_LOG_AND_THROW("Destination is nullptr!", hipErrorInvalidValue);
   if (!Symbol)
     CHIPERR_LOG_AND_THROW("Source is invalid symbol!", hipErrorInvalidSymbol);
@@ -6356,6 +6358,8 @@ hipError_t hipMemcpyFromSymbolAsyncInternal(void *Dst, const void *Symbol,
   if (Offset + SizeBytes > Var->getSize())
     CHIPERR_LOG_AND_THROW("Copy has out-of-bounds accesses!",
                           hipErrorInvalidValue);
+  if (!SizeBytes)
+    return hipSuccess;
   void *DevPtr = Var->getDevAddr();
 
   ChipQueue->memCopyAsync(Dst, (void *)((intptr_t)DevPtr + Offset), SizeBytes,
@@ -7330,7 +7334,6 @@ hipError_t hipMemcpyToSymbol_spt(const void *symbol, const void *src,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(symbol, src);
   hipError_t Res = hipMemcpyToSymbolAsyncInternal(
       symbol, src, sizeBytes, offset, kind, hipStreamPerThread);
   if (hipSuccess != Res)
@@ -7345,7 +7348,6 @@ hipError_t hipMemcpyFromSymbol_spt(void *dst, const void *symbol,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(dst, symbol);
   hipError_t Res = hipMemcpyFromSymbolAsyncInternal(
       dst, symbol, sizeBytes, offset, kind, hipStreamPerThread);
   if (hipSuccess != Res)
