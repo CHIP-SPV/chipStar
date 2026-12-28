@@ -126,6 +126,7 @@ add_hipcc_test(TestFix1909VectorTypesCxx11.cpp
 add_shell_test(TestFix1679DynMemCloneMemoryAttr.bash)
 
 add_hipcc_test(TestFixDivideNameLeak.hip HIPCC_OPTIONS -fsyntax-only)
+add_hipcc_test(TestFix2876OclNameLeak.hip HIPCC_OPTIONS -fsyntax-only)
 add_hipcc_test(TestAtomicAddNoRet.hip HIPCC_OPTIONS -fsyntax-only)
 add_hipcc_test(TestFix2796Trap.hip HIPCC_OPTIONS -fsyntax-only)
 add_hipcc_test(TestFloat128Macros.hip TEST_NAME TestFloat128gnupp14
@@ -347,10 +348,21 @@ add_shell_test(TestFix2108AbortUsedList.bash)
 if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
   add_shell_test(TestFix2115KernelInUsedList.bash)
 endif()
+# With the option OFF this test's holder becomes a kernel argument and is removed.
+if(CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS)
+  add_shell_test(TestFix2217LocalHolderVisibility.bash)
+endif()
 add_shell_test(TestFix1640AggregateInitGlobalAddress.bash)
 # A float division allowed 2.5 ulp keeps its plain fdiv (#2778).
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanRelaxedDivide.bash)
+  add_shell_test(TestVulkanSharedNullAtomic.bash)
+  add_shell_test(TestVulkanSharedIntToPtr.bash)
+  add_shell_test(TestVulkanSharedPtrToInt.bash)
+  add_shell_test(TestVulkanDeadPointerStore.bash)
+  add_shell_test(TestVulkanPrivateSelectLoad.bash)
+  add_shell_test(TestVulkanRetypeVectorSize.bash)
+  add_shell_test(TestVulkanSplitPointerVectors.bash)
 endif()
 if(CHIP_LLVM_USE_INTERGRATED_SPIRV)
   add_shell_test(TestFix1654FPContract.bash)
@@ -360,6 +372,10 @@ endif()
 # HipVerify must validate with the backend's producer, not llvm-spirv (#2100).
 if(CHIP_HIPVERIFY_BACKEND_EXT)
   add_shell_test(TestFix2100VerifyProducer.bash)
+endif()
+if(LLVM_VERSION_MAJOR GREATER_EQUAL 23 AND NOT CHIP_LLVM_USE_INTERGRATED_SPIRV
+   AND NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  add_shell_test(TestFix2238VerifyVersionedTriple.bash)
 endif()
 # Fail the day the SPIR-V backend fixes the bug behind a native Vulkan
 # workaround (#1738, #1742). Read their headers before acting.

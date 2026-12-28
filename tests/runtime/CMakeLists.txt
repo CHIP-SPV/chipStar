@@ -100,6 +100,7 @@ set(RUNTIME_TESTS_MANUAL
   TestFix1962PooledResidencyEviction.hip # guarded on LevelZero_LIBRARY
   TestFix2282ReinitPerThreadQueue.hip # guarded on LevelZero_LIBRARY
   TestL0FinishSharedWithExternalCmdList.hip # guarded on LevelZero_LIBRARY
+  TestFix2285NativeContextRetain.hip # guarded on OpenCL_LIBRARY
   TestFix315PlatformOutOfRange.hip # run under env -u CHIP_DEVICE_TYPE, registered below
   TestFix1604ClFlushErrorMap.hip  # run under an interposer by a driver script
   TestFix2008ClSetEventCallbackErrorMap.hip # links an interposer
@@ -176,6 +177,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanLocalSelfPointer.hip)
   # Native Vulkan only: its lowering of an integer used as a pointer.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanIntToPtr.hip)
+  # Native Vulkan only: its widening of 8 bit atomics.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSubwordAtomic.hip)
   # Native Vulkan only: its lowering of a local array of pointers.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPointerArrayIndex.hip)
   # Native Vulkan only: its atomic helper lowering.
@@ -200,6 +203,12 @@ endif()
 if(NOT CHIP_ENABLE_DEVICE_PROGRAM_SCOPE_GLOBALS AND NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestPointerSelection.hip
     TestSharedFloatAtomicAdd.hip)
+  # Reading a device variable outside a kernel needs program-scope globals.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2952VulkanGlobalVarInHelper.hip)
+endif()
+# Native Vulkan only: it turns calls through function pointers into a switch.
+if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2947VulkanFunctionPointer.hip)
 endif()
 # Native Vulkan only: its lowering of shared float atomics.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
@@ -324,6 +333,7 @@ if(NOT APPLE)
 endif()
 if(OpenCL_LIBRARY) # Depends on OpenCL
   add_hip_runtime_test(TestBufferDevAddr.hip)
+  add_hip_runtime_test(TestFix2285NativeContextRetain.hip)
 endif()
 if(LevelZero_LIBRARY) # Depends on Level Zero
   add_hip_runtime_test(TestFix1962PooledResidencyEviction.hip)
