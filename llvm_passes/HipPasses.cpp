@@ -47,6 +47,7 @@
 #include "HipCanonicalizeGEP.h"
 #include "HipCoalesceDuplicatePhiPreds.h"
 
+#include "llvm/Analysis/VectorUtils.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Analysis/ConstantFolding.h"
@@ -70,6 +71,7 @@
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
 #include "llvm/Transforms/Scalar/DCE.h"
+#include "llvm/Transforms/Scalar/DeadStoreElimination.h"
 #include "llvm/Transforms/Scalar/StructurizeCFG.h"
 #include "llvm/Transforms/Utils/FixIrreducible.h"
 #include "llvm/Transforms/Utils/UnifyLoopExits.h"
@@ -1554,6 +1556,244 @@ static Value *blockSum(Module &M, IRBuilder<> &B, Value *V) {
   return N;
 }
 
+// Logical SPIR-V has no function pointers: an address-taken device function
+// gets a number, and an indirect call switches over the functions of its type.
+class HipVulkanLowerIndirectCallsPass
+    : public HipRequiredPassInfoMixin<HipVulkanLowerIndirectCallsPass> {
+public:
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    SmallVector<CallInst *> Calls;
+    for (Function &F : M)
+      for (Instruction &I : instructions(F))
+        if (auto *CI = dyn_cast<CallInst>(&I); CI && CI->isIndirectCall())
+          Calls.push_back(CI);
+
+    auto *I64 = Type::getInt64Ty(M.getContext());
+    auto TakesAddress = [](Use &U) {
+      if (isa<GlobalAlias, BlockAddress>(U.getUser()))
+        return false;
+      auto *CB = dyn_cast<CallBase>(U.getUser());
+      return !CB || !CB->isCallee(&U);
+    };
+    SmallVector<std::pair<Function *, ConstantInt *>> Targets;
+    for (Function &F : M)
+      if (!F.isDeclaration() && F.getCallingConv() != CallingConv::SPIR_KERNEL &&
+          F.hasAddressTaken(nullptr, false, true, true) &&
+          any_of(F.uses(), TakesAddress))
+        Targets.push_back({&F, ConstantInt::get(cast<IntegerType>(I64),
+                                                Targets.size() + 1)});
+    bool Changed = false;
+    for (Function &F : make_early_inc_range(M))
+      Changed |= passAsIntegers(F);
+    if (Calls.empty() && Targets.empty())
+      return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+
+    for (auto [F, Id] : Targets)
+      F->replaceUsesWithIf(ConstantExpr::getIntToPtr(Id, F->getType()),
+                           TakesAddress);
+
+    for (CallInst *CI : Calls) {
+      IRBuilder<> B(CI);
+      if (auto *Load = dyn_cast<LoadInst>(CI->getCalledOperand()))
+        loadAsInteger(Load);
+      auto *FromInt = dyn_cast<IntToPtrInst>(CI->getCalledOperand());
+      Value *Id = FromInt ? B.CreateZExtOrTrunc(FromInt->getOperand(0), I64)
+                          : B.CreatePtrToInt(CI->getCalledOperand(), I64);
+      CI->setTailCallKind(CallInst::TCK_None);
+      BasicBlock *Head = CI->getParent();
+      BasicBlock *Tail = Head->splitBasicBlock(CI);
+      auto *None = BasicBlock::Create(M.getContext(), "", Head->getParent(), Tail);
+      Head->getTerminator()->eraseFromParent();
+      auto *Switch = SwitchInst::Create(Id, None, Targets.size(), Head);
+
+      // A pointer to no function here aborts the launch.
+      B.SetInsertPoint(None);
+      // The argument is the abort message.
+      B.CreateCall(M.getOrInsertFunction("__chipspv_abort", B.getVoidTy(),
+                                         B.getPtrTy(4)),
+                   ConstantPointerNull::get(B.getPtrTy(4)));
+      B.CreateBr(Tail);
+
+      PHINode *Result = nullptr;
+      if (!CI->getType()->isVoidTy()) {
+        B.SetInsertPoint(Tail, Tail->begin());
+        Result = B.CreatePHI(CI->getType(), Targets.size() + 1);
+        Result->addIncoming(PoisonValue::get(CI->getType()), None);
+      }
+      for (auto [F, Num] : Targets) {
+        if (F->getFunctionType() != CI->getFunctionType() ||
+            any_of(seq(CI->arg_size()), [&, F = F](unsigned I) {
+              return F->getParamByValType(I) != CI->getParamByValType(I);
+            }))
+          continue;
+        auto *Case =
+            BasicBlock::Create(M.getContext(), "", Head->getParent(), Tail);
+        Switch->addCase(Num, Case);
+        B.SetInsertPoint(Case);
+        auto *Direct = cast<CallInst>(B.Insert(CI->clone()));
+        Direct->setCalledFunction(F);
+        B.CreateBr(Tail);
+        if (Result)
+          Result->addIncoming(Direct, Case);
+      }
+      if (Result)
+        CI->replaceAllUsesWith(Result);
+      CI->eraseFromParent();
+      if (FromInt && FromInt->use_empty())
+        FromInt->eraseFromParent();
+    }
+    return PreservedAnalyses::none();
+  }
+
+private:
+  // Loaded as an integer, a function pointer in a struct or a device variable
+  // is not taken for a data pointer by the later passes.
+  static void loadAsInteger(LoadInst *Load) {
+    IRBuilder<> B(Load);
+    Value *Int = B.CreateAlignedLoad(B.getInt64Ty(), Load->getPointerOperand(),
+                                     Load->getAlign(), Load->isVolatile());
+    for (User *U : make_early_inc_range(Load->users())) {
+      auto *Cmp = dyn_cast<ICmpInst>(U);
+      if (!Cmp || !isa<ConstantPointerNull>(Cmp->getOperand(1)))
+        continue;
+      B.SetInsertPoint(Cmp);
+      Cmp->replaceAllUsesWith(
+          B.CreateICmp(Cmp->getPredicate(), Int, B.getInt64(0)));
+      Cmp->eraseFromParent();
+    }
+    if (!Load->use_empty()) {
+      B.SetInsertPoint(Load);
+      Load->replaceAllUsesWith(B.CreateIntToPtr(Int, Load->getType()));
+    }
+    Load->eraseFromParent();
+  }
+
+  // A kernel's data pointers are CrossWorkgroup, so a generic one that is not
+  // byval points to a function: the kernel takes its number as an integer.
+  static bool passAsIntegers(Function &F) {
+    if (F.getCallingConv() != CallingConv::SPIR_KERNEL || F.isDeclaration())
+      return false;
+    auto IsFnPtr = [](Argument &A) {
+      return A.getType()->isPointerTy() && !A.hasByValAttr() &&
+             A.getType()->getPointerAddressSpace() == 0;
+    };
+    if (none_of(F.args(), IsFnPtr))
+      return false;
+    auto *I64 = Type::getInt64Ty(F.getContext());
+    SmallVector<Type *> Tys;
+    for (Argument &A : F.args())
+      Tys.push_back(IsFnPtr(A) ? I64 : A.getType());
+    auto *NF = Function::Create(
+        FunctionType::get(F.getReturnType(), Tys, false), F.getLinkage(),
+        F.getAddressSpace(), "", F.getParent());
+    NF->takeName(&F);
+    NF->copyAttributesFrom(&F);
+    NF->copyMetadata(&F, 0);
+    NF->splice(NF->begin(), &F);
+    IRBuilder<> B(&NF->getEntryBlock(), NF->getEntryBlock().begin());
+    for (auto [Old, New] : zip(F.args(), NF->args())) {
+      New.takeName(&Old);
+      Value *V = &New;
+      if (IsFnPtr(Old)) {
+        NF->setAttributes(NF->getAttributes().removeParamAttributes(
+            F.getContext(), New.getArgNo()));
+        V = B.CreateIntToPtr(&New, Old.getType());
+      }
+      Old.replaceAllUsesWith(V);
+    }
+    F.replaceAllUsesWith(NF);
+    F.eraseFromParent();
+    return true;
+  }
+};
+
+// SROA packs a struct of pointers (a zip iterator) into <N x ptr>, which Vulkan
+// cannot express: store its elements one by one, through an array.
+class HipVulkanSplitPointerVectorsPass
+    : public HipRequiredPassInfoMixin<HipVulkanSplitPointerVectorsPass> {
+  static FixedVectorType *ptrVector(Type *T) {
+    auto *VT = dyn_cast<FixedVectorType>(T);
+    return VT && VT->getElementType()->isPointerTy() ? VT : nullptr;
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    const DataLayout &DL = F.getDataLayout();
+    bool Changed = false;
+    // Loads first, so that every extract and store below finds scalars.
+    SmallVector<WeakTrackingVH> Uses;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      if (isa<ExtractElementInst, StoreInst>(I))
+        Uses.push_back(&I);
+      else if (auto *AI = dyn_cast<AllocaInst>(&I)) {
+        if (auto *VT = ptrVector(AI->getAllocatedType())) {
+          // The same size: <3 x ptr> is padded to four pointers.
+          AI->setAllocatedType(ArrayType::get(
+              VT->getElementType(),
+              DL.getTypeAllocSize(VT) /
+                  DL.getTypeStoreSize(VT->getElementType())));
+          Changed = true;
+        }
+      } else if (auto *LI = dyn_cast<LoadInst>(&I)) {
+        auto *VT = ptrVector(LI->getType());
+        if (!VT || !LI->isSimple())
+          continue;
+        IRBuilder<> B(LI);
+        uint64_t Size = DL.getTypeStoreSize(VT->getElementType());
+        Value *Vec = PoisonValue::get(VT);
+        for (unsigned E = 0; E < VT->getNumElements(); ++E)
+          Vec = B.CreateInsertElement(
+              Vec,
+              B.CreateAlignedLoad(
+                  VT->getElementType(),
+                  B.CreateConstInBoundsGEP1_64(B.getInt8Ty(),
+                                               LI->getPointerOperand(),
+                                               E * Size),
+                  commonAlignment(LI->getAlign(), E * Size)),
+              E);
+        LI->replaceAllUsesWith(Vec);
+        LI->eraseFromParent();
+        Changed = true;
+      }
+    }
+    for (WeakTrackingVH &H : Uses) {
+      if (auto *EE = dyn_cast_or_null<ExtractElementInst>(H)) {
+        auto *VT = ptrVector(EE->getVectorOperandType());
+        auto *Idx = dyn_cast<ConstantInt>(EE->getIndexOperand());
+        if (!VT || !Idx || !Idx->getValue().ult(VT->getNumElements()))
+          continue;
+        if (Value *V = findScalarElement(EE->getVectorOperand(),
+                                         Idx->getZExtValue())) {
+          EE->replaceAllUsesWith(V);
+          RecursivelyDeleteTriviallyDeadInstructions(EE);
+          Changed = true;
+        }
+      } else if (auto *SI = dyn_cast_or_null<StoreInst>(H)) {
+        auto *VT = ptrVector(SI->getValueOperand()->getType());
+        if (!VT || !SI->isSimple())
+          continue;
+        IRBuilder<> B(SI);
+        uint64_t Size = DL.getTypeStoreSize(VT->getElementType());
+        for (unsigned E = 0; E < VT->getNumElements(); ++E) {
+          Value *V = findScalarElement(SI->getValueOperand(), E);
+          if (!V)
+            V = B.CreateExtractElement(SI->getValueOperand(), E);
+          B.CreateAlignedStore(
+              V,
+              B.CreateConstInBoundsGEP1_64(B.getInt8Ty(),
+                                           SI->getPointerOperand(), E * Size),
+              commonAlignment(SI->getAlign(), E * Size));
+        }
+        Value *Vec = SI->getValueOperand();
+        SI->eraseFromParent();
+        RecursivelyDeleteTriviallyDeadInstructions(Vec);
+        Changed = true;
+      }
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Vulkan has no inline assembly. An empty one only hides a value from the
 // optimiser, which is done with it here.
 class HipVulkanDropEmptyAsmPass
@@ -2494,33 +2734,130 @@ public:
 };
 
 // Logical SPIR-V cannot select between variables, so a load through a select
-// of two pointers that are safe to load becomes a select of two loads, and a
-// store through one becomes a store on each side of a branch.
+// of two pointers that are safe to load becomes a select of two loads. A store,
+// or a load that may fault from a private pointer, goes on each side of a
+// branch instead. A
+// load through a phi of whole variables selects among a load of each by number.
 class HipVulkanSpeculateSelectLoadsPass
     : public HipRequiredPassInfoMixin<HipVulkanSpeculateSelectLoadsPass> {
+  // Collects the variables V is chosen from. False for any other source.
+  static bool findVariables(Value *V, SmallPtrSetImpl<Value *> &Seen,
+                            SmallSetVector<AllocaInst *, 4> &Vars) {
+    if (auto *A = dyn_cast<AllocaInst>(V)) {
+      Vars.insert(A);
+      return A->isStaticAlloca();
+    }
+    if (isa<PoisonValue>(V) || !Seen.insert(V).second)
+      return true;
+    if (auto *S = dyn_cast<SelectInst>(V))
+      return findVariables(S->getTrueValue(), Seen, Vars) &&
+             findVariables(S->getFalseValue(), Seen, Vars);
+    auto *P = dyn_cast<PHINode>(V);
+    return P && all_of(P->incoming_values(), [&](Value *In) {
+             return findVariables(In, Seen, Vars);
+           });
+  }
+
+  // The number in Vars of the variable V points to.
+  static Value *number(Value *V, const SmallSetVector<AllocaInst *, 4> &Vars,
+                       DenseMap<Value *, Value *> &Done) {
+    Type *I32 = Type::getInt32Ty(V->getContext());
+    if (auto *A = dyn_cast<AllocaInst>(V))
+      return ConstantInt::get(I32, llvm::find(Vars, A) - Vars.begin());
+    if (isa<PoisonValue>(V))
+      return PoisonValue::get(I32);
+    if (Value *N = Done.lookup(V))
+      return N;
+    if (auto *S = dyn_cast<SelectInst>(V)) {
+      // Unreachable code may hold a select of itself.
+      Done[V] = PoisonValue::get(I32);
+      Value *T = number(S->getTrueValue(), Vars, Done);
+      Value *E = number(S->getFalseValue(), Vars, Done);
+      return Done[V] =
+                 IRBuilder<>(S).CreateSelect(S->getCondition(), T, E);
+    }
+    auto *P = cast<PHINode>(V);
+    auto *N = PHINode::Create(I32, P->getNumIncomingValues(), "",
+                              P->getIterator());
+    Done[V] = N;
+    for (unsigned I = 0; I < P->getNumIncomingValues(); ++I)
+      N->addIncoming(number(P->getIncomingValue(I), Vars, Done),
+                     P->getIncomingBlock(I));
+    return N;
+  }
+
+  // The private pointer behind a cast of it to generic, else P.
+  static Value *uncast(Value *P) {
+    if (auto *C = dyn_cast<AddrSpaceCastInst>(P); C && !C->getSrcAddressSpace())
+      return C->getPointerOperand();
+    return P;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
     SmallVector<LoadInst *, 8> Work;
     for (Instruction &I : instructions(F))
       if (auto *L = dyn_cast<LoadInst>(&I); L && L->isSimple())
-        if (auto *S = dyn_cast<SelectInst>(L->getPointerOperand());
-            S && all_of(ArrayRef<Value *>{S->getTrueValue(),
-                                          S->getFalseValue()},
-                        [&](Value *P) {
-                          return isDereferenceableAndAlignedPointer(
-                              P, L->getType(), L->getAlign(), DL);
-                        }))
-          Work.push_back(L);
-    for (LoadInst *L : Work) {
-      auto *S = cast<SelectInst>(L->getPointerOperand());
-      IRBuilder<> B(L);
-      auto Load = [&](Value *P) {
-        return B.CreateAlignedLoad(L->getType(), P, L->getAlign());
+        Work.push_back(L);
+    bool Changed = false;
+    // By index: rewriting a nested choice appends the new loads.
+    for (unsigned I = 0; I < Work.size(); ++I) {
+      LoadInst *L = Work[I];
+      auto Load = [&](BasicBlock::iterator At, Value *P) {
+        auto *C = cast<LoadInst>(L->clone());
+        C->setOperand(0, uncast(P));
+        C->insertBefore(At);
+        Work.push_back(C);
+        return C;
       };
-      L->replaceAllUsesWith(B.CreateSelect(
-          S->getCondition(), Load(S->getTrueValue()), Load(S->getFalseValue())));
+      // A load that may read a pointer the program did not choose.
+      auto Speculate = [&](Value *P) {
+        LoadInst *C = Load(L->getIterator(), P);
+        C->dropUBImplyingAttrsAndMetadata();
+        return C;
+      };
+      Value *New;
+      if (auto *S = dyn_cast<SelectInst>(L->getPointerOperand())) {
+        Value *T = S->getTrueValue(), *E = S->getFalseValue();
+        auto Safe = [&](Value *P) {
+          return isDereferenceableAndAlignedPointer(P, L->getType(),
+                                                    L->getAlign(), DL);
+        };
+        if (Safe(T) && Safe(E)) {
+          IRBuilder<> B(L);
+          New = B.CreateSelect(S->getCondition(), Speculate(T), Speculate(E));
+        } else if (!L->getPointerAddressSpace() || uncast(T) != T ||
+                   uncast(E) != E) {
+          Instruction *Then, *Else;
+          SplitBlockAndInsertIfThenElse(S->getCondition(), L, &Then, &Else);
+          auto *Phi = PHINode::Create(L->getType(), 2, "", L->getIterator());
+          Phi->addIncoming(Load(Then->getIterator(), T), Then->getParent());
+          Phi->addIncoming(Load(Else->getIterator(), E), Else->getParent());
+          New = Phi;
+        } else
+          continue;
+      } else if (isa<PHINode>(L->getPointerOperand())) {
+        SmallPtrSet<Value *, 8> Seen;
+        SmallSetVector<AllocaInst *, 4> Vars;
+        if (!findVariables(L->getPointerOperand(), Seen, Vars) ||
+            Vars.empty() || !all_of(Vars, [&](AllocaInst *A) {
+              return isDereferenceableAndAlignedPointer(A, L->getType(),
+                                                        L->getAlign(), DL);
+            }))
+          continue;
+        DenseMap<Value *, Value *> Done;
+        Value *N = number(L->getPointerOperand(), Vars, Done);
+        IRBuilder<> B(L);
+        New = Speculate(Vars[0]);
+        for (unsigned K = 1; K < Vars.size(); ++K)
+          New = B.CreateSelect(B.CreateICmpEQ(N, B.getInt32(K)),
+                               Speculate(Vars[K]), New);
+      } else
+        continue;
+      L->replaceAllUsesWith(New);
       L->eraseFromParent();
+      Changed = true;
     }
     SmallVector<StoreInst *, 8> Stores;
     for (Instruction &I : instructions(F))
@@ -2539,8 +2876,8 @@ public:
       }
       St->eraseFromParent();
     }
-    return Work.empty() && Stores.empty() ? PreservedAnalyses::all()
-                                          : PreservedAnalyses::none();
+    return !Changed && Stores.empty() ? PreservedAnalyses::all()
+                                      : PreservedAnalyses::none();
   }
 };
 
@@ -2621,6 +2958,13 @@ class HipVulkanSharedNullPointerPass
            any_of(Cmp->operands(), IsaPred<ConstantPointerNull>);
   }
 
+  static bool isAtomicThrough(User *U, Value *V) {
+    if (auto *RMW = dyn_cast<AtomicRMWInst>(U))
+      return RMW->getValOperand() != V;
+    auto *CX = dyn_cast<AtomicCmpXchgInst>(U);
+    return CX && CX->getCompareOperand() != V && CX->getNewValOperand() != V;
+  }
+
   // Any other user of a phi or select could tell a null from element 0.
   static bool usersAllowed(const Tree &Nodes) {
     return all_of(Nodes, [&](Value *V) {
@@ -2628,7 +2972,7 @@ class HipVulkanSharedNullPointerPass
         if (auto *St = dyn_cast<StoreInst>(U))
           return St->getValueOperand() != V;
         return Nodes.contains(U) || isa<LoadInst, GetElementPtrInst>(U) ||
-               isNullTest(U);
+               isAtomicThrough(U, V) || isNullTest(U);
       });
     });
   }
@@ -2640,7 +2984,7 @@ class HipVulkanSharedNullPointerPass
         return St->getValueOperand() != V;
       if (isa<GetElementPtrInst, SelectInst>(U))
         return onlyDereferenced(U);
-      return isa<LoadInst>(U);
+      return isa<LoadInst>(U) || isAtomicThrough(U, V);
     });
   }
 
@@ -2748,6 +3092,21 @@ class HipVulkanSharedNullPointerPass
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     bool Changed = false;
+    // An access through a literal null never runs, and has no SPIR-V form.
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      const Value *P = getLoadStorePointerOperand(&I);
+      if (auto *RMW = dyn_cast<AtomicRMWInst>(&I))
+        P = RMW->getPointerOperand();
+      else if (auto *CX = dyn_cast<AtomicCmpXchgInst>(&I))
+        P = CX->getPointerOperand();
+      if (P && isa<ConstantPointerNull>(P) &&
+          P->getType()->getPointerAddressSpace() == SPIRV_WORKGROUP_AS) {
+        if (!I.use_empty())
+          I.replaceAllUsesWith(PoisonValue::get(I.getType()));
+        I.eraseFromParent();
+        Changed = true;
+      }
+    }
     SmallVector<WeakTrackingVH, 8> Roots;
     for (Instruction &I : instructions(F))
       if (auto *Cmp = dyn_cast<ICmpInst>(&I)) {
@@ -3258,6 +3617,129 @@ public:
   }
 };
 
+// Gives a void function one exit block: its returns and its unreachables, which
+// are undefined behaviour to reach, branch to it.
+class HipVulkanSingleExitPass
+    : public HipRequiredPassInfoMixin<HipVulkanSingleExitPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    SmallVector<Instruction *, 4> Exits;
+    for (BasicBlock &BB : F)
+      if (isa<ReturnInst, UnreachableInst>(BB.getTerminator()))
+        Exits.push_back(BB.getTerminator());
+    if (Exits.size() < 2 || !F.getReturnType()->isVoidTy())
+      return PreservedAnalyses::all();
+    BasicBlock *Exit = BasicBlock::Create(F.getContext(), "exit", &F);
+    ReturnInst::Create(F.getContext(), Exit);
+    for (Instruction *I : Exits) {
+      IRBuilder<>(I).CreateBr(Exit);
+      I->eraseFromParent();
+    }
+    return PreservedAnalyses::none();
+  }
+};
+
+// Vulkan has no numeric address for shared memory: an address that is added to
+// and aligned (Kokkos' scratch allocator) is computed as an offset instead.
+class HipVulkanSharedIntToPtrPass
+    : public HipRequiredPassInfoMixin<HipVulkanSharedIntToPtrPass> {
+  // The variable V points into, or null. Sets Align to what V's masks assume.
+  static GlobalVariable *sharedBase(Value *V, uint64_t &Align) {
+    if (auto *P = dyn_cast<PtrToIntOperator>(V)) {
+      if (!P->getType()->isIntegerTy(64))
+        return nullptr;
+      Value *Ptr = P->getPointerOperand();
+      while (isa<GEPOperator, AddrSpaceCastOperator>(Ptr))
+        Ptr = cast<Operator>(Ptr)->getOperand(0);
+      auto *G = dyn_cast<GlobalVariable>(Ptr);
+      return G && G->getAddressSpace() == SPIRV_WORKGROUP_AS ? G : nullptr;
+    }
+    auto *O = dyn_cast<Operator>(V);
+    if (!O || !O->getType()->isIntegerTy(64))
+      return nullptr;
+    if (O->getOpcode() == Instruction::And) {
+      auto *Mask = dyn_cast<ConstantInt>(O->getOperand(1));
+      if (!Mask || !Mask->getValue().isNegatedPowerOf2() ||
+          Mask->getValue().abs().ugt(4096))
+        return nullptr;
+      Align = std::max(Align, Mask->getValue().abs().getZExtValue());
+      return sharedBase(O->getOperand(0), Align);
+    }
+    if (O->getOpcode() == Instruction::Sub)
+      return containsAddress(O->getOperand(1))
+                 ? nullptr
+                 : sharedBase(O->getOperand(0), Align);
+    if (O->getOpcode() != Instruction::Add)
+      return nullptr;
+    bool Left = containsAddress(O->getOperand(0));
+    if (Left == containsAddress(O->getOperand(1)))
+      return nullptr;
+    return sharedBase(O->getOperand(Left ? 0 : 1), Align);
+  }
+
+  static bool containsAddress(Value *V) {
+    if (isa<PtrToIntOperator>(V))
+      return true;
+    auto *O = dyn_cast<Operator>(V);
+    return O && isa<BinaryOperator, ConstantExpr>(O) &&
+           any_of(O->operands(),
+                  [](Value *Op) { return containsAddress(Op); });
+  }
+
+  // V, accepted by sharedBase, less the variable's address.
+  static Value *offset(Value *V, IRBuilder<> &B, const DataLayout &DL) {
+    if (auto *P = dyn_cast<PtrToIntOperator>(V)) {
+      Value *Off = B.getInt64(0);
+      for (Value *Ptr = P->getPointerOperand();
+           isa<GEPOperator, AddrSpaceCastOperator>(Ptr);
+           Ptr = cast<Operator>(Ptr)->getOperand(0))
+        if (auto *G = dyn_cast<GEPOperator>(Ptr))
+          Off = B.CreateAdd(Off, B.CreateSExtOrTrunc(emitGEPOffset(&B, DL, G),
+                                                     B.getInt64Ty()));
+      return Off;
+    }
+    auto *O = cast<Operator>(V);
+    Value *L = O->getOperand(0), *R = O->getOperand(1);
+    if (O->getOpcode() == Instruction::And)
+      return B.CreateAnd(offset(L, B, DL), R);
+    if (O->getOpcode() == Instruction::Sub)
+      return B.CreateSub(offset(L, B, DL), R);
+    if (!containsAddress(L))
+      std::swap(L, R);
+    return B.CreateAdd(offset(L, B, DL), R);
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    const DataLayout &DL = F.getDataLayout();
+    bool Changed = false;
+    SmallVector<IntToPtrInst *, 4> Casts;
+    for (Instruction &I : instructions(F))
+      if (auto *C = dyn_cast<IntToPtrInst>(&I))
+        Casts.push_back(C);
+    for (IntToPtrInst *C : Casts) {
+      if (!C->getType()->isPointerTy() ||
+          C->getAddressSpace() != SPIRV_GENERIC_AS)
+        continue;
+      uint64_t Align = 1;
+      GlobalVariable *G = sharedBase(C->getOperand(0), Align);
+      if (!G)
+        continue;
+      if (G->getPointerAlignment(DL).value() < Align)
+        G->setAlignment(llvm::Align(Align));
+      IRBuilder<> B(C);
+      Value *Off = offset(C->getOperand(0), B, DL);
+      C->replaceAllUsesWith(B.CreateGEP(
+          B.getInt8Ty(), ConstantExpr::getAddrSpaceCast(G, C->getType()), Off));
+      // The address arithmetic, left dead, would keep G from being retyped.
+      SmallVector<WeakTrackingVH, 4> Dead = {C};
+      RecursivelyDeleteTriviallyDeadInstructionsPermissive(Dead);
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // A pointer known to be global is not local and vice versa: to_local and
 // to_global of it, casts between the two address spaces, are null. Folds the
 // branches on them, whose other side Vulkan could not express.
@@ -3272,32 +3754,100 @@ class HipVulkanResolveAddrSpaceCastsPass
            (From != To && From != SPIRV_GENERIC_AS && To != SPIRV_GENERIC_AS);
   }
 
+  // Whether V is made of shared variables and null alone.
+  static bool isSharedAddress(Value *V, SmallPtrSetImpl<Value *> &Seen) {
+    if (auto *G = dyn_cast<GlobalVariable>(V))
+      return G->getAddressSpace() == SPIRV_WORKGROUP_AS;
+    if (isa<ConstantPointerNull>(V))
+      return true;
+    if (!Seen.insert(V).second)
+      return true;
+    if (isa<GEPOperator, AddrSpaceCastOperator>(V))
+      return isSharedAddress(cast<Operator>(V)->getOperand(0), Seen);
+    if (auto *S = dyn_cast<SelectInst>(V))
+      return isSharedAddress(S->getTrueValue(), Seen) &&
+             isSharedAddress(S->getFalseValue(), Seen);
+    auto *P = dyn_cast<PHINode>(V);
+    return P && all_of(P->incoming_values(), [&](Value *In) {
+             return isSharedAddress(In, Seen);
+           });
+  }
+
+  // V, accepted by isSharedAddress, as an integer, computed before At or, for
+  // an instruction, where it is defined.
+  static Value *address(Value *V, Instruction *At,
+                        DenseMap<Value *, Value *> &Map) {
+    if (Value *Known = Map.lookup(V))
+      return Known;
+    if (auto *I = dyn_cast<Instruction>(V))
+      At = I;
+    IRBuilder<> B(At);
+    const DataLayout &DL = At->getDataLayout();
+    Type *I64 = B.getInt64Ty();
+    if (isa<ConstantPointerNull>(V))
+      return B.getInt64(0);
+    if (auto *G = dyn_cast<GlobalVariable>(V)) {
+      // Distinct objects get distinct offsets: their place in one layout,
+      // which starts past zero so that none of them looks null.
+      uint64_t Base = 4096;
+      for (GlobalVariable &O : G->getParent()->globals())
+        if (O.getAddressSpace() == SPIRV_WORKGROUP_AS) {
+          Base = alignTo(Base, O.getPointerAlignment(DL));
+          if (&O == G)
+            break;
+          Base += DL.getTypeAllocSize(O.getValueType());
+        }
+      return B.getInt64(Base);
+    }
+    if (auto *P = dyn_cast<PHINode>(V)) {
+      PHINode *New = B.CreatePHI(I64, P->getNumIncomingValues());
+      Map[V] = New;
+      for (auto [In, Pred] : zip(P->incoming_values(), P->blocks()))
+        New->addIncoming(address(In, Pred->getTerminator(), Map), Pred);
+      return New;
+    }
+    Value *R;
+    if (auto *S = dyn_cast<SelectInst>(V))
+      R = B.CreateSelect(S->getCondition(),
+                         address(S->getTrueValue(), At, Map),
+                         address(S->getFalseValue(), At, Map));
+    else {
+      R = address(cast<Operator>(V)->getOperand(0), At, Map);
+      if (auto *Gep = dyn_cast<GEPOperator>(V))
+        R = B.CreateAdd(
+            R, B.CreateSExtOrTrunc(emitGEPOffset(&B, DL, Gep), I64));
+    }
+    // A constant's arithmetic may sit in one predecessor only.
+    if (isa<Instruction>(V))
+      Map[V] = R;
+    return R;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     bool Changed = false;
     const DataLayout &DL0 = F.getDataLayout();
     // A shared array has no address in Vulkan; its byte offset stands in.
-    for (Instruction &I : make_early_inc_range(instructions(F)))
-      if (auto *PTI = dyn_cast<PtrToIntInst>(&I)) {
-        APInt Off(64, 0);
-        auto *G = dyn_cast<GlobalVariable>(
-            PTI->getPointerOperand()->stripAndAccumulateConstantOffsets(
-                DL0, Off, true));
-        if (G && G->getAddressSpace() == SPIRV_WORKGROUP_AS) {
-          // Distinct objects get distinct offsets: their place in one layout.
-          uint64_t Base = 0;
-          for (GlobalVariable &O : F.getParent()->globals())
-            if (O.getAddressSpace() == SPIRV_WORKGROUP_AS) {
-              Base = alignTo(Base, O.getAlign().valueOrOne());
-              if (&O == G)
-                break;
-              Base += DL0.getTypeAllocSize(O.getValueType());
-            }
-          PTI->replaceAllUsesWith(ConstantInt::get(PTI->getType(), Off + Base));
-          PTI->eraseFromParent();
-          Changed = true;
-        }
-      }
+    SmallVector<PtrToIntInst *, 8> PtrToInts;
+    for (Instruction &I : instructions(F))
+      if (auto *PTI = dyn_cast<PtrToIntInst>(&I))
+        PtrToInts.push_back(PTI);
+    // Deleted only afterwards: they share address arithmetic.
+    SmallVector<WeakTrackingVH, 8> Dead;
+    for (PtrToIntInst *PTI : PtrToInts) {
+        SmallPtrSet<Value *, 8> Seen;
+        if (!PTI->getType()->isIntegerTy() ||
+            !isSharedAddress(PTI->getPointerOperand(), Seen))
+          continue;
+        DenseMap<Value *, Value *> Map;
+        Value *A = address(PTI->getPointerOperand(), PTI, Map);
+        PTI->replaceAllUsesWith(
+            IRBuilder<>(PTI).CreateZExtOrTrunc(A, PTI->getType()));
+        Dead.push_back(PTI);
+        Changed = true;
+    }
+    // The address arithmetic, left dead, would keep G from being retyped.
+    RecursivelyDeleteTriviallyDeadInstructionsPermissive(Dead);
     // No other object is at the address of a local nothing else can point to.
     SmallVector<ICmpInst *, 4> LocalCmps;
     for (Instruction &I : instructions(F)) {
@@ -3355,7 +3905,9 @@ class HipVulkanSplitPointerFieldsPass
   static Type *withoutPtrs(const DataLayout &DL, Type *T, uint64_t Off,
                            SmallVectorImpl<std::pair<uint64_t, Type *>> &PtrOffs) {
     if (T->isPointerTy()) {
-      PtrOffs.emplace_back(Off, T);
+      // A function pointer (address space 0) is a number, not a buffer.
+      if (T->getPointerAddressSpace() != 0)
+        PtrOffs.emplace_back(Off, T);
       return DL.getIntPtrType(T);
     }
     if (auto *ST = dyn_cast<StructType>(T)) {
@@ -4333,7 +4885,8 @@ class HipVulkanRetypeArraysPass
       return nullptr;
     for (Instruction *I : Is) {
       Type *A = TypeOf(I);
-      uint64_t ASize = DL.getTypeAllocSize(A);
+      // Not the alloc size, which pads <6 x i32> to 32 bytes.
+      uint64_t ASize = DL.getTypeStoreSize(A);
       // The index drops the offset's low bits: each must be aligned to T, or
       // to itself inside an element. A packed member's align 1 says less than
       // its offset does.
@@ -5542,6 +6095,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(RemoveNoInlineOptNoneAttrsPass());
   MPM.addPass(HipEmitLoweredNamesPass());
   MPM.addPass(HipStripUsedIntrinsicsPass());
+  MPM.addPass(HipVulkanLowerIndirectCallsPass());
   MPM.addPass(HipAbortPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanDropEmptyAsmPass()));
   MPM.addPass(HipVulkanLowerBuiltinsPass());
@@ -5564,6 +6118,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
       createModuleToFunctionPassAdaptor(HipVulkanDropPrivateVolatilePass()));
   // printf needs its constant strings out of the -O0 argument spills.
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
+  MPM.addPass(
+      createModuleToFunctionPassAdaptor(HipVulkanSplitPointerVectorsPass()));
   MPM.addPass(HipVulkanLowerPrintfPass());
   MPM.addPass(GlobalDCEPass());
   MPM.addPass(HipVulkanExposeStaticGlobalsPass());
@@ -5579,8 +6135,11 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldPtrIntPairsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanPointerTablesPass()));
   MPM.addPass(HipVulkanSharedPointerSlotsPass());
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSharedIntToPtrPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(InferAddressSpacesPass(4u)));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanResolveAddrSpaceCastsPass()));
+  // Vulkan has no 8 or 16 bit atomics on buffers.
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipLowerSubwordAtomicsPass()));
   // Before the retype, which cannot follow a pointer phi.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSharedNullPointerPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitSharedSelectPass()));
@@ -5619,12 +6178,18 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   // their selection header does not dominate. Remove when
   // CanaryVulkanStructurizerMergeDominance fires.
   MPM.addPass(createModuleToFunctionPassAdaptor(LowerSwitchPass()));
+  // WORKAROUND(CHIP-SPV/chipStar#1738, no upstream report): the structurizer
+  // breaks dominance too when branches share two exit blocks. Remove when
+  // CanaryVulkanStructurizerTwoReturns fires.
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSingleExitPass()));
   // StructurizeCFG miscompiles a loop with several exits (mr-hip); give each
   // loop one exit first, as AMDGPU does.
   MPM.addPass(createModuleToFunctionPassAdaptor(FixIrreduciblePass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(UnifyLoopExitsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(StructurizeCFGPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldConstantsPass()));
+  // A pointer stored to a local nothing reads has no logical SPIR-V form.
+  MPM.addPass(createModuleToFunctionPassAdaptor(DSEPass()));
   // Last, so that nothing folds the slot away.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanIntToPtrPass()));
 }
