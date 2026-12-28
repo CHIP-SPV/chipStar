@@ -964,6 +964,80 @@ static void decorateStorageBuffersCoherent(std::vector<uint32_t> &W) {
     W.insert(W.begin() + After, Deco.begin(), Deco.end());
 }
 
+// Coherent cannot decorate a raw pointer, so a volatile access through one goes
+// through a block with a Coherent member.
+static void makeVolatileAccessesCoherent(std::vector<uint32_t> &W) {
+  std::map<uint32_t, uint32_t> Pointee; // PhysicalStorageBuffer pointer types
+  std::map<uint32_t, uint32_t> TypeOf;  // values of those types
+  std::set<uint32_t> Scalar;
+  std::map<uint32_t, uint32_t> Block; // pointee -> pointer to its block
+  std::vector<uint32_t> Out(W.begin(), W.begin() + 5), Deco, Types;
+  uint32_t Bound = W[3], UInt = 0, Zero = 0;
+  size_t DecoAt = 0, FnAt = 0;
+  for (size_t I = 5; I < W.size(); I += W[I] >> 16) {
+    uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
+    if (!N || I + N > W.size())
+      return;
+    if (Op == 71 || Op == 72 || Op == 332) // decorations
+      DecoAt = Out.size() + N;
+    if (Op == 21 && W[I + 2] == 32 && W[I + 3] == 0) // OpTypeInt
+      UInt = W[I + 1];
+    if (Op == 21 || Op == 22 || Op == 23) // OpTypeInt/Float/Vector
+      Scalar.insert(W[I + 1]);
+    if (Op == 32 && W[I + 2] == 5349 /*PhysicalStorageBuffer*/)
+      Pointee[W[I + 1]] = W[I + 3];
+    if (Op == 54 /*OpFunction*/ && !FnAt)
+      FnAt = Out.size();
+    // The instructions that can produce a pointer: result type, then result.
+    if ((Op == 55 || Op == 57 || Op == 61 || Op == 65 || Op == 66 || Op == 67 ||
+         Op == 70 || Op == 81 || Op == 83 || Op == 120 || Op == 124 || Op == 169 ||
+         Op == 245) &&
+        Pointee.count(W[I + 1]))
+      TypeOf[W[I + 2]] = W[I + 1];
+    size_t P = Op == 61 /*OpLoad*/ ? 3 : Op == 62 /*OpStore*/ ? 1 : 0;
+    size_t Mask = Op == 61 ? 4 : 3;
+    auto T = P && N > Mask && (W[I + Mask] & 1 /*Volatile*/)
+                 ? TypeOf.find(W[I + P])
+                 : TypeOf.end();
+    size_t At = Out.size();
+    if (T != TypeOf.end() && Scalar.count(Pointee[T->second])) {
+      uint32_t &BlockPtr = Block[Pointee[T->second]];
+      if (!BlockPtr) {
+        if (!UInt) {
+          UInt = Bound++;
+          Types.insert(Types.end(), {(4u << 16) | 21, UInt, 32, 0});
+        }
+        if (!Zero) {
+          Zero = Bound++;
+          Types.insert(Types.end(), {(4u << 16) | 43, UInt, Zero, 0});
+        }
+        uint32_t St = Bound++;
+        BlockPtr = Bound++;
+        Types.insert(Types.end(),
+                     {(3u << 16) | 30, St, Pointee[T->second], // OpTypeStruct
+                      (4u << 16) | 32, BlockPtr, 5349, St});
+        Deco.insert(Deco.end(), {(3u << 16) | 71, St, 2 /*Block*/,
+                                 (5u << 16) | 72, St, 0, 35 /*Offset*/, 0,
+                                 (4u << 16) | 72, St, 0, 23 /*Coherent*/});
+      }
+      uint32_t Cast = Bound++, Chain = Bound++;
+      Out.insert(Out.end(), {(4u << 16) | 124, BlockPtr, Cast, W[I + P],
+                             (5u << 16) | 65, T->second, Chain, Cast, Zero});
+      At = Out.size();
+      Out.insert(Out.end(), W.begin() + I, W.begin() + I + N);
+      Out[At + P] = Chain;
+      continue;
+    }
+    Out.insert(Out.end(), W.begin() + I, W.begin() + I + N);
+  }
+  if (Block.empty() || !DecoAt || !FnAt)
+    return;
+  Out[3] = Bound;
+  Out.insert(Out.begin() + FnAt, Types.begin(), Types.end());
+  Out.insert(Out.begin() + DecoAt, Deco.begin(), Deco.end());
+  W = std::move(Out);
+}
+
 // OpReadClockKHR at Device scope: RADV's subgroup clock is 20 bits and wraps.
 static void useDeviceClock(std::vector<uint32_t> &W) {
   uint32_t UInt = 0, One = 0;
@@ -1809,6 +1883,7 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     translateHostAddresses(Words, ChipDevice_->getHostRangesAddress());
     addNoContraction(Words);
     decorateStorageBuffersCoherent(Words);
+    makeVolatileAccessesCoherent(Words);
     if (ChipDevice_->hasDeviceClock())
       useDeviceClock(Words);
     // WORKAROUND(CHIP-SPV/chipStar#1817, no public NVIDIA tracker): the NVIDIA
@@ -2269,6 +2344,12 @@ void CHIPExecItemVulkan::setupAllArgs() {
     if (IsNull)
       HipPtr = Ctx->getNullArgPlaceholder();
     const auto *Entry = Ctx->getDevPtrEntryContaining(HipPtr, Offset);
+    // One past the end of an allocation is a valid pointer to step back from.
+    if (Entry == nullptr) {
+      Entry = Ctx->getDevPtrEntryContaining(
+          static_cast<const char *>(HipPtr) - 1, Offset);
+      Offset += Entry != nullptr;
+    }
     // Pointers chipStar did not allocate (plain host memory) are not
     // accessible from the device; bind the placeholder, so a kernel that only
     // passes the pointer along (e.g. to a stateless functor) still runs.
@@ -2288,7 +2369,8 @@ void CHIPExecItemVulkan::setupAllArgs() {
     }
     // Bind the whole allocation; the kernel adds the pointer's offset.
     BufferBindings_[Buf.Binding] = Entry->Buffer;
-    BufferRanges_[Buf.Binding] = Entry->Size;
+    // Whole words: an 8 or 16 bit atomic accesses the word around it.
+    BufferRanges_[Buf.Binding] = (Entry->Size + 3) / 4 * 4;
     // The kernel compares pointers with null by this offset.
     PointerOffsets.push_back(
         {Buf.PCOffset, IsNull ? 1ull << 63 : static_cast<uint64_t>(Offset),
@@ -2336,7 +2418,8 @@ void *CHIPContextVulkan::allocateImpl(size_t Size, size_t Alignment,
 
   VkBufferCreateInfo BufInfo{};
   BufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  BufInfo.size = Size;
+  // A spare byte keeps one allocation's end from being the next one's start.
+  BufInfo.size = (Size + 4) / 4 * 4; // And binds its last word whole.
   BufInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                   VK_BUFFER_USAGE_TRANSFER_DST_BIT |
@@ -3225,7 +3308,7 @@ void CHIPDeviceVulkan::releaseTimestampSlot(int32_t Slot) {
 
 CHIPQueueVulkan::CHIPQueueVulkan(chipstar::Device *ChipDevice,
                                  chipstar::QueueFlags Flags, int Priority)
-    : chipstar::Queue(ChipDevice, Flags, Priority),
+    : chipstar::Queue(ChipDevice, Flags, /*Priority=*/0),
       ChipDevice_(static_cast<CHIPDeviceVulkan *>(ChipDevice)),
       CmdBufferRing_(RingCapacity_, VK_NULL_HANDLE) {
   VkDevice Dev = ChipDevice_->getLogicalDevice();
@@ -3289,7 +3372,7 @@ CHIPQueueVulkan::CHIPQueueVulkan(chipstar::Device *ChipDevice,
             hipErrorTbd);
   }
 
-  // Every stream shares one VkQueue, so the priority is only reported.
+  // Every stream shares one VkQueue, so there is only one priority.
   (void)Priority;
 }
 
