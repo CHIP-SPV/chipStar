@@ -3656,32 +3656,100 @@ class HipVulkanResolveAddrSpaceCastsPass
            (From != To && From != SPIRV_GENERIC_AS && To != SPIRV_GENERIC_AS);
   }
 
+  // Whether V is made of shared variables and null alone.
+  static bool isSharedAddress(Value *V, SmallPtrSetImpl<Value *> &Seen) {
+    if (auto *G = dyn_cast<GlobalVariable>(V))
+      return G->getAddressSpace() == SPIRV_WORKGROUP_AS;
+    if (isa<ConstantPointerNull>(V))
+      return true;
+    if (!Seen.insert(V).second)
+      return true;
+    if (isa<GEPOperator, AddrSpaceCastOperator>(V))
+      return isSharedAddress(cast<Operator>(V)->getOperand(0), Seen);
+    if (auto *S = dyn_cast<SelectInst>(V))
+      return isSharedAddress(S->getTrueValue(), Seen) &&
+             isSharedAddress(S->getFalseValue(), Seen);
+    auto *P = dyn_cast<PHINode>(V);
+    return P && all_of(P->incoming_values(), [&](Value *In) {
+             return isSharedAddress(In, Seen);
+           });
+  }
+
+  // V, accepted by isSharedAddress, as an integer, computed before At or, for
+  // an instruction, where it is defined.
+  static Value *address(Value *V, Instruction *At,
+                        DenseMap<Value *, Value *> &Map) {
+    if (Value *Known = Map.lookup(V))
+      return Known;
+    if (auto *I = dyn_cast<Instruction>(V))
+      At = I;
+    IRBuilder<> B(At);
+    const DataLayout &DL = At->getDataLayout();
+    Type *I64 = B.getInt64Ty();
+    if (isa<ConstantPointerNull>(V))
+      return B.getInt64(0);
+    if (auto *G = dyn_cast<GlobalVariable>(V)) {
+      // Distinct objects get distinct offsets: their place in one layout,
+      // which starts past zero so that none of them looks null.
+      uint64_t Base = 4096;
+      for (GlobalVariable &O : G->getParent()->globals())
+        if (O.getAddressSpace() == SPIRV_WORKGROUP_AS) {
+          Base = alignTo(Base, O.getPointerAlignment(DL));
+          if (&O == G)
+            break;
+          Base += DL.getTypeAllocSize(O.getValueType());
+        }
+      return B.getInt64(Base);
+    }
+    if (auto *P = dyn_cast<PHINode>(V)) {
+      PHINode *New = B.CreatePHI(I64, P->getNumIncomingValues());
+      Map[V] = New;
+      for (auto [In, Pred] : zip(P->incoming_values(), P->blocks()))
+        New->addIncoming(address(In, Pred->getTerminator(), Map), Pred);
+      return New;
+    }
+    Value *R;
+    if (auto *S = dyn_cast<SelectInst>(V))
+      R = B.CreateSelect(S->getCondition(),
+                         address(S->getTrueValue(), At, Map),
+                         address(S->getFalseValue(), At, Map));
+    else {
+      R = address(cast<Operator>(V)->getOperand(0), At, Map);
+      if (auto *Gep = dyn_cast<GEPOperator>(V))
+        R = B.CreateAdd(
+            R, B.CreateSExtOrTrunc(emitGEPOffset(&B, DL, Gep), I64));
+    }
+    // A constant's arithmetic may sit in one predecessor only.
+    if (isa<Instruction>(V))
+      Map[V] = R;
+    return R;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     bool Changed = false;
     const DataLayout &DL0 = F.getDataLayout();
     // A shared array has no address in Vulkan; its byte offset stands in.
-    for (Instruction &I : make_early_inc_range(instructions(F)))
-      if (auto *PTI = dyn_cast<PtrToIntInst>(&I)) {
-        APInt Off(64, 0);
-        auto *G = dyn_cast<GlobalVariable>(
-            PTI->getPointerOperand()->stripAndAccumulateConstantOffsets(
-                DL0, Off, true));
-        if (G && G->getAddressSpace() == SPIRV_WORKGROUP_AS) {
-          // Distinct objects get distinct offsets: their place in one layout.
-          uint64_t Base = 0;
-          for (GlobalVariable &O : F.getParent()->globals())
-            if (O.getAddressSpace() == SPIRV_WORKGROUP_AS) {
-              Base = alignTo(Base, O.getAlign().valueOrOne());
-              if (&O == G)
-                break;
-              Base += DL0.getTypeAllocSize(O.getValueType());
-            }
-          PTI->replaceAllUsesWith(ConstantInt::get(PTI->getType(), Off + Base));
-          PTI->eraseFromParent();
-          Changed = true;
-        }
-      }
+    SmallVector<PtrToIntInst *, 8> PtrToInts;
+    for (Instruction &I : instructions(F))
+      if (auto *PTI = dyn_cast<PtrToIntInst>(&I))
+        PtrToInts.push_back(PTI);
+    // Deleted only afterwards: they share address arithmetic.
+    SmallVector<WeakTrackingVH, 8> Dead;
+    for (PtrToIntInst *PTI : PtrToInts) {
+        SmallPtrSet<Value *, 8> Seen;
+        if (!PTI->getType()->isIntegerTy() ||
+            !isSharedAddress(PTI->getPointerOperand(), Seen))
+          continue;
+        DenseMap<Value *, Value *> Map;
+        Value *A = address(PTI->getPointerOperand(), PTI, Map);
+        PTI->replaceAllUsesWith(
+            IRBuilder<>(PTI).CreateZExtOrTrunc(A, PTI->getType()));
+        Dead.push_back(PTI);
+        Changed = true;
+    }
+    // The address arithmetic, left dead, would keep G from being retyped.
+    RecursivelyDeleteTriviallyDeadInstructionsPermissive(Dead);
     // No other object is at the address of a local nothing else can point to.
     SmallVector<ICmpInst *, 4> LocalCmps;
     for (Instruction &I : instructions(F)) {
