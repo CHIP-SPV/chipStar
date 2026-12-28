@@ -4782,6 +4782,7 @@ void CHIPQueueVulkan::drainDevicePrintf() {
   // A callback waiting for the queue would wait on itself.
   if (Buffers.empty() || InCallbackThread)
     return;
+  std::lock_guard<std::mutex> PrintfLock(Dev->getPrintfMtx());
   {
     // Kernels of every stream write the same buffers.
     std::lock_guard<std::mutex> SubmitLock(Dev->getSubmitMtx());
