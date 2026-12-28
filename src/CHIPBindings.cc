@@ -43,6 +43,7 @@
 #include <fstream>
 #include <sys/mman.h>
 
+#include "chipStarConfig.hh"
 #include "CHIPBackend.hh"
 #include "CHIPBindingsInternal.hh"
 #include "CHIPDriver.hh"
@@ -4303,7 +4304,11 @@ hipError_t hipStreamSynchronize(hipStream_t Stream) {
   CHIP_TRY
   std::unique_lock<std::mutex> ApiLock(ApiMtx);
   CHIPInitialize();
+#ifdef HAVE_VULKAN // Only the Vulkan queue releases ApiMtx while it waits.
   RETURN(hipStreamSynchronizeInternal(Stream, &ApiLock));
+#else
+  RETURN(hipStreamSynchronizeInternal(Stream));
+#endif
   CHIP_CATCH
 }
 
