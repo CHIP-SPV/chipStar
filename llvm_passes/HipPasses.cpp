@@ -2860,6 +2860,13 @@ class HipVulkanSharedNullPointerPass
            any_of(Cmp->operands(), IsaPred<ConstantPointerNull>);
   }
 
+  static bool isAtomicThrough(User *U, Value *V) {
+    if (auto *RMW = dyn_cast<AtomicRMWInst>(U))
+      return RMW->getValOperand() != V;
+    auto *CX = dyn_cast<AtomicCmpXchgInst>(U);
+    return CX && CX->getCompareOperand() != V && CX->getNewValOperand() != V;
+  }
+
   // Any other user of a phi or select could tell a null from element 0.
   static bool usersAllowed(const Tree &Nodes) {
     return all_of(Nodes, [&](Value *V) {
@@ -2867,7 +2874,7 @@ class HipVulkanSharedNullPointerPass
         if (auto *St = dyn_cast<StoreInst>(U))
           return St->getValueOperand() != V;
         return Nodes.contains(U) || isa<LoadInst, GetElementPtrInst>(U) ||
-               isNullTest(U);
+               isAtomicThrough(U, V) || isNullTest(U);
       });
     });
   }
@@ -2879,7 +2886,7 @@ class HipVulkanSharedNullPointerPass
         return St->getValueOperand() != V;
       if (isa<GetElementPtrInst, SelectInst>(U))
         return onlyDereferenced(U);
-      return isa<LoadInst>(U);
+      return isa<LoadInst>(U) || isAtomicThrough(U, V);
     });
   }
 
@@ -2987,6 +2994,21 @@ class HipVulkanSharedNullPointerPass
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     bool Changed = false;
+    // An access through a literal null never runs, and has no SPIR-V form.
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      const Value *P = getLoadStorePointerOperand(&I);
+      if (auto *RMW = dyn_cast<AtomicRMWInst>(&I))
+        P = RMW->getPointerOperand();
+      else if (auto *CX = dyn_cast<AtomicCmpXchgInst>(&I))
+        P = CX->getPointerOperand();
+      if (P && isa<ConstantPointerNull>(P) &&
+          P->getType()->getPointerAddressSpace() == SPIRV_WORKGROUP_AS) {
+        if (!I.use_empty())
+          I.replaceAllUsesWith(PoisonValue::get(I.getType()));
+        I.eraseFromParent();
+        Changed = true;
+      }
+    }
     SmallVector<WeakTrackingVH, 8> Roots;
     for (Instruction &I : instructions(F))
       if (auto *Cmp = dyn_cast<ICmpInst>(&I)) {
