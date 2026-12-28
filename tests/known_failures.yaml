@@ -339,7 +339,6 @@ ANY:
     hipDynamicShared2: ''
     unroll: ''
     Unit_hipMemsetAsync_VerifyExecutionWithKernel: 'Failed'
-    hipPromoteInt-rocmprim-device-scan: 'Failed'
     TestNativeHandlesBackendName_NoBE: 'Failed'
     Unit_hipLaunchParm_KernelTest: 'Failed'
     Unit_hipMalloc_Positive_Alignment_MemoryTest2: 'Failed'
