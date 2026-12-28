@@ -240,19 +240,29 @@ MemoryManager::allocateBufferDevAddr(size_t Size, size_t Alignment,
 void *MemoryManager::allocate(size_t Size, size_t Alignment,
                               hipMemoryType MemType) {
   std::shared_ptr<void> Ptr;
+  auto AllocSvmOrUsm = [&](size_t Bytes) {
+    return AllocStrategy_ == AllocationStrategy::IntelUSM
+               ? allocateUSM(Bytes, Alignment, MemType)
+               : allocateSVM(Bytes, Alignment, MemType,
+                             AllocStrategy_ ==
+                                 AllocationStrategy::FineGrainSVM);
+  };
 
   switch (AllocStrategy_) {
   default:
     assert(!"Unexpected allocation strategy!");
     return nullptr;
   case AllocationStrategy::FineGrainSVM:
-  case AllocationStrategy::CoarseGrainSVM: {
-    Ptr = allocateSVM(Size, Alignment, MemType,
-                      AllocStrategy_ == AllocationStrategy::FineGrainSVM);
-    break;
-  }
+  case AllocationStrategy::CoarseGrainSVM:
   case AllocationStrategy::IntelUSM: {
-    Ptr = allocateUSM(Size, Alignment, MemType);
+    Ptr = AllocSvmOrUsm(Size);
+    // cudaMalloc guarantees 256 bytes, more than OpenCL lets us request.
+    constexpr size_t MinAlign = 256;
+    if (reinterpret_cast<uintptr_t>(Ptr.get()) % MinAlign)
+      if (auto Padded = AllocSvmOrUsm(Size + MinAlign - 1))
+        Ptr = std::shared_ptr<void>(
+            Padded, reinterpret_cast<void *>(roundUp(
+                        reinterpret_cast<uintptr_t>(Padded.get()), MinAlign)));
     break;
   }
   case AllocationStrategy::BufferDevAddr:
