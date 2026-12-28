@@ -258,11 +258,15 @@ void *MemoryManager::allocate(size_t Size, size_t Alignment,
     Ptr = AllocSvmOrUsm(Size);
     // cudaMalloc guarantees 256 bytes, more than OpenCL lets us request.
     constexpr size_t MinAlign = 256;
-    if (reinterpret_cast<uintptr_t>(Ptr.get()) % MinAlign)
+    if (reinterpret_cast<uintptr_t>(Ptr.get()) % MinAlign) {
+      Ptr.reset(); // Free first so both allocations are never live at once.
       if (auto Padded = AllocSvmOrUsm(Size + MinAlign - 1))
         Ptr = std::shared_ptr<void>(
             Padded, reinterpret_cast<void *>(roundUp(
                         reinterpret_cast<uintptr_t>(Padded.get()), MinAlign)));
+      else
+        Ptr = AllocSvmOrUsm(Size);
+    }
     break;
   }
   case AllocationStrategy::BufferDevAddr:
