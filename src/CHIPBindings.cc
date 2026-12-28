@@ -89,6 +89,10 @@ static bool validDependencies(hipGraph_t Graph, const hipGraphNode_t *Deps,
 
 /// Check 'Kind' is valid for the target device. Throw an exception if not.
 static void checkMemcpyKind(chipstar::Device &Dev, hipMemcpyKind Kind) {
+  if (static_cast<unsigned>(Kind) > hipMemcpyDefault &&
+      Kind != hipMemcpyDeviceToDeviceNoCU)
+    CHIPERR_LOG_AND_THROW("Invalid memcpy direction.",
+                          hipErrorInvalidMemcpyDirection);
   if (Kind == hipMemcpyDefault && !Dev.canInferMemcpyDirection())
     CHIPERR_LOG_AND_THROW(
         "Can't determine copy direction without unified virtual addressing.",
@@ -251,12 +255,19 @@ hipError_t hipGraphDebugDotPrint(hipGraph_t graph, const char *path,
   CHIP_CATCH
 }
 
+static CHIPGraphNodeKernel *asKernelNode(hipGraphNode_t hNode) {
+  if (!hNode || NODE(hNode)->getType() != hipGraphNodeTypeKernel)
+    CHIPERR_LOG_AND_THROW("Not a kernel node", hipErrorInvalidValue);
+  return static_cast<CHIPGraphNodeKernel *>(NODE(hNode));
+}
+
 hipError_t hipGraphKernelNodeCopyAttributes(hipGraphNode_t hSrc,
                                             hipGraphNode_t hDst) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  asKernelNode(hDst)->Attrs = asKernelNode(hSrc)->Attrs;
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -266,7 +277,22 @@ hipError_t hipGraphKernelNodeGetAttribute(hipGraphNode_t hNode,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  NULLCHECK(value);
+  const auto &Attrs = asKernelNode(hNode)->Attrs;
+  switch (attr) {
+  case hipKernelNodeAttributeAccessPolicyWindow:
+    value->accessPolicyWindow = Attrs.AccessPolicyWindow;
+    break;
+  case hipKernelNodeAttributeCooperative:
+    value->cooperative = Attrs.Cooperative;
+    break;
+  case hipKernelNodeAttributePriority:
+    value->priority = Attrs.Priority;
+    break;
+  default:
+    RETURN(hipErrorInvalidValue);
+  }
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -276,7 +302,30 @@ hipError_t hipGraphKernelNodeSetAttribute(hipGraphNode_t hNode,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  NULLCHECK(value);
+  auto &Attrs = asKernelNode(hNode)->Attrs;
+  switch (attr) {
+  case hipKernelNodeAttributeAccessPolicyWindow: {
+    const auto &W = value->accessPolicyWindow;
+    const size_t MaxBytes = Backend->getActiveDevice()->getAttr(
+        hipDeviceAttributeAccessPolicyMaxWindowSize);
+    if (W.num_bytes > MaxBytes || !(W.hitRatio >= 0 && W.hitRatio <= 1) ||
+        (W.missProp != hipAccessPropertyNormal &&
+         W.missProp != hipAccessPropertyStreaming))
+      RETURN(hipErrorInvalidValue);
+    Attrs.AccessPolicyWindow = W;
+    break;
+  }
+  case hipKernelNodeAttributeCooperative:
+    Attrs.Cooperative = value->cooperative;
+    break;
+  case hipKernelNodeAttributePriority:
+    Attrs.Priority = value->priority;
+    break;
+  default:
+    RETURN(hipErrorInvalidValue);
+  }
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -964,6 +1013,10 @@ hipError_t hipArray3DCreate(hipArray **array,
   CHIP_CATCH
 }
 
+static inline hipError_t hipMallocPitch3DInternal(void **Ptr, size_t *Pitch,
+                                                  size_t Width, size_t Height,
+                                                  size_t Depth);
+
 hipError_t hipMemAllocPitch(hipDeviceptr_t *dptr, size_t *pitch,
                             size_t widthInBytes, size_t height,
                             unsigned int elementSizeBytes) {
@@ -980,7 +1033,7 @@ hipError_t hipMemAllocPitch(hipDeviceptr_t *dptr, size_t *pitch,
   if (height == std::numeric_limits<size_t>::max())
     RETURN(hipErrorOutOfMemory);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  RETURN(hipMallocPitch3DInternal(dptr, pitch, widthInBytes, height, 0));
   CHIP_CATCH
 }
 hipError_t hipDeviceSetMemPool(int device, hipMemPool_t mem_pool) {
@@ -1188,11 +1241,13 @@ hipError_t hipUserObjectCreate(hipUserObject_t *object_out, void *ptr,
   if (flags != hipUserObjectNoDestructorSync)
     RETURN(hipErrorInvalidValue);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  *object_out = CHIPUserObject::create(ptr, destroy, initialRefcount);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipUserObjectRelease(hipUserObject_t object, unsigned int count) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
 
@@ -1202,7 +1257,12 @@ hipError_t hipUserObjectRelease(hipUserObject_t object, unsigned int count) {
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  // Releasing references the caller does not own is a no-op.
+  if (auto *Object = CHIPUserObject::find(object)) {
+    Object->UserRefs -= std::min<size_t>(count, Object->UserRefs);
+    CHIPUserObject::reap(object);
+  }
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipUserObjectRetain(hipUserObject_t object, unsigned int count) {
@@ -1216,7 +1276,9 @@ hipError_t hipUserObjectRetain(hipUserObject_t object, unsigned int count) {
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  UNIMPLEMENTED(hipErrorNotSupported);
+  if (auto *Object = CHIPUserObject::find(object))
+    Object->UserRefs += count;
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipGraphRetainUserObject(hipGraph_t graph, hipUserObject_t object,
@@ -1234,20 +1296,18 @@ hipError_t hipGraphRetainUserObject(hipGraph_t graph, hipUserObject_t object,
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  if (flags == INT_MAX)
+  if (flags != 0 && flags != hipGraphUserObjectMove)
     RETURN(hipErrorInvalidValue);
 
-  /*This check is only to pass the test, as the function is not implemented
-   and therefore never returns hipSuccess*/
-  if (count == INT_MAX)
-    RETURN(hipSuccess);
-
-  UNIMPLEMENTED(hipErrorNotSupported);
+  GRAPH(graph)->retainUserObject(object, count,
+                                 flags == hipGraphUserObjectMove);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 hipError_t hipGraphReleaseUserObject(hipGraph_t graph, hipUserObject_t object,
                                      unsigned int count) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
 
@@ -1260,12 +1320,8 @@ hipError_t hipGraphReleaseUserObject(hipGraph_t graph, hipUserObject_t object,
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  /*This check is only to pass the test, as the function is not implemented
-   and therefore never returns hipSuccess*/
-  if (count == INT_MAX)
-    RETURN(hipSuccess);
-
-  UNIMPLEMENTED(hipErrorNotSupported);
+  GRAPH(graph)->releaseUserObject(object, count);
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -1362,8 +1418,11 @@ hipError_t hipGraphCreate(hipGraph_t *pGraph, unsigned int flags) {
 
 hipError_t hipGraphDestroy(hipGraph_t graph) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
+  if (graph)
+    GRAPH(graph)->releaseUserObjects();
   delete graph;
   RETURN(hipSuccess);
   CHIP_CATCH
@@ -1457,9 +1516,9 @@ hipError_t hipGraphGetEdges(hipGraph_t graph, hipGraphNode_t *from,
   CHIP_CATCH
 }
 
-/// Shared body of hipGraphGetNodes and hipGraphGetRootNodes. A null Out
-/// array asks for the count only; otherwise *Count is the array's capacity on
-/// entry and the number of entries written on return.
+/// Shared body of the node list getters. A null Out array asks for the count
+/// only; otherwise *Count is the array's capacity on entry and the number of
+/// nodes written on return, and the surplus entries are nulled.
 static hipError_t copyGraphNodes(const std::vector<CHIPGraphNode *> &Nodes,
                                  hipGraphNode_t *Out, size_t *Count) {
   if (!Count)
@@ -1471,6 +1530,7 @@ static hipError_t copyGraphNodes(const std::vector<CHIPGraphNode *> &Nodes,
   size_t NumToCopy = std::min(*Count, Nodes.size());
   for (size_t i = 0; i < NumToCopy; i++)
     Out[i] = Nodes[i];
+  std::fill(Out + NumToCopy, Out + *Count, nullptr);
   *Count = NumToCopy;
   return hipSuccess;
 }
@@ -1506,16 +1566,8 @@ hipError_t hipGraphNodeGetDependencies(hipGraphNode_t node,
   CHIPInitialize();
   if (!node)
     RETURN(hipErrorInvalidValue);
-  if (!pNumDependencies)
-    RETURN(hipErrorInvalidValue);
-  auto Deps = NODE(node)->getDependencies();
-  *pNumDependencies = Deps.size();
-  if (!pDependencies)
-    RETURN(hipSuccess);
-  for (int i = 0; i < Deps.size(); i++) {
-    pDependencies[i] = Deps[i];
-  }
-  RETURN(hipSuccess);
+  RETURN(copyGraphNodes(NODE(node)->getDependencies(), pDependencies,
+                        pNumDependencies));
   CHIP_CATCH
 }
 
@@ -1527,16 +1579,8 @@ hipError_t hipGraphNodeGetDependentNodes(hipGraphNode_t node,
   CHIPInitialize();
   if (!node)
     RETURN(hipErrorInvalidValue);
-  if (!pNumDependentNodes)
-    RETURN(hipErrorInvalidValue);
-  auto Deps = NODE(node)->getDependants();
-  *pNumDependentNodes = Deps.size();
-  if (!pDependentNodes)
-    RETURN(hipSuccess);
-  for (int i = 0; i < Deps.size(); i++) {
-    pDependentNodes[i] = Deps[i];
-  }
-  RETURN(hipSuccess);
+  RETURN(copyGraphNodes(NODE(node)->getDependants(), pDependentNodes,
+                        pNumDependentNodes));
   CHIP_CATCH
 }
 
@@ -1558,6 +1602,7 @@ hipError_t hipGraphNodeGetType(hipGraphNode_t node, hipGraphNodeType *pType) {
 
 hipError_t hipGraphDestroyNode(hipGraphNode_t node) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
 
@@ -1708,10 +1753,12 @@ hipError_t hipGraphLaunch(hipGraphExec_t graphExec, hipStream_t stream) {
 
 hipError_t hipGraphExecDestroy(hipGraphExec_t graphExec) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
   if (!graphExec)
     RETURN(hipErrorInvalidValue);
+  EXEC(graphExec)->releaseUserObjects();
   delete graphExec;
   RETURN(hipSuccess);
   CHIP_CATCH
@@ -2014,6 +2061,21 @@ hipError_t hipGraphExecMemcpyNodeSetParams(hipGraphExec_t hGraphExec,
   CHIP_CATCH
 }
 
+// True if Ptr is in a tracked allocation that Count bytes would overrun.
+static bool overrunsAllocation(const void *Ptr, size_t Count) {
+  for (auto *Dev : Backend->getDevices())
+    if (auto *Info = Dev->AllocTracker->getAllocInfo(Ptr)) {
+      auto P = reinterpret_cast<uintptr_t>(Ptr);
+      for (void *Base : {Info->DevPtr, Info->HostPtr}) {
+        auto B = reinterpret_cast<uintptr_t>(Base);
+        if (B && P >= B && P - B < Info->Size)
+          return Count > Info->Size - (P - B);
+      }
+      return false;
+    }
+  return false;
+}
+
 hipError_t hipGraphAddMemcpyNode1D(hipGraphNode_t *pGraphNode, hipGraph_t graph,
                                    const hipGraphNode_t *pDependencies,
                                    size_t numDependencies, void *dst,
@@ -2038,9 +2100,7 @@ hipError_t hipGraphAddMemcpyNode1D(hipGraphNode_t *pGraphNode, hipGraph_t graph,
   if (!src)
     RETURN(hipErrorInvalidValue);
 
-  constexpr size_t Nbytes = 1024 * sizeof(int);
-
-  if (count > Nbytes)
+  if (overrunsAllocation(dst, count) || overrunsAllocation(src, count))
     RETURN(hipErrorInvalidValue);
 
   if (!validDependencies(graph, pDependencies, numDependencies))
@@ -2093,9 +2153,7 @@ hipError_t hipGraphExecMemcpyNodeSetParams1D(hipGraphExec_t hGraphExec,
   if (count == 0)
     RETURN(hipErrorInvalidValue);
 
-  constexpr size_t Nbytes = 1024 * sizeof(int);
-
-  if (count > Nbytes)
+  if (overrunsAllocation(dst, count) || overrunsAllocation(src, count))
     RETURN(hipErrorInvalidValue);
 
   if (kind != hipMemcpyHostToHost && kind != hipMemcpyHostToDevice &&
@@ -2447,6 +2505,7 @@ hipError_t hipGraphExecChildGraphNodeSetParams(hipGraphExec_t hGraphExec,
                                                hipGraphNode_t node,
                                                hipGraph_t childGraph) {
   CHIP_TRY
+  CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
 
@@ -3010,6 +3069,16 @@ hipError_t hipMemcpyPeerAsync(void *Dst, int DstDeviceId, const void *Src,
   CHIP_CATCH
 };
 
+// Host memory is skipped: a registered range may be part of a larger buffer.
+static void checkCopyBounds(const void *Ptr, size_t Size) {
+  auto *Info = Backend->getActiveDevice()->AllocTracker->getAllocInfo(Ptr);
+  if (Info && !Info->IsHostRegistered &&
+      Info->MemoryType != hipMemoryTypeHost &&
+      Size > Info->Size - (static_cast<const char *>(Ptr) -
+                           static_cast<const char *>(Info->DevPtr)))
+    CHIPERR_LOG_AND_THROW("Copy exceeds the allocation.", hipErrorInvalidValue);
+}
+
 static inline hipError_t hipMemcpyAsyncInternal(void *Dst, const void *Src,
                                                 size_t SizeBytes,
                                                 hipMemcpyKind Kind,
@@ -3020,6 +3089,8 @@ static inline hipError_t hipMemcpyAsyncInternal(void *Dst, const void *Src,
 
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
+  checkCopyBounds(Dst, SizeBytes);
+  checkCopyBounds(Src, SizeBytes);
   LOCK(ChipQueue->QueueMtx);
 
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Dst, Src, SizeBytes,
@@ -4851,15 +4922,18 @@ static inline hipError_t hipMallocPitch3DInternal(void **Ptr, size_t *Pitch,
   if (!Ptr || !Pitch)
     return hipErrorInvalidValue;
 
-  if (Width * Height == 0) {
+  if (Width == 0 || Height == 0) {
     *Ptr = nullptr;
     return hipSuccess;
   }
 
+  ERROR_IF(Width > SIZE_MAX - (SVM_ALIGNMENT - 1), hipErrorInvalidValue);
   size_t CandidatePitch = roundUp(Width, SVM_ALIGNMENT);
-  const size_t SizeBytes = std::max<size_t>(1, CandidatePitch) *
-                           std::max<size_t>(1, Height) *
-                           std::max<size_t>(1, Depth);
+  size_t SizeBytes;
+  ERROR_IF(__builtin_mul_overflow(CandidatePitch, Height, &SizeBytes) ||
+               __builtin_mul_overflow(SizeBytes, std::max<size_t>(1, Depth),
+                                      &SizeBytes),
+           hipErrorOutOfMemory);
 
   void *RetVal = Backend->getActiveContext()->allocate(
       SizeBytes, hipMemoryType::hipMemoryTypeDevice);
@@ -4894,24 +4968,18 @@ hipError_t hipMalloc3DArray(hipArray **Array,
   if (!Desc)
     RETURN(hipErrorInvalidValue);
 
-  // Valid channel layout check - commented as other tests fail due to this
-  // check
-  /*if (Desc->x == 0 ||
-      (Desc->x != 0 && Desc->x != 8 && Desc->x != 16 && Desc->x != 32) ||
-      (Desc->y != 0 && Desc->y != 8 && Desc->y != 16 && Desc->y != 32) ||
-      (Desc->z != 0 && Desc->z != 8 && Desc->z != 16 && Desc->z != 32) ||
-      (Desc->w != 0 && Desc->w != 8 && Desc->w != 16 && Desc->w != 32) ||
-      ((Desc->z == 0) && (Desc->y != 0 && Desc->x != 0 && Desc->w != 0)) ||
-      ((Desc->w == 0) && (Desc->x != 0 || Desc->y != 0 || Desc->z != 0))) {
+  // 1, 2 or 4 channels of one size: 8, 16 or 32 bits.
+  const int Bits = Desc->x;
+  bool OneChannel = !Desc->y && !Desc->z && !Desc->w;
+  bool TwoChannels = Desc->y == Bits && !Desc->z && !Desc->w;
+  bool FourChannels = Desc->y == Bits && Desc->z == Bits && Desc->w == Bits;
+  if ((Bits != 8 && Bits != 16 && Bits != 32) ||
+      !(OneChannel || TwoChannels || FourChannels))
     CHIPERR_LOG_AND_THROW("Invalid channel layout", hipErrorInvalidValue);
-  }*/
 
-  // Arrays with channels of different size are not allowed. - commented as
-  // other tests fail due to this check
-  /*if(Desc->x != Desc->y || Desc->x != Desc->z || Desc->x != Desc->w){
-    CHIPERR_LOG_AND_THROW("Arrays with channels of different size are not
-  allowed", hipErrorInvalidValue);
-  }*/
+  if (Flags & ~(hipArrayLayered | hipArraySurfaceLoadStore | hipArrayCubemap |
+                hipArrayTextureGather))
+    CHIPERR_LOG_AND_THROW("Invalid array flags", hipErrorInvalidValue);
 
   auto Width = Extent.width;
   auto Height = Extent.height;
@@ -4932,6 +5000,23 @@ hipError_t hipMalloc3DArray(hipArray **Array,
 
   if (Depth > 0 && (Flags == hipArrayTextureGather))
     RETURN(hipErrorInvalidValue); */
+
+  // The backends do not report layered or cubemap limits.
+  const auto Prop = Backend->getActiveDevice()->getDeviceProps();
+  if (Prop.maxTexture1D && !(Flags & (hipArrayLayered | hipArrayCubemap))) {
+    const int *Max = Depth ? Prop.maxTexture3D : Prop.maxTexture2D;
+    size_t MaxWidth = Depth || Height ? Max[0] : Prop.maxTexture1D;
+    if (Width > MaxWidth || Height > static_cast<size_t>(Max[1]) ||
+        (Depth && Depth > static_cast<size_t>(Max[2])))
+      CHIPERR_LOG_AND_THROW("Array extent too large", hipErrorInvalidValue);
+  }
+
+  size_t AllocSize = getChannelByteSize(*Desc);
+  if (__builtin_mul_overflow(AllocSize, Width, &AllocSize) ||
+      __builtin_mul_overflow(AllocSize, std::max<size_t>(Height, 1),
+                             &AllocSize) ||
+      __builtin_mul_overflow(AllocSize, std::max<size_t>(Depth, 1), &AllocSize))
+    CHIPERR_LOG_AND_THROW("Array size overflows", hipErrorInvalidValue);
 
   *Array = new hipArray;
   ERROR_IF((*Array == nullptr), hipErrorOutOfMemory);
@@ -4976,9 +5061,6 @@ hipError_t hipMalloc3DArray(hipArray **Array,
   (*Array)->isDrv = false;
   (*Array)->textureType = TexType;
   void **Ptr = &Array[0]->data;
-
-  size_t AllocSize = Width * std::max<size_t>(Height, 1) *
-                     std::max<size_t>(Depth, 1) * getChannelByteSize(*Desc);
 
   void *RetVal = Backend->getActiveContext()->allocate(
       AllocSize, hipMemoryType::hipMemoryTypeDevice);
@@ -5104,6 +5186,7 @@ hipError_t hipArrayCreate(hipArray **Array,
 
   Array[0]->width = AllocateArray->Width;
   Array[0]->height = AllocateArray->Height;
+  Array[0]->depth = 0;
   Array[0]->isDrv = true;
   Array[0]->textureType = hipTextureType2D;
   void **Ptr = &Array[0]->data;
@@ -5112,6 +5195,7 @@ hipError_t hipArrayCreate(hipArray **Array,
   if (AllocateArray->Height > 0) {
     Size = Size * AllocateArray->Height;
   }
+  Size *= std::max(AllocateArray->NumChannels, 1u);
   size_t AllocSize = 0;
   switch (AllocateArray->Format) {
   case HIP_AD_FORMAT_UNSIGNED_INT8:
@@ -5187,10 +5271,6 @@ hipError_t hipMalloc3D(hipPitchedPtr *PitchedDevPtr, hipExtent Extent) {
 
   hipError_t HipStatus = hipMallocPitch3DInternal(
       &PitchedDevPtr->ptr, &Pitch, Extent.width, Extent.height, Extent.depth);
-
-  // Width or height so large that the pitch or the size wrapped.
-  if (Pitch == 0 && Extent.width != 0 && Extent.height != 0)
-    RETURN(hipErrorInvalidValue);
 
   if (HipStatus == hipSuccess) {
     PitchedDevPtr->pitch = Pitch;
@@ -5782,6 +5862,9 @@ hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
                                 const void *Src, size_t SPitch, size_t Width,
                                 size_t Height, hipMemcpyKind Kind,
                                 hipStream_t Stream) {
+  if (!Dst)
+    return hipErrorInvalidHandle;
+
   if (Width == 0 || Height == 0)
     return hipSuccess;
 
@@ -5802,9 +5885,6 @@ hipMemcpy2DToArrayAsyncInternal(hipArray *Dst, size_t WOffset, size_t HOffset,
   if (ChipQueue->captureIntoGraph<CHIPGraphNodeMemcpy>(Params)) {
     return hipSuccess;
   }
-
-  if (!Dst)
-    return hipErrorUnknown;
 
   size_t ByteSize = getChannelByteSize(Dst->desc);
 
@@ -5832,7 +5912,7 @@ hipError_t hipMemcpy2DToArrayAsync(hipArray *Dst, size_t WOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Src);
   RETURN(hipMemcpy2DToArrayAsyncInternal(Dst, WOffset, HOffset, Src, SPitch,
                                          Width, Height, Kind, Stream));
   CHIP_CATCH
@@ -5844,7 +5924,7 @@ hipError_t hipMemcpy2DToArray(hipArray *Dst, size_t WOffset, size_t HOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Src);
   auto ChipQueue = Backend->getActiveDevice()->getDefaultQueue();
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
 
@@ -5863,6 +5943,9 @@ hipMemcpy2DFromArrayAsyncInternal(void *Dst, size_t DPitch,
                                   hipArray_const_t Src, size_t WOffset,
                                   size_t HOffset, size_t Width, size_t Height,
                                   hipMemcpyKind Kind, hipStream_t Stream) {
+  if (!Src)
+    return hipErrorInvalidHandle;
+
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
   LOCK(ChipQueue->QueueMtx);
@@ -5932,7 +6015,7 @@ hipError_t hipMemcpy2DFromArrayAsync(void *Dst, size_t DPitch,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Dst);
   RETURN(hipMemcpy2DFromArrayAsyncInternal(Dst, DPitch, Src, WOffset, HOffset,
                                            Width, Height, Kind, Stream));
   CHIP_CATCH
@@ -5944,7 +6027,7 @@ hipError_t hipMemcpy2DFromArray(void *Dst, size_t DPitch, hipArray_const_t Src,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(Dst, Src);
+  NULLCHECK(Dst);
   auto ChipQueue = Backend->getActiveDevice()->getDefaultQueue();
   checkMemcpyKind(*ChipQueue->getDevice(), Kind);
 
@@ -5983,19 +6066,28 @@ hipError_t hipMemcpyFromArray(void *Dst, hipArray_const_t SrcArray,
   CHIP_CATCH
 }
 
+// Like the AMD runtime, a linear array copy must stay within one row.
+static void checkArrayRowRange(const hipArray *Array, size_t Offset,
+                               size_t Count) {
+  auto Info =
+      Backend->getActiveDevice()->AllocTracker->getAllocInfo(Array->data);
+  if (!Info)
+    CHIPERR_LOG_AND_THROW("Array not allocated on device",
+                          hipErrorInvalidValue);
+  size_t RowSize = Info->Size / std::max<size_t>(Array->height, 1) /
+                   std::max<size_t>(Array->depth, 1);
+  if (Offset > RowSize || Count > RowSize - Offset)
+    CHIPERR_LOG_AND_THROW("Copy outside of the array row",
+                          hipErrorInvalidValue);
+}
+
 hipError_t hipMemcpyAtoH(void *Dst, hipArray *SrcArray, size_t SrcOffset,
                          size_t Count) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
   NULLCHECK(Dst, SrcArray);
-  if (SrcOffset > Count)
-    CHIPERR_LOG_AND_THROW("Offset larger than count", hipErrorTbd);
-
-  auto Info =
-      Backend->getActiveDevice()->AllocTracker->getAllocInfo(SrcArray->data);
-  if (Info->Size < Count)
-    CHIPERR_LOG_AND_THROW("MemCopy larger than allocated size", hipErrorTbd);
+  checkArrayRowRange(SrcArray, SrcOffset, Count);
 
   RETURN(hipMemcpyInternal((char *)Dst, (char *)SrcArray->data + SrcOffset,
                            Count, hipMemcpyDeviceToHost));
@@ -6010,16 +6102,7 @@ hipError_t hipMemcpyHtoA(hipArray *DstArray, size_t DstOffset,
   CHIPInitialize();
   NULLCHECK(SrcHost, DstArray);
 
-  auto AllocTracker = Backend->getActiveDevice()->AllocTracker;
-  auto AllocInfo = AllocTracker->getAllocInfo(DstArray->data);
-  if (!AllocInfo)
-    CHIPERR_LOG_AND_THROW("Destination device pointer not allocated on device",
-                          hipErrorTbd);
-  if (DstOffset > AllocInfo->Size)
-    CHIPERR_LOG_AND_THROW("Offset greater than allocation size", hipErrorTbd);
-  if (Count > AllocInfo->Size)
-    CHIPERR_LOG_AND_THROW("Copy size greater than allocation size",
-                          hipErrorTbd);
+  checkArrayRowRange(DstArray, DstOffset, Count);
 
   RETURN(hipMemcpyInternal((char *)DstArray->data + DstOffset, SrcHost, Count,
                            hipMemcpyHostToDevice));
@@ -6296,9 +6379,10 @@ hipError_t hipMemcpyToSymbolAsyncInternal(const void *Symbol, const void *Src,
   if (!Symbol)
     CHIPERR_LOG_AND_THROW("Destination is invalid symbol!",
                           hipErrorInvalidSymbol);
-  if (!Src)
+  if (!Src && SizeBytes)
     CHIPERR_LOG_AND_THROW("Source is nullptr!", hipErrorInvalidValue);
-  if (!(Kind == hipMemcpyHostToDevice || Kind == hipMemcpyDeviceToDevice))
+  if (!(Kind == hipMemcpyHostToDevice || Kind == hipMemcpyDeviceToDevice ||
+        Kind == hipMemcpyDefault))
     CHIPERR_LOG_AND_THROW("Invalid memcpy direction!",
                           hipErrorInvalidMemcpyDirection);
 
@@ -6316,6 +6400,8 @@ hipError_t hipMemcpyToSymbolAsyncInternal(const void *Symbol, const void *Src,
   if (Offset + SizeBytes > Var->getSize())
     CHIPERR_LOG_AND_THROW("Copy has out-of-bounds accesses!",
                           hipErrorInvalidValue);
+  if (!SizeBytes)
+    return hipSuccess;
   void *DevPtr = Var->getDevAddr();
   assert(DevPtr && "Found the symbol but not its device address?");
 
@@ -6358,11 +6444,12 @@ hipError_t hipMemcpyFromSymbolAsyncInternal(void *Dst, const void *Symbol,
                                             hipMemcpyKind Kind,
                                             hipStream_t Stream) {
 
-  if (!Dst)
+  if (!Dst && SizeBytes)
     CHIPERR_LOG_AND_THROW("Destination is nullptr!", hipErrorInvalidValue);
   if (!Symbol)
     CHIPERR_LOG_AND_THROW("Source is invalid symbol!", hipErrorInvalidSymbol);
-  if (!(Kind == hipMemcpyDeviceToHost || Kind == hipMemcpyDeviceToDevice))
+  if (!(Kind == hipMemcpyDeviceToHost || Kind == hipMemcpyDeviceToDevice ||
+        Kind == hipMemcpyDefault))
     CHIPERR_LOG_AND_THROW("Invalid memcpy direction!",
                           hipErrorInvalidMemcpyDirection);
 
@@ -6378,6 +6465,8 @@ hipError_t hipMemcpyFromSymbolAsyncInternal(void *Dst, const void *Symbol,
   if (Offset + SizeBytes > Var->getSize())
     CHIPERR_LOG_AND_THROW("Copy has out-of-bounds accesses!",
                           hipErrorInvalidValue);
+  if (!SizeBytes)
+    return hipSuccess;
   void *DevPtr = Var->getDevAddr();
 
   ChipQueue->memCopyAsync(Dst, (void *)((intptr_t)DevPtr + Offset), SizeBytes,
@@ -7352,7 +7441,6 @@ hipError_t hipMemcpyToSymbol_spt(const void *symbol, const void *src,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(symbol, src);
   hipError_t Res = hipMemcpyToSymbolAsyncInternal(
       symbol, src, sizeBytes, offset, kind, hipStreamPerThread);
   if (hipSuccess != Res)
@@ -7367,7 +7455,6 @@ hipError_t hipMemcpyFromSymbol_spt(void *dst, const void *symbol,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(dst, symbol);
   hipError_t Res = hipMemcpyFromSymbolAsyncInternal(
       dst, symbol, sizeBytes, offset, kind, hipStreamPerThread);
   if (hipSuccess != Res)
@@ -7396,7 +7483,7 @@ hipError_t hipMemcpy2DToArray_spt(hipArray *dst, size_t wOffset, size_t hOffset,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(dst, src);
+  NULLCHECK(src);
   hipError_t Res =
       hipMemcpy2DToArrayAsyncInternal(dst, wOffset, hOffset, src, spitch, width,
                                       height, kind, hipStreamPerThread);
@@ -7413,7 +7500,7 @@ hipError_t hipMemcpy2DFromArray_spt(void *dst, size_t dpitch,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(dst, src);
+  NULLCHECK(dst);
   hipError_t Res = hipMemcpy2DFromArrayAsyncInternal(dst, dpitch, src, wOffset,
                                                      hOffset, width, height,
                                                      kind, hipStreamPerThread);
