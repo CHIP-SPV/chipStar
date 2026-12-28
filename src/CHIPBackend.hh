@@ -1458,17 +1458,33 @@ public:
   size_t getNumUserQueues() const noexcept { return UserQueues_.size(); }
 
   chipstar::Queue *LegacyDefaultQueue;
-  // Note: On macOS, inline static thread_local has issues with TLS wrapper
-  // symbol export in shared libraries. Define in CHIPBackend.cc instead.
-  struct ThreadQueueDeleter {
+  // Live per-thread queues of this device, for work that must see every
+  // thread's queue. Shared ownership keeps the list alive through
+  // thread-local queue removal.
+  struct PerThreadQueueList {
+    std::mutex Mtx;
+    std::vector<chipstar::Queue *> Queues;
+  };
+  struct PerThreadQueueDeleter {
+    std::shared_ptr<PerThreadQueueList> List;
     void operator()(chipstar::Queue *Q) const;
   };
-  static thread_local std::unique_ptr<chipstar::Queue, ThreadQueueDeleter>
+  std::shared_ptr<PerThreadQueueList> PerThreadQueues_ =
+      std::make_shared<PerThreadQueueList>();
+  // Note: On macOS, inline static thread_local has issues with TLS wrapper
+  // symbol export in shared libraries. Define in CHIPBackend.cc instead.
+  static thread_local std::unique_ptr<chipstar::Queue, PerThreadQueueDeleter>
       PerThreadDefaultQueue;
   enum class PerThreadQueueState { NotCreated, Live, Destroyed };
   static thread_local PerThreadQueueState PerThreadState;
   // The calling thread's per-thread queue, or null; never creates it.
   static chipstar::Queue *getLivePerThreadQueue();
+  // Queues stay alive during Fn: the deleter erases under Mtx before deleting.
+  template <class F> void forEachPerThreadQueue(F Fn) {
+    std::lock_guard<std::mutex> Lock(PerThreadQueues_->Mtx);
+    for (auto *Q : PerThreadQueues_->Queues)
+      Fn(Q);
+  }
 
   /**
    * @brief Get the Legacy Default Queue object.
@@ -2311,35 +2327,35 @@ protected:
     // If this is a default stream (legacy or per-thread), create markers for all blocking queues
     if (this->isDefaultLegacyQueue() || this->isDefaultPerThreadQueue()) {
       // Create markers for all blocking queues
-      for (auto &q : ChipDevice_->getQueuesNoLock()) {
-	// only do this if it's blocking and there's anything in the other queue.
-        if (q->getQueueFlags().isBlocking() && !sharesInOrderList(q) && !q->isEmptyQueue()) {
-          // Create a marker event in the other queue
-          std::shared_ptr<chipstar::Event> ChipMarkerEvent;
-          EventHandle handle = CreateMarkerInQueue(q, ChipMarkerEvent);
-
-          // Add the marker to the list of events to wait on
-          EventHandles.push_back(handle);
-
-          // Track the marker event so it gets properly managed by the event monitor
-          BackendPtr->trackEvent(ChipMarkerEvent);
-          MarkerEvents.push_back(ChipMarkerEvent);
-
-	}
-      }
-      // The two default streams also order against each other.
-      chipstar::Queue *OtherDefault =
-          this->isDefaultLegacyQueue()
-              ? chipstar::Device::getLivePerThreadQueue()
-              : ChipDevice_->getLegacyDefaultQueue();
-      if (OtherDefault && OtherDefault->getDevice() == ChipDevice_ &&
-          !sharesInOrderList(OtherDefault) && !OtherDefault->isEmptyQueue()) {
+      auto AddMarker = [&](chipstar::Queue *q) {
+        // Create a marker event in the other queue
         std::shared_ptr<chipstar::Event> ChipMarkerEvent;
-        EventHandle handle = CreateMarkerInQueue(OtherDefault, ChipMarkerEvent);
+        EventHandle handle = CreateMarkerInQueue(q, ChipMarkerEvent);
+
+        // Add the marker to the list of events to wait on
         EventHandles.push_back(handle);
+
+        // Track the marker event so it gets properly managed by the event monitor
         BackendPtr->trackEvent(ChipMarkerEvent);
         MarkerEvents.push_back(ChipMarkerEvent);
+      };
+      for (auto &q : ChipDevice_->getQueuesNoLock()) {
+	// only do this if it's blocking and there's anything in the other queue.
+        if (q->getQueueFlags().isBlocking() && !sharesInOrderList(q) &&
+            !q->isEmptyQueue())
+          AddMarker(q);
       }
+      // The two default streams also order against each other; the legacy
+      // stream waits for every thread's per-thread stream.
+      auto AddDefault = [&](chipstar::Queue *q) {
+        if (q->getDevice() == ChipDevice_ && !sharesInOrderList(q) &&
+            !q->isEmptyQueue())
+          AddMarker(q);
+      };
+      if (this->isDefaultLegacyQueue())
+        ChipDevice_->forEachPerThreadQueue(AddDefault);
+      else if (auto *Legacy = ChipDevice_->getLegacyDefaultQueue())
+        AddDefault(Legacy);
     } else if (this->getQueueFlags().isBlocking()) {
       // This is a blocking queue, sync with default streams
       // Create marker for legacy default stream
