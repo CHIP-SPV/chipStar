@@ -21,6 +21,7 @@
  */
 
 #include "CHIPBackendOpenCL.hh"
+#include "chipStarConfig.hh"
 
 #define SVM_ALIGNMENT 128
 
@@ -131,10 +132,15 @@ std::shared_ptr<void> MemoryManager::allocateSVM(size_t Size, size_t Alignment,
   std::shared_ptr<void> Result;
   auto MemFlags = CL_MEM_READ_WRITE;
   MemFlags |= FineGrain ? CL_MEM_SVM_FINE_GRAIN_BUFFER : 0;
-  // Spare byte: Mali rejects a kernel argument one past the SVM region.
+#ifdef CHIP_MALI_GPU_WORKAROUNDS
+  // WORKAROUND(CHIP-SPV/chipStar#2977, no upstream report): Mali rejects a
+  // kernel argument one past the SVM region, so allocate a spare byte.
   void *RawPtr = ::clSVMAlloc(Context_(), MemFlags, Size + 1, 0);
   if (!RawPtr) // Size is the device maximum.
     RawPtr = ::clSVMAlloc(Context_(), MemFlags, Size, 0);
+#else
+  void *RawPtr = ::clSVMAlloc(Context_(), MemFlags, Size, 0);
+#endif
   if (!RawPtr)
     return Result;
 
