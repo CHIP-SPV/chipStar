@@ -57,3 +57,16 @@ join:
   store i32 %v, ptr addrspace(1) %out, align 4
   ret void
 }
+; A by-value argument or a loaded buffer pointer.
+; https://github.com/CHIP-SPV/chipStar/issues/2994
+%struct.S = type { [6 x double] }
+define spir_kernel void @mixed(ptr addrspace(1) %out, ptr addrspace(1) %table, ptr byval(%struct.S) align 8 %s, i64 %i, i1 %c) {
+  %a = addrspacecast ptr %s to ptr addrspace(4)
+  %g = addrspacecast ptr addrspace(1) %table to ptr addrspace(4)
+  %b = load ptr addrspace(4), ptr addrspace(4) %g, align 8
+  %q = getelementptr inbounds [8 x i8], ptr addrspace(4) %b, i64 %i
+  %p = select i1 %c, ptr addrspace(4) %a, ptr addrspace(4) %q
+  %v = load double, ptr addrspace(4) %p, align 8
+  store double %v, ptr addrspace(1) %out, align 8
+  ret void
+}
