@@ -5972,6 +5972,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSharedIntToPtrPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(InferAddressSpacesPass(4u)));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanResolveAddrSpaceCastsPass()));
+  // Vulkan has no 8 or 16 bit atomics on buffers.
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipLowerSubwordAtomicsPass()));
   // Before the retype, which cannot follow a pointer phi.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSharedNullPointerPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitSharedSelectPass()));
