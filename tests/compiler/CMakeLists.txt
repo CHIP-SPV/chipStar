@@ -386,9 +386,8 @@ endif()
 # Fail the day the SPIR-V backend fixes the bug behind a native Vulkan
 # workaround (#1738, #1742). Read their headers before acting.
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
-  add_shell_test(CanaryVulkanStructurizerMergeDominance.bash)
-  add_shell_test(CanaryVulkanStructurizerTwoReturns.bash)
   add_shell_test(TestVulkanTwoReturns.bash)
+  add_shell_test(CanaryVulkanStructurizerSelectionMerge.bash)
   add_shell_test(CanaryVulkanBitcastFewerElements.bash)
   add_shell_test(CanaryVulkanConstantSplat.bash)
   add_shell_test(TestVulkanConstantSplat.bash)
