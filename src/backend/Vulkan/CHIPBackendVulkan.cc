@@ -2369,7 +2369,8 @@ void CHIPExecItemVulkan::setupAllArgs() {
     }
     // Bind the whole allocation; the kernel adds the pointer's offset.
     BufferBindings_[Buf.Binding] = Entry->Buffer;
-    BufferRanges_[Buf.Binding] = Entry->Size;
+    // Whole words: an 8 or 16 bit atomic accesses the word around it.
+    BufferRanges_[Buf.Binding] = (Entry->Size + 3) / 4 * 4;
     // The kernel compares pointers with null by this offset.
     PointerOffsets.push_back(
         {Buf.PCOffset, IsNull ? 1ull << 63 : static_cast<uint64_t>(Offset),
@@ -2418,7 +2419,7 @@ void *CHIPContextVulkan::allocateImpl(size_t Size, size_t Alignment,
   VkBufferCreateInfo BufInfo{};
   BufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   // A spare byte keeps one allocation's end from being the next one's start.
-  BufInfo.size = Size + 1;
+  BufInfo.size = (Size + 4) / 4 * 4; // And binds its last word whole.
   BufInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                   VK_BUFFER_USAGE_TRANSFER_DST_BIT |
