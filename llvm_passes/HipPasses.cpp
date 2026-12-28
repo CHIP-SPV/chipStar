@@ -2735,7 +2735,8 @@ public:
 
 // Logical SPIR-V cannot select between variables, so a load through a select
 // of two pointers that are safe to load becomes a select of two loads. A store,
-// or a private load that may fault, goes on each side of a branch instead. A
+// or a load that may fault from a private pointer, goes on each side of a
+// branch instead. A
 // load through a phi of whole variables selects among a load of each by number.
 class HipVulkanSpeculateSelectLoadsPass
     : public HipRequiredPassInfoMixin<HipVulkanSpeculateSelectLoadsPass> {
@@ -2785,6 +2786,13 @@ class HipVulkanSpeculateSelectLoadsPass
     return N;
   }
 
+  // The private pointer behind a cast of it to generic, else P.
+  static Value *uncast(Value *P) {
+    if (auto *C = dyn_cast<AddrSpaceCastInst>(P); C && !C->getSrcAddressSpace())
+      return C->getPointerOperand();
+    return P;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
@@ -2798,7 +2806,7 @@ public:
       LoadInst *L = Work[I];
       auto Load = [&](BasicBlock::iterator At, Value *P) {
         auto *C = cast<LoadInst>(L->clone());
-        C->setOperand(0, P);
+        C->setOperand(0, uncast(P));
         C->insertBefore(At);
         Work.push_back(C);
         return C;
@@ -2819,7 +2827,8 @@ public:
         if (Safe(T) && Safe(E)) {
           IRBuilder<> B(L);
           New = B.CreateSelect(S->getCondition(), Speculate(T), Speculate(E));
-        } else if (!L->getPointerAddressSpace()) {
+        } else if (!L->getPointerAddressSpace() || uncast(T) != T ||
+                   uncast(E) != E) {
           Instruction *Then, *Else;
           SplitBlockAndInsertIfThenElse(S->getCondition(), L, &Then, &Else);
           auto *Phi = PHINode::Create(L->getType(), 2, "", L->getIterator());
