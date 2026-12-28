@@ -30,7 +30,7 @@ int main() {
   CHECK(hipStreamBeginCapture(hipStreamPerThread, hipStreamCaptureModeGlobal),
         hipErrorIllegalState);
   (void)hipGetLastError(); // drop the error provoked above
-  CHECK(hipMemsetD32Async(Dev, 1, N, hipStreamPerThread), hipSuccess);
+  addOne<<<1, N, 0, hipStreamPerThread>>>(Dev, N);
   addOne<<<1, N, 0, hipStreamPerThread>>>(Dev, N);
   CHECK(hipGetLastError(), hipSuccess);
 
