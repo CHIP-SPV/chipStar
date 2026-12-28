@@ -71,6 +71,7 @@
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
 #include "llvm/Transforms/Scalar/DCE.h"
+#include "llvm/Transforms/Scalar/DeadStoreElimination.h"
 #include "llvm/Transforms/Scalar/StructurizeCFG.h"
 #include "llvm/Transforms/Utils/FixIrreducible.h"
 #include "llvm/Transforms/Utils/UnifyLoopExits.h"
@@ -6090,6 +6091,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(UnifyLoopExitsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(StructurizeCFGPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldConstantsPass()));
+  // A pointer stored to a local nothing reads has no logical SPIR-V form.
+  MPM.addPass(createModuleToFunctionPassAdaptor(DSEPass()));
   // Last, so that nothing folds the slot away.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanIntToPtrPass()));
 }
