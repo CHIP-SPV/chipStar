@@ -372,6 +372,23 @@ def device_link(args: List[str]) -> int:
         return subprocess.run([get_hipcc(), '-c', '-x', 'assembler', asm_file,
                                '-o', output]).returncode
 
+def has_rdc_object(args: List[str]) -> bool:
+    """Tell whether an input .o/.a holds relocatable device code.
+    """
+    inputs = [a for a in args if not a.startswith('-') and
+              a.endswith(('.o', '.a'))]
+    if not inputs:
+        return False
+    out = ''
+    for cmd in (['nm'], ['readelf', '-SW']):
+        try:
+            out += subprocess.run(cmd + inputs, capture_output=True,
+                                  text=True).stdout
+        except OSError: # Tool not installed: no marker from it.
+            pass
+    # Undefined __hip_fatbin_<cuid> (old driver) or .llvm.offloading (new).
+    return ' U __hip_fatbin_' in out or '.llvm.offloading' in out
+
 def main():
     """Driver implementation.
     """
@@ -467,11 +484,17 @@ def main():
         else:
             hipcc_args.append("-v")
 
-    # Handle relocatable device code and device compilation flags
+    # Handle relocatable device code and device compilation flags. Like nvcc,
+    # a link of only objects with -dc code device-links implicitly.
+    linking = (not languages and has_rdc_object(other_args) and
+               not {"-c", "--compile", "-E", "-S", "-M", "-MM",
+                    "-fsyntax-only"} & set(other_args))
     if (known_args.relocatable_device_code == 'true' or
         known_args.rdc == 'true' or
         known_args.device_c or
-        known_args.dc):
+        known_args.dc or
+        (linking and 'false' not in (known_args.rdc,
+                                     known_args.relocatable_device_code))):
             hipcc_args.append("-fgpu-rdc")
     
     if known_args.device_c or known_args.dc or "-dc" in other_args or "--device-c" in other_args:
