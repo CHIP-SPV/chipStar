@@ -1501,7 +1501,7 @@ hipError_t hipGraphCreate(hipGraph_t *pGraph, unsigned int flags) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  if (!pGraph)
+  if (!pGraph || flags != 0)
     RETURN(hipErrorInvalidValue);
   CHIPGraph *Graph = new CHIPGraph();
   *pGraph = Graph;
