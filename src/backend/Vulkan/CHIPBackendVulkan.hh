@@ -430,6 +430,8 @@ class CHIPDeviceVulkan : public chipstar::Device {
 
   /// Serializes use of ComputeQueue_, which must be externally synchronized.
   mutable std::mutex SubmitMtx_;
+  // The printf buffers belong to the device: one drain at a time.
+  std::mutex PrintfMtx_;
 
   bool HasShaderInt8_ = false;
   bool HasShaderInt64_ = false;
@@ -500,6 +502,7 @@ public:
   void addHostRange(const void *Host, size_t Size, VkBuffer Buffer);
   void removeHostRange(const void *Host);
   std::mutex &getSubmitMtx() const { return SubmitMtx_; }
+  std::mutex &getPrintfMtx() { return PrintfMtx_; }
   VkPipelineCache getPipelineCache() const { return PipelineCache_; }
   VkQueryPool getTimestampQueryPool() const { return TimestampQueryPool_; }
 
