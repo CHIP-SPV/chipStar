@@ -144,6 +144,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFloatDivisionRounding.hip)
   # Exhausts the native Vulkan command buffer ring from a stream callback.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2313VulkanCallbackManySubmits.hip)
+  # Native Vulkan only: elsewhere an undefined function fails the whole module.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFixVulkanRejectedKernel.hip)
   # Native Vulkan only: it exercises that queue's waits on submitted work.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2364VulkanCallbackWaits.hip
     TestFix2348VulkanCallbackBlockingCalls.hip)
