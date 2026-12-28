@@ -52,6 +52,7 @@ __global__ void testExternSharedKernel(const T *A_d, const T *B_d, T *C_d,
     sdata[tid] = static_cast<T>(tid);
     sdata[tid2] = static_cast<T>(tid);
   }
+  __syncthreads();
 
   // prefix sum inside dynamic shared memory
 
