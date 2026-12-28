@@ -131,7 +131,8 @@ std::shared_ptr<void> MemoryManager::allocateSVM(size_t Size, size_t Alignment,
   std::shared_ptr<void> Result;
   auto MemFlags = CL_MEM_READ_WRITE;
   MemFlags |= FineGrain ? CL_MEM_SVM_FINE_GRAIN_BUFFER : 0;
-  void *RawPtr = ::clSVMAlloc(Context_(), MemFlags, Size, 0);
+  // Spare byte: Mali rejects a kernel argument one past the SVM region.
+  void *RawPtr = ::clSVMAlloc(Context_(), MemFlags, Size + 1, 0);
   if (!RawPtr)
     return Result;
 
