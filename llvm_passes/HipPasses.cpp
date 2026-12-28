@@ -2735,56 +2735,120 @@ public:
 
 // Logical SPIR-V cannot select between variables, so a load through a select
 // of two pointers that are safe to load becomes a select of two loads. A store,
-// or a private load that may fault, goes on each side of a branch instead.
+// or a private load that may fault, goes on each side of a branch instead. A
+// load through a phi of whole variables selects among a load of each by number.
 class HipVulkanSpeculateSelectLoadsPass
     : public HipRequiredPassInfoMixin<HipVulkanSpeculateSelectLoadsPass> {
+  // Collects the variables V is chosen from. False for any other source.
+  static bool findVariables(Value *V, SmallPtrSetImpl<Value *> &Seen,
+                            SmallSetVector<AllocaInst *, 4> &Vars) {
+    if (auto *A = dyn_cast<AllocaInst>(V)) {
+      Vars.insert(A);
+      return A->isStaticAlloca();
+    }
+    if (isa<PoisonValue>(V) || !Seen.insert(V).second)
+      return true;
+    if (auto *S = dyn_cast<SelectInst>(V))
+      return findVariables(S->getTrueValue(), Seen, Vars) &&
+             findVariables(S->getFalseValue(), Seen, Vars);
+    auto *P = dyn_cast<PHINode>(V);
+    return P && all_of(P->incoming_values(), [&](Value *In) {
+             return findVariables(In, Seen, Vars);
+           });
+  }
+
+  // The number in Vars of the variable V points to.
+  static Value *number(Value *V, const SmallSetVector<AllocaInst *, 4> &Vars,
+                       DenseMap<Value *, Value *> &Done) {
+    Type *I32 = Type::getInt32Ty(V->getContext());
+    if (auto *A = dyn_cast<AllocaInst>(V))
+      return ConstantInt::get(I32, llvm::find(Vars, A) - Vars.begin());
+    if (isa<PoisonValue>(V))
+      return PoisonValue::get(I32);
+    if (Value *N = Done.lookup(V))
+      return N;
+    if (auto *S = dyn_cast<SelectInst>(V)) {
+      // Unreachable code may hold a select of itself.
+      Done[V] = PoisonValue::get(I32);
+      Value *T = number(S->getTrueValue(), Vars, Done);
+      Value *E = number(S->getFalseValue(), Vars, Done);
+      return Done[V] =
+                 IRBuilder<>(S).CreateSelect(S->getCondition(), T, E);
+    }
+    auto *P = cast<PHINode>(V);
+    auto *N = PHINode::Create(I32, P->getNumIncomingValues(), "",
+                              P->getIterator());
+    Done[V] = N;
+    for (unsigned I = 0; I < P->getNumIncomingValues(); ++I)
+      N->addIncoming(number(P->getIncomingValue(I), Vars, Done),
+                     P->getIncomingBlock(I));
+    return N;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
     SmallVector<LoadInst *, 8> Work;
-    SmallVector<LoadInst *, 8> Branched;
     for (Instruction &I : instructions(F))
       if (auto *L = dyn_cast<LoadInst>(&I); L && L->isSimple())
-        if (auto *S = dyn_cast<SelectInst>(L->getPointerOperand())) {
-          if (all_of(
-                  ArrayRef<Value *>{S->getTrueValue(), S->getFalseValue()},
-                  [&](Value *P) {
-                    return isDereferenceableAndAlignedPointer(
-                        P, L->getType(), L->getAlign(), DL);
-                  }))
-            Work.push_back(L);
-          else if (!L->getPointerAddressSpace())
-            Branched.push_back(L);
-        }
-    for (LoadInst *L : Work) {
-      auto *S = cast<SelectInst>(L->getPointerOperand());
-      IRBuilder<> B(L);
-      auto Load = [&](Value *P) {
-        return B.CreateAlignedLoad(L->getType(), P, L->getAlign());
-      };
-      L->replaceAllUsesWith(B.CreateSelect(
-          S->getCondition(), Load(S->getTrueValue()), Load(S->getFalseValue())));
-      L->eraseFromParent();
-    }
-    // By index: a nested select appends the new load.
-    for (unsigned I = 0; I < Branched.size(); ++I) {
-      LoadInst *L = Branched[I];
-      auto *S = cast<SelectInst>(L->getPointerOperand());
-      Instruction *Then, *Else;
-      SplitBlockAndInsertIfThenElse(S->getCondition(), L, &Then, &Else);
-      auto Load = [&](Instruction *At, Value *P) {
+        Work.push_back(L);
+    bool Changed = false;
+    // By index: rewriting a nested choice appends the new loads.
+    for (unsigned I = 0; I < Work.size(); ++I) {
+      LoadInst *L = Work[I];
+      auto Load = [&](BasicBlock::iterator At, Value *P) {
         auto *C = cast<LoadInst>(L->clone());
         C->setOperand(0, P);
-        C->insertBefore(At->getIterator());
-        if (isa<SelectInst>(P))
-          Branched.push_back(C);
+        C->insertBefore(At);
+        Work.push_back(C);
         return C;
       };
-      auto *Phi = PHINode::Create(L->getType(), 2, "", L->getIterator());
-      Phi->addIncoming(Load(Then, S->getTrueValue()), Then->getParent());
-      Phi->addIncoming(Load(Else, S->getFalseValue()), Else->getParent());
-      L->replaceAllUsesWith(Phi);
+      // A load that may read a pointer the program did not choose.
+      auto Speculate = [&](Value *P) {
+        LoadInst *C = Load(L->getIterator(), P);
+        C->dropUBImplyingAttrsAndMetadata();
+        return C;
+      };
+      Value *New;
+      if (auto *S = dyn_cast<SelectInst>(L->getPointerOperand())) {
+        Value *T = S->getTrueValue(), *E = S->getFalseValue();
+        auto Safe = [&](Value *P) {
+          return isDereferenceableAndAlignedPointer(P, L->getType(),
+                                                    L->getAlign(), DL);
+        };
+        if (Safe(T) && Safe(E)) {
+          IRBuilder<> B(L);
+          New = B.CreateSelect(S->getCondition(), Speculate(T), Speculate(E));
+        } else if (!L->getPointerAddressSpace()) {
+          Instruction *Then, *Else;
+          SplitBlockAndInsertIfThenElse(S->getCondition(), L, &Then, &Else);
+          auto *Phi = PHINode::Create(L->getType(), 2, "", L->getIterator());
+          Phi->addIncoming(Load(Then->getIterator(), T), Then->getParent());
+          Phi->addIncoming(Load(Else->getIterator(), E), Else->getParent());
+          New = Phi;
+        } else
+          continue;
+      } else if (isa<PHINode>(L->getPointerOperand())) {
+        SmallPtrSet<Value *, 8> Seen;
+        SmallSetVector<AllocaInst *, 4> Vars;
+        if (!findVariables(L->getPointerOperand(), Seen, Vars) ||
+            Vars.empty() || !all_of(Vars, [&](AllocaInst *A) {
+              return isDereferenceableAndAlignedPointer(A, L->getType(),
+                                                        L->getAlign(), DL);
+            }))
+          continue;
+        DenseMap<Value *, Value *> Done;
+        Value *N = number(L->getPointerOperand(), Vars, Done);
+        IRBuilder<> B(L);
+        New = Speculate(Vars[0]);
+        for (unsigned K = 1; K < Vars.size(); ++K)
+          New = B.CreateSelect(B.CreateICmpEQ(N, B.getInt32(K)),
+                               Speculate(Vars[K]), New);
+      } else
+        continue;
+      L->replaceAllUsesWith(New);
       L->eraseFromParent();
+      Changed = true;
     }
     SmallVector<StoreInst *, 8> Stores;
     for (Instruction &I : instructions(F))
@@ -2803,9 +2867,8 @@ public:
       }
       St->eraseFromParent();
     }
-    return Work.empty() && Branched.empty() && Stores.empty()
-               ? PreservedAnalyses::all()
-               : PreservedAnalyses::none();
+    return !Changed && Stores.empty() ? PreservedAnalyses::all()
+                                      : PreservedAnalyses::none();
   }
 };
 

@@ -36,3 +36,24 @@ define spir_kernel void @k(ptr addrspace(1) %out, i32 %idim, i32 %c) {
   ret void
 }
 declare void @llvm.memcpy.p4.p4.i64(ptr addrspace(4), ptr addrspace(4), i64, i1)
+; A phi of a select of variables, with a store to one of them before the load.
+; https://github.com/CHIP-SPV/chipStar/issues/2991
+define spir_kernel void @phi(ptr addrspace(1) %out, i32 %x, i32 %y, i1 %a, i1 %b) {
+entry:
+  %i = alloca i32, align 4
+  %lo = alloca i32, align 4
+  %hi = alloca i32, align 4
+  store i32 %x, ptr %i, align 4
+  store i32 %y, ptr %lo, align 4
+  br i1 %a, label %choose, label %join
+choose:
+  %s = select i1 %b, ptr %lo, ptr %i
+  %s2 = select i1 %a, ptr %hi, ptr %s
+  br label %join
+join:
+  %p = phi ptr [ %s2, %choose ], [ %i, %entry ]
+  store i32 %y, ptr %hi, align 4
+  %v = load i32, ptr %p, align 4
+  store i32 %v, ptr addrspace(1) %out, align 4
+  ret void
+}
