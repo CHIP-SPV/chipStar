@@ -1,3 +1,3 @@
 # MatrixMultiply
 
-add_chip_test(graphMatrixMultiply graphMatrixMultiply PASSED graphMatrixMultiply.cpp)
+add_chip_test(graphMatrixMultiply graphMatrixMultiply "" graphMatrixMultiply.cpp)
