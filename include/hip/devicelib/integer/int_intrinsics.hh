@@ -171,11 +171,18 @@ __funnelshift_rc(unsigned int lo, unsigned int hi, unsigned int shift) {
   return __chip_funnelshift_rc(lo, hi, shift);
 }
 
-extern "C++" __device__ int hadd(int x, int y); // OpenCL
-extern "C++" inline __device__ int __hadd(int x, int y) { return hadd(x, y); }
+// Asm labels bind the OpenCL builtins without leaking their names (#2876).
+extern "C++" __device__ int __chip_ocl_hadd(int,
+                                            int) __asm__("_Z4haddii"); // OpenCL
+extern "C++" inline __device__ int __hadd(int x, int y) {
+  return __chip_ocl_hadd(x, y);
+}
 
-extern "C++" __device__ int mul24(int x, int y); // OpenCL
-extern "C++" inline __device__ int __mul24(int x, int y) { return mul24(x, y); }
+extern "C++" __device__ int
+__chip_ocl_mul24(int, int) __asm__("_Z5mul24ii"); // OpenCL
+extern "C++" inline __device__ int __mul24(int x, int y) {
+  return __chip_ocl_mul24(x, y);
+}
 
 extern "C" __device__ long long int __chip_mul64hi(long long int x,
                                                    long long int y); // Custom
@@ -184,9 +191,10 @@ extern "C++" inline __device__ long long int __mul64hi(long long int x,
   return __chip_mul64hi(x, y);
 }
 
-extern "C++" __device__ int mul_hi(int x, int y); // OpenCL
+extern "C++" __device__ int
+__chip_ocl_mul_hi(int, int) __asm__("_Z6mul_hiii"); // OpenCL
 extern "C++" inline __device__ int __mulhi(int x, int y) {
-  return mul_hi(x, y);
+  return __chip_ocl_mul_hi(x, y);
 }
 
 extern "C++" inline __device__ int __popc(unsigned int x) {
@@ -197,8 +205,11 @@ extern "C++" inline __device__ int __popcll(unsigned long long int x) {
   return (int)__builtin_popcountl(x);
 }
 
-extern "C++" __device__ int rhadd(int x, int y); // OpenCL
-extern "C++" inline __device__ int __rhadd(int x, int y) { return rhadd(x, y); }
+extern "C++" __device__ int
+__chip_ocl_rhadd(int, int) __asm__("_Z5rhaddii"); // OpenCL
+extern "C++" inline __device__ int __rhadd(int x, int y) {
+  return __chip_ocl_rhadd(x, y);
+}
 
 extern "C" __device__ unsigned int __chip_sad(int x, int y,
                                               unsigned int z); // Custom
@@ -207,18 +218,18 @@ extern "C++" inline __device__ unsigned int __sad(int x, int y,
   return __chip_sad(x, y, z);
 }
 
-extern "C++" __device__ unsigned int hadd(unsigned int x,
-                                          unsigned int y); // OpenCL
+extern "C++" __device__ unsigned int
+__chip_ocl_uhadd(unsigned int, unsigned int) __asm__("_Z4haddjj"); // OpenCL
 extern "C++" inline __device__ unsigned int __uhadd(unsigned int x,
                                                     unsigned int y) {
-  return hadd(x, y);
+  return __chip_ocl_uhadd(x, y);
 }
 
-extern "C++" __device__ unsigned int mul24(unsigned int x,
-                                           unsigned int y); // OpenCL
+extern "C++" __device__ unsigned int
+__chip_ocl_umul24(unsigned int, unsigned int) __asm__("_Z5mul24jj"); // OpenCL
 extern "C++" inline __device__ unsigned int __umul24(unsigned int x,
                                                      unsigned int y) {
-  return mul24(x, y);
+  return __chip_ocl_umul24(x, y);
 }
 
 extern "C" __device__ unsigned long long int
@@ -228,18 +239,18 @@ __umul64hi(unsigned long long int x, unsigned long long int y) {
   return __chip_umul64hi(x, y);
 }
 
-extern "C++" __device__ unsigned int mul_hi(unsigned int x,
-                                            unsigned int y); // OpenCL
+extern "C++" __device__ unsigned int
+__chip_ocl_umul_hi(unsigned int, unsigned int) __asm__("_Z6mul_hijj"); // OpenCL
 extern "C++" inline __device__ unsigned int __umulhi(unsigned int x,
                                                      unsigned int y) {
-  return mul_hi(x, y);
+  return __chip_ocl_umul_hi(x, y);
 }
 
-extern "C++" __device__ unsigned int rhadd(unsigned int x,
-                                           unsigned int y); // OpenCL
+extern "C++" __device__ unsigned int
+__chip_ocl_urhadd(unsigned int, unsigned int) __asm__("_Z5rhaddjj"); // OpenCL
 extern "C++" inline __device__ unsigned int __urhadd(unsigned int x,
                                                      unsigned int y) {
-  return rhadd(x, y);
+  return __chip_ocl_urhadd(x, y);
 }
 
 extern "C" __device__ unsigned int __chip_usad(unsigned int x, unsigned int y,

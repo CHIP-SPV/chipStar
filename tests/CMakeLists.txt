@@ -104,6 +104,23 @@ add_test(NAME TestFix2082SpirvToolsPinned
     -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2082SpirvToolsPinned.cmake)
 set_tests_properties(TestFix2082SpirvToolsPinned PROPERTIES TIMEOUT 300)
 
+# Reproduce #2205: find_package(SPIRV-Tools) left no SPIRV-Tools target, so CHIP linked a bare -lSPIRV-Tools.
+add_test(NAME TestFix2205SpirvToolsTarget
+  COMMAND ${CMAKE_COMMAND}
+    -DCHIPSTAR_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+    -DLLVM_CONFIG_BIN=${LLVM_CONFIG_BIN}
+    -DGENERATOR=${CMAKE_GENERATOR}
+    -DOpenCL_LIBRARY=${OpenCL_LIBRARY}
+    -DOpenCL_INCLUDE_DIR=${OpenCL_INCLUDE_DIR}
+    -DLevelZero_LIBRARY=${LevelZero_LIBRARY}
+    -DCHIP_USE_NATIVE_VULKAN_SPIRV=${CHIP_USE_NATIVE_VULKAN_SPIRV}
+    -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+    -DLLVM_SPIRV=${LLVM_SPIRV}
+    -DCHIP_LLVM_USE_INTERGRATED_SPIRV=${CHIP_LLVM_USE_INTERGRATED_SPIRV}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2205SpirvToolsTarget.cmake)
+set_tests_properties(TestFix2205SpirvToolsTarget PROPERTIES TIMEOUT 300
+  SKIP_REGULAR_EXPRESSION "HIP_SKIP_THIS_TEST")
+
 # Reproduce #1632: a build directory reconfigured with a different
 # LLVM_CONFIG_BIN kept the first LLVM's tools, packages and compilers.
 add_test(NAME TestFix1632LlvmConfigChanged
@@ -181,4 +198,11 @@ add_test(NAME TestFix2216VulkanConsumer
     -DCONSUMER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/post-install/HipHostTarget
     -P ${CMAKE_CURRENT_SOURCE_DIR}/TestFix2216VulkanConsumer.cmake)
 set_tests_properties(TestFix2216VulkanConsumer PROPERTIES RUN_SERIAL TRUE)
+endif()
+
+if(NOT CHIP_BUILD_SHARED_LIBS)
+  # Reproduce #2203: hipcc links libCHIP.a, whose own dependencies .hipInfo must also list.
+  add_test(NAME TestFix2203StaticHipccLink
+    COMMAND ${CMAKE_BINARY_DIR}/bin/hipcc ${CMAKE_SOURCE_DIR}/samples/hipInfo/hipInfo.cpp
+      -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix2203StaticHipccLink)
 endif()
