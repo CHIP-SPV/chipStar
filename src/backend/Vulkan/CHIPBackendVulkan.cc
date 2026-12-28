@@ -1836,9 +1836,17 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
                           hipErrorInvalidImage);
 
   createModulePipelineCache(SrcBin);
-  if (!getInfo().BuildError.empty())
-    CHIPERR_LOG_AND_THROW("Device compiler errors:\n" + getInfo().BuildError,
-                          hipErrorSharedObjectInitFailed);
+  // Rejected kernels are absent from FuncInfoMap, so only their own launches
+  // fail, unless none but chipStar's own (__chip_*) kernels are left.
+  if (!getInfo().BuildError.empty()) {
+    const auto &Kernels = getInfo().FuncInfoMap;
+    if (std::all_of(Kernels.begin(), Kernels.end(), [](const auto &Kv) {
+          return Kv.first.rfind("__chip_", 0) == 0;
+        }))
+      CHIPERR_LOG_AND_THROW("Device compiler errors:\n" + getInfo().BuildError,
+                            hipErrorSharedObjectInitFailed);
+    logError("Device compiler errors:\n{}", getInfo().BuildError);
+  }
 
   // A function without a body is a device symbol nobody defined; the SPIR-V
   // preprocessing already logged its name.
