@@ -3541,6 +3541,107 @@ public:
   }
 };
 
+// Vulkan has no numeric address for shared memory: an address that is added to
+// and aligned (Kokkos' scratch allocator) is computed as an offset instead.
+class HipVulkanSharedIntToPtrPass
+    : public HipRequiredPassInfoMixin<HipVulkanSharedIntToPtrPass> {
+  // The variable V points into, or null. Sets Align to what V's masks assume.
+  static GlobalVariable *sharedBase(Value *V, uint64_t &Align) {
+    if (auto *P = dyn_cast<PtrToIntOperator>(V)) {
+      if (!P->getType()->isIntegerTy(64))
+        return nullptr;
+      Value *Ptr = P->getPointerOperand();
+      while (isa<GEPOperator, AddrSpaceCastOperator>(Ptr))
+        Ptr = cast<Operator>(Ptr)->getOperand(0);
+      auto *G = dyn_cast<GlobalVariable>(Ptr);
+      return G && G->getAddressSpace() == SPIRV_WORKGROUP_AS ? G : nullptr;
+    }
+    auto *O = dyn_cast<Operator>(V);
+    if (!O || !O->getType()->isIntegerTy(64))
+      return nullptr;
+    if (O->getOpcode() == Instruction::And) {
+      auto *Mask = dyn_cast<ConstantInt>(O->getOperand(1));
+      if (!Mask || !Mask->getValue().isNegatedPowerOf2() ||
+          Mask->getValue().abs().ugt(4096))
+        return nullptr;
+      Align = std::max(Align, Mask->getValue().abs().getZExtValue());
+      return sharedBase(O->getOperand(0), Align);
+    }
+    if (O->getOpcode() == Instruction::Sub)
+      return containsAddress(O->getOperand(1))
+                 ? nullptr
+                 : sharedBase(O->getOperand(0), Align);
+    if (O->getOpcode() != Instruction::Add)
+      return nullptr;
+    bool Left = containsAddress(O->getOperand(0));
+    if (Left == containsAddress(O->getOperand(1)))
+      return nullptr;
+    return sharedBase(O->getOperand(Left ? 0 : 1), Align);
+  }
+
+  static bool containsAddress(Value *V) {
+    if (isa<PtrToIntOperator>(V))
+      return true;
+    auto *O = dyn_cast<Operator>(V);
+    return O && isa<BinaryOperator, ConstantExpr>(O) &&
+           any_of(O->operands(),
+                  [](Value *Op) { return containsAddress(Op); });
+  }
+
+  // V, accepted by sharedBase, less the variable's address.
+  static Value *offset(Value *V, IRBuilder<> &B, const DataLayout &DL) {
+    if (auto *P = dyn_cast<PtrToIntOperator>(V)) {
+      Value *Off = B.getInt64(0);
+      for (Value *Ptr = P->getPointerOperand();
+           isa<GEPOperator, AddrSpaceCastOperator>(Ptr);
+           Ptr = cast<Operator>(Ptr)->getOperand(0))
+        if (auto *G = dyn_cast<GEPOperator>(Ptr))
+          Off = B.CreateAdd(Off, B.CreateSExtOrTrunc(emitGEPOffset(&B, DL, G),
+                                                     B.getInt64Ty()));
+      return Off;
+    }
+    auto *O = cast<Operator>(V);
+    Value *L = O->getOperand(0), *R = O->getOperand(1);
+    if (O->getOpcode() == Instruction::And)
+      return B.CreateAnd(offset(L, B, DL), R);
+    if (O->getOpcode() == Instruction::Sub)
+      return B.CreateSub(offset(L, B, DL), R);
+    if (!containsAddress(L))
+      std::swap(L, R);
+    return B.CreateAdd(offset(L, B, DL), R);
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    const DataLayout &DL = F.getDataLayout();
+    bool Changed = false;
+    SmallVector<IntToPtrInst *, 4> Casts;
+    for (Instruction &I : instructions(F))
+      if (auto *C = dyn_cast<IntToPtrInst>(&I))
+        Casts.push_back(C);
+    for (IntToPtrInst *C : Casts) {
+      if (!C->getType()->isPointerTy() ||
+          C->getAddressSpace() != SPIRV_GENERIC_AS)
+        continue;
+      uint64_t Align = 1;
+      GlobalVariable *G = sharedBase(C->getOperand(0), Align);
+      if (!G)
+        continue;
+      if (G->getPointerAlignment(DL).value() < Align)
+        G->setAlignment(llvm::Align(Align));
+      IRBuilder<> B(C);
+      Value *Off = offset(C->getOperand(0), B, DL);
+      C->replaceAllUsesWith(B.CreateGEP(
+          B.getInt8Ty(), ConstantExpr::getAddrSpaceCast(G, C->getType()), Off));
+      // The address arithmetic, left dead, would keep G from being retyped.
+      SmallVector<WeakTrackingVH, 4> Dead = {C};
+      RecursivelyDeleteTriviallyDeadInstructionsPermissive(Dead);
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // A pointer known to be global is not local and vice versa: to_local and
 // to_global of it, casts between the two address spaces, are null. Folds the
 // branches on them, whose other side Vulkan could not express.
@@ -5868,6 +5969,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldPtrIntPairsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanPointerTablesPass()));
   MPM.addPass(HipVulkanSharedPointerSlotsPass());
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSharedIntToPtrPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(InferAddressSpacesPass(4u)));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanResolveAddrSpaceCastsPass()));
   // Before the retype, which cannot follow a pointer phi.
