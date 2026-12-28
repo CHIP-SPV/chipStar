@@ -161,7 +161,7 @@ public:
     if (FoundNode != Dependencies_.end()) {
       Dependencies_.erase(FoundNode);
     } else {
-      CHIPERR_LOG_AND_THROW("Failed to find", hipErrorTbd);
+      CHIPERR_LOG_AND_THROW("Failed to find", hipErrorInvalidValue);
     }
   }
 

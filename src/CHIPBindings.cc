@@ -1502,8 +1502,9 @@ hipError_t hipGraphDestroy(hipGraph_t graph) {
   CHIPUserObjectReaper Reaper;
   LOCK(ApiMtx);
   CHIPInitialize();
-  if (graph)
-    GRAPH(graph)->releaseUserObjects();
+  if (!graph)
+    RETURN(hipErrorInvalidValue);
+  GRAPH(graph)->releaseUserObjects();
   delete graph;
   RETURN(hipSuccess);
   CHIP_CATCH
