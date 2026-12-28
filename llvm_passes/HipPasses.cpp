@@ -2734,24 +2734,28 @@ public:
 };
 
 // Logical SPIR-V cannot select between variables, so a load through a select
-// of two pointers that are safe to load becomes a select of two loads, and a
-// store through one becomes a store on each side of a branch.
+// of two pointers that are safe to load becomes a select of two loads. A store,
+// or a private load that may fault, goes on each side of a branch instead.
 class HipVulkanSpeculateSelectLoadsPass
     : public HipRequiredPassInfoMixin<HipVulkanSpeculateSelectLoadsPass> {
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
     SmallVector<LoadInst *, 8> Work;
+    SmallVector<LoadInst *, 8> Branched;
     for (Instruction &I : instructions(F))
       if (auto *L = dyn_cast<LoadInst>(&I); L && L->isSimple())
-        if (auto *S = dyn_cast<SelectInst>(L->getPointerOperand());
-            S && all_of(ArrayRef<Value *>{S->getTrueValue(),
-                                          S->getFalseValue()},
-                        [&](Value *P) {
-                          return isDereferenceableAndAlignedPointer(
-                              P, L->getType(), L->getAlign(), DL);
-                        }))
-          Work.push_back(L);
+        if (auto *S = dyn_cast<SelectInst>(L->getPointerOperand())) {
+          if (all_of(
+                  ArrayRef<Value *>{S->getTrueValue(), S->getFalseValue()},
+                  [&](Value *P) {
+                    return isDereferenceableAndAlignedPointer(
+                        P, L->getType(), L->getAlign(), DL);
+                  }))
+            Work.push_back(L);
+          else if (!L->getPointerAddressSpace())
+            Branched.push_back(L);
+        }
     for (LoadInst *L : Work) {
       auto *S = cast<SelectInst>(L->getPointerOperand());
       IRBuilder<> B(L);
@@ -2760,6 +2764,26 @@ public:
       };
       L->replaceAllUsesWith(B.CreateSelect(
           S->getCondition(), Load(S->getTrueValue()), Load(S->getFalseValue())));
+      L->eraseFromParent();
+    }
+    // By index: a nested select appends the new load.
+    for (unsigned I = 0; I < Branched.size(); ++I) {
+      LoadInst *L = Branched[I];
+      auto *S = cast<SelectInst>(L->getPointerOperand());
+      Instruction *Then, *Else;
+      SplitBlockAndInsertIfThenElse(S->getCondition(), L, &Then, &Else);
+      auto Load = [&](Instruction *At, Value *P) {
+        auto *C = cast<LoadInst>(L->clone());
+        C->setOperand(0, P);
+        C->insertBefore(At->getIterator());
+        if (isa<SelectInst>(P))
+          Branched.push_back(C);
+        return C;
+      };
+      auto *Phi = PHINode::Create(L->getType(), 2, "", L->getIterator());
+      Phi->addIncoming(Load(Then, S->getTrueValue()), Then->getParent());
+      Phi->addIncoming(Load(Else, S->getFalseValue()), Else->getParent());
+      L->replaceAllUsesWith(Phi);
       L->eraseFromParent();
     }
     SmallVector<StoreInst *, 8> Stores;
@@ -2779,8 +2803,9 @@ public:
       }
       St->eraseFromParent();
     }
-    return Work.empty() && Stores.empty() ? PreservedAnalyses::all()
-                                          : PreservedAnalyses::none();
+    return Work.empty() && Branched.empty() && Stores.empty()
+               ? PreservedAnalyses::all()
+               : PreservedAnalyses::none();
   }
 };
 
