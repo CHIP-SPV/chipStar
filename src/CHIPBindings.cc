@@ -370,6 +370,8 @@ static CHIPGraphNode *findEnableableExecNode(hipGraphExec_t hGraphExec,
   switch (ExecNode->getType()) {
   case hipGraphNodeTypeKernel:
   case hipGraphNodeTypeMemcpy:
+  case hipGraphNodeTypeMemcpyFromSymbol:
+  case hipGraphNodeTypeMemcpyToSymbol:
   case hipGraphNodeTypeMemset:
     break;
   default:
@@ -1683,6 +1685,10 @@ hipError_t hipGraphNodeGetType(hipGraphNode_t node, hipGraphNodeType *pType) {
     RETURN(hipErrorInvalidValue);
 
   *pType = NODE(node)->getType();
+  // The application sees symbol copy nodes as plain memcpy nodes.
+  if (*pType == hipGraphNodeTypeMemcpyFromSymbol ||
+      *pType == hipGraphNodeTypeMemcpyToSymbol)
+    *pType = hipGraphNodeTypeMemcpy;
   RETURN(hipSuccess);
   CHIP_CATCH
 }
@@ -2126,7 +2132,7 @@ hipError_t hipGraphMemcpyNodeGetParams(hipGraphNode_t node,
   LOCK(ApiMtx);
   CHIPInitialize();
 
-  if (!node)
+  if (!node || NODE(node)->getType() != hipGraphNodeTypeMemcpy)
     RETURN(hipErrorInvalidValue);
 
   if (!pNodeParams)
@@ -2142,7 +2148,7 @@ hipError_t hipGraphMemcpyNodeSetParams(hipGraphNode_t node,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  if (!node)
+  if (!node || NODE(node)->getType() != hipGraphNodeTypeMemcpy)
     RETURN(hipErrorInvalidValue);
   checkMemcpyNodeParams(pNodeParams);
   static_cast<CHIPGraphNodeMemcpy *>(node)->setParams(pNodeParams);
@@ -2223,12 +2229,10 @@ hipError_t hipGraphMemcpyNodeSetParams1D(hipGraphNode_t node, void *dst,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  auto CastNode = static_cast<CHIPGraphNodeMemcpy *>(node);
-  if (!CastNode)
-    CHIPERR_LOG_AND_THROW("Node provided failed to cast to CHIPGraphNodeMemcpy",
-                          hipErrorInvalidValue);
+  if (!node || NODE(node)->getType() != hipGraphNodeTypeMemcpy)
+    RETURN(hipErrorInvalidValue);
 
-  CastNode->setParams(dst, src, count, kind);
+  static_cast<CHIPGraphNodeMemcpy *>(node)->setParams(dst, src, count, kind);
   RETURN(hipSuccess);
   CHIP_CATCH
 }
@@ -2311,7 +2315,8 @@ hipError_t hipGraphMemcpyNodeSetParamsFromSymbol(hipGraphNode_t node, void *dst,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(node);
+  if (!node || NODE(node)->getType() != hipGraphNodeTypeMemcpyFromSymbol)
+    RETURN(hipErrorInvalidValue);
   checkSymbolNodeArgs(symbol, dst, count, offset, kind, hipMemcpyDeviceToHost);
   static_cast<CHIPGraphNodeMemcpyFromSymbol *>(node)->setParams(
       dst, symbol, count, offset, kind);
@@ -2366,7 +2371,8 @@ hipError_t hipGraphMemcpyNodeSetParamsToSymbol(hipGraphNode_t node,
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  NULLCHECK(node);
+  if (!node || NODE(node)->getType() != hipGraphNodeTypeMemcpyToSymbol)
+    RETURN(hipErrorInvalidValue);
   checkSymbolNodeArgs(symbol, src, count, offset, kind, hipMemcpyHostToDevice);
   static_cast<CHIPGraphNodeMemcpyToSymbol *>(node)->setParams(
       const_cast<void *>(src), symbol, count, offset, kind);
