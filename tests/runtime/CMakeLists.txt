@@ -117,6 +117,7 @@ set(RUNTIME_TESTS_MANUAL
 
   TestFixVolatileLoadLowering.hip # compiled by TestFixVolatileLoadLoweringSPIRV.bash, not a test
   TestFixKokkosUnorderedMapInsert.hip # reference idiom only, see the comment below
+  TestFix3039ExitNoKernels.cpp    # no embedded kernels, registered below
   TestModuleCacheInvalidation.hip # run several times through a driver script
   TestStreamWaitEventOrdering.cpp # not registered as a test
   TestTemplateKernelModules.hip   # multi-TU, linked from hand-built objects
@@ -247,6 +248,15 @@ target_include_directories(TestFix2269BackendDtorDeleteOnce
 add_test(NAME TestFix2269BackendDtorDeleteOnce COMMAND TestFix2269BackendDtorDeleteOnce)
 set_tests_properties(TestFix2269BackendDtorDeleteOnce PROPERTIES
   PASS_REGULAR_EXPRESSION "PASS" FAIL_REGULAR_EXPRESSION "FAIL")
+# Plain C++: with no fat binary only the exit of the process stops the backend.
+add_executable(TestFix3039ExitNoKernels TestFix3039ExitNoKernels.cpp)
+target_link_libraries(TestFix3039ExitNoKernels CHIP)
+target_compile_definitions(TestFix3039ExitNoKernels PRIVATE __HIP_PLATFORM_SPIRV__)
+target_include_directories(TestFix3039ExitNoKernels
+  PRIVATE $<TARGET_PROPERTY:CHIP,INCLUDE_DIRECTORIES>)
+add_test(NAME TestFix3039ExitNoKernels COMMAND TestFix3039ExitNoKernels)
+set_tests_properties(TestFix3039ExitNoKernels PROPERTIES
+  PASS_REGULAR_EXPRESSION "PASS")
 # The fold to sitofp i1 that #1891 miscompiles only happens with optimization.
 target_compile_options(TestFix1891SitofpBool PRIVATE -O2)
 # Exports its vkQueueSubmit interposer so libCHIP binds to it.
