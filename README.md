@@ -86,6 +86,7 @@ The following were tested on Level Zero, OpenCL and native Vulkan (Intel Arc B57
 - [Quicksilver](https://github.com/LLNL/Quicksilver) HIP. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan about 20x slower than the CPU on `small.inp`).
 - [GPUMD](https://github.com/brucefan1983/GPUMD) CUDA, built as HIP. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan the Tersoff potential works, NEP needs https://github.com/CHIP-SPV/chipStar/issues/2781).
 - [LAMMPS](https://github.com/lammps/lammps) HIP, GPU package. Level Zero, OpenCL and native Vulkan (W6400, GTX 1650; on Vulkan its kernels must be launched through `kernelParams` instead of a packed argument buffer, see https://github.com/CHIP-SPV/chipStar/issues/2714).
+- [SPECFEM2D](https://github.com/SPECFEM/specfem2d) CUDA. Native Vulkan (W6400, GTX 1650): no source changes. Elastic, coupled acoustic-elastic and adjoint kernel runs match the CPU build to single precision. The acoustic run with absorbing layers (PML) differs from the CPU by 2e-5, and NVIDIA's CUDA gives the same difference. Needs `-DCUDA_VERSION=12000` (#3063).
 - [SPECFEM3D](https://github.com/SPECFEM/specfem3d) HIP. Native Vulkan (W6400, GTX 1650).
 - [AWP-ODC](https://github.com/HPGeoC/awp-odc-os) CUDA. Native Vulkan (W6400, GTX 1650).
 - [zfp](https://github.com/LLNL/zfp) CUDA. Native Vulkan (GTX 1650; the W6400 also passes once zfp stops shifting a 64-bit word by 64).
