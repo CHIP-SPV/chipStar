@@ -398,6 +398,9 @@ using cudaFuncCache = hipFuncCache_t;
 #define cudaFuncCachePreferL1 hipFuncCachePreferL1
 #define cudaFuncCachePreferEqual hipFuncCachePreferEqual
 using cudaLimit = hipLimit_t;
+#define cudaLimitStackSize hipLimitStackSize
+#define cudaLimitPrintfFifoSize hipLimitPrintfFifoSize
+#define cudaLimitMallocHeapSize hipLimitMallocHeapSize
 using cudaMemoryAdvise = hipMemoryAdvise;
 using cudaMemcpyKind = hipMemcpyKind;
 using cudaMemcpy3DParms = hipMemcpy3DParms;
@@ -638,6 +641,9 @@ static inline cudaError_t cudaGetDeviceProperties(cudaDeviceProp *Prop,
 }
 static inline cudaError_t cudaDeviceGetLimit(size_t *PValue, cudaLimit Limit) {
   return hipDeviceGetLimit(PValue, Limit);
+}
+static inline cudaError_t cudaDeviceSetLimit(cudaLimit Limit, size_t Value) {
+  return hipDeviceSetLimit(Limit, Value);
 }
 static inline cudaError_t cudaDeviceGetName(char *Name, int Len,
                                             cudaDevice_t Device) {
