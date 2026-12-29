@@ -2872,6 +2872,29 @@ class HipVulkanSpeculateSelectLoadsPass
     return P;
   }
 
+  // WORKAROUND(CHIP-SPV/chipStar#2985, no upstream report): the SPIR-V backend
+  // asserts on a null generic access, so do not split one out of a select.
+  // Dereferencing null is undefined in HIP. Remove when CanaryVulkanNullAccess
+  // fires.
+  static bool skipNull(Instruction &I, unsigned Operand) {
+    Value *Old = I.getOperand(Operand), *P = Old;
+    SmallPtrSet<Value *, 4> Seen;
+    while (auto *S = dyn_cast<SelectInst>(P)) {
+      auto Null = [](Value *V) {
+        return isa<ConstantPointerNull>(V) &&
+               V->getType()->getPointerAddressSpace() == SPIRV_GENERIC_AS;
+      };
+      bool TrueIsNull = Null(S->getTrueValue());
+      if (!Seen.insert(S).second || (!TrueIsNull && !Null(S->getFalseValue())))
+        break;
+      P = TrueIsNull ? S->getFalseValue() : S->getTrueValue();
+    }
+    if (P == Old)
+      return false;
+    I.setOperand(Operand, uncast(P));
+    return true;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
@@ -2883,6 +2906,7 @@ public:
     // By index: rewriting a nested choice appends the new loads.
     for (unsigned I = 0; I < Work.size(); ++I) {
       LoadInst *L = Work[I];
+      Changed |= skipNull(*L, 0);
       auto Load = [&](BasicBlock::iterator At, Value *P) {
         auto *C = cast<LoadInst>(L->clone());
         C->setOperand(0, uncast(P));
@@ -2940,9 +2964,11 @@ public:
     }
     SmallVector<StoreInst *, 8> Stores;
     for (Instruction &I : instructions(F))
-      if (auto *St = dyn_cast<StoreInst>(&I))
+      if (auto *St = dyn_cast<StoreInst>(&I)) {
+        Changed |= skipNull(*St, 1);
         if (isa<SelectInst>(St->getPointerOperand()))
           Stores.push_back(St);
+      }
     for (StoreInst *St : Stores) {
       auto *S = cast<SelectInst>(St->getPointerOperand());
       Instruction *Then, *Else;
