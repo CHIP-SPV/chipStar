@@ -4889,16 +4889,21 @@ class HipVulkanRetypeArraysPass
       if (isa<PHINode, SelectInst, ICmpInst>(D))
         for (Value *W : cast<User>(D)->operands())
           if (W->getType()->isPointerTy() && W != Obj &&
-              !isa<PoisonValue, UndefValue>(W) && !Derived.count(W))
+              !isa<PoisonValue, UndefValue, ConstantPointerNull>(W) &&
+              !Derived.count(W))
             return false;
     return true;
   }
+  static constexpr int64_t NullBias = int64_t(1) << 62;
   // The byte offset of P from Obj, emitted next to P's definitions.
   static Value *byteOffset(Value *P, Value *Obj, const DataLayout &DL,
                            DenseMap<Value *, Value *> &Memo) {
     Type *I64 = Type::getInt64Ty(Obj->getContext());
     if (P == Obj || isa<PoisonValue, UndefValue>(P))
       return ConstantInt::get(I64, 0);
+    // Null is far below Obj, out of reach of any offset into it.
+    if (isa<ConstantPointerNull>(P))
+      return ConstantInt::getSigned(I64, -NullBias);
     if (Value *O = Memo.lookup(P))
       return O;
     if (auto *Phi = dyn_cast<PHINode>(P)) {
@@ -5183,6 +5188,10 @@ class HipVulkanRetypeArraysPass
       if (auto *Cmp = dyn_cast<ICmpInst>(D)) {
         Value *L = byteOffset(Cmp->getOperand(0), Obj, DL, Memo);
         Value *R = byteOffset(Cmp->getOperand(1), Obj, DL, Memo);
+        // Biased so that null orders first, unsigned too.
+        IRBuilder<> B(Cmp);
+        L = B.CreateAdd(L, B.getInt64(NullBias));
+        R = B.CreateAdd(R, B.getInt64(NullBias));
         Cmp->replaceAllUsesWith(
             new ICmpInst(Cmp->getIterator(), Cmp->getPredicate(), L, R));
       }
