@@ -386,6 +386,10 @@ using cudaError_t = hipError_t;
 static constexpr cudaError_t cudaErrorDevicesUnavailable =
     static_cast<cudaError_t>(46);
 using cudaEvent_t = hipEvent_t;
+using cudaIpcEventHandle_t = hipIpcEventHandle_t;
+using cudaIpcMemHandle_t = hipIpcMemHandle_t;
+#define CUDA_IPC_HANDLE_SIZE HIP_IPC_HANDLE_SIZE
+#define cudaIpcMemLazyEnablePeerAccess hipIpcMemLazyEnablePeerAccess
 using cudaFuncAttribute = hipFuncAttribute;
 #define cudaFuncAttributeMaxDynamicSharedMemorySize                            \
   hipFuncAttributeMaxDynamicSharedMemorySize
@@ -839,6 +843,26 @@ static inline cudaError_t cudaHostAlloc(T **Ptr, size_t Size,
   return hipHostMalloc((void **)Ptr, Size, Flags);
 }
 static inline cudaError_t cudaFree(void *Ptr) { return hipFree(Ptr); }
+static inline cudaError_t cudaIpcGetMemHandle(cudaIpcMemHandle_t *Handle,
+                                              void *DevPtr) {
+  return hipIpcGetMemHandle(Handle, DevPtr);
+}
+static inline cudaError_t cudaIpcOpenMemHandle(void **DevPtr,
+                                               cudaIpcMemHandle_t Handle,
+                                               unsigned int Flags) {
+  return hipIpcOpenMemHandle(DevPtr, Handle, Flags);
+}
+static inline cudaError_t cudaIpcCloseMemHandle(void *DevPtr) {
+  return hipIpcCloseMemHandle(DevPtr);
+}
+static inline cudaError_t cudaIpcGetEventHandle(cudaIpcEventHandle_t *Handle,
+                                                cudaEvent_t Event) {
+  return hipIpcGetEventHandle(Handle, Event);
+}
+static inline cudaError_t cudaIpcOpenEventHandle(cudaEvent_t *Event,
+                                                 cudaIpcEventHandle_t Handle) {
+  return hipIpcOpenEventHandle(Event, Handle);
+}
 static inline cudaError_t cudaHostFree(void *Ptr) { return hipHostFree(Ptr); }
 static inline cudaError_t cudaFreeHost(void *Ptr) { return hipHostFree(Ptr); }
 static inline cudaError_t cudaMemPrefetchAsync(const void *Ptr, size_t Count,
