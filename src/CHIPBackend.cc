@@ -1986,19 +1986,6 @@ static void mapHostAlloc(chipstar::Queue *Q, chipstar::AllocationInfo *AI,
     Q->MemMap(AI, MapType);
 }
 
-// Kernel syncs overwrite a registered buffer's device range from its host range.
-static void *toRegisteredHost(const chipstar::AllocationInfo *AI,
-                              const void *Ptr, hipMemcpyKind &Kind) {
-  char *P = static_cast<char *>(const_cast<void *>(Ptr));
-  if (!AI || !AI->IsHostRegistered || !AI->DevPtr)
-    return P;
-  char *Dev = static_cast<char *>(AI->DevPtr);
-  if (P < Dev || P >= Dev + AI->Size)
-    return P;
-  Kind = hipMemcpyDefault; // the direction no longer describes the pointers
-  return static_cast<char *>(AI->HostPtr) + (P - Dev);
-}
-
 ///////// Enqueue Operations //////////
 
 // Validate that a pointer expected to be a device allocation is actually
@@ -2012,6 +1999,20 @@ static void validateDevicePtr(bool IsDevice, const char *Role,
 			  " device pointer.",
                           hipErrorInvalidValue);
   }
+}
+
+// Kernel syncs overwrite a registered buffer's device range from its host range.
+void chipstar::Queue::copyToRegisteredHost(const chipstar::AllocationInfo *AI,
+                                           const void *Ptr, size_t Size) {
+  if (!AI || !AI->IsHostRegistered || !AI->DevPtr)
+    return;
+  auto *Dev = static_cast<const char *>(AI->DevPtr);
+  auto *P = static_cast<const char *>(Ptr);
+  if (P < Dev || P >= Dev + AI->Size)
+    return;
+  size_t Offset = P - Dev;
+  memCopyAsyncImpl(static_cast<char *>(AI->HostPtr) + Offset, Ptr,
+                   std::min(Size, AI->Size - Offset), hipMemcpyDeviceToHost);
 }
 
 hipError_t chipstar::Queue::memCopy(void *Dst, const void *Src, size_t Size,
@@ -2035,10 +2036,8 @@ hipError_t chipstar::Queue::memCopy(void *Dst, const void *Src, size_t Size,
   validateDevicePtr(DstDev, "destination", DstAllocInfo);
   validateDevicePtr(SrcDev, "source", SrcAllocInfo);
 
-  Src = toRegisteredHost(SrcAllocInfo, Src, Kind);
-  Dst = toRegisteredHost(DstAllocInfo, Dst, Kind);
-
   ChipEvent = memCopyAsyncImpl(Dst, Src, Size, Kind);
+  copyToRegisteredHost(DstAllocInfo, Dst, Size);
 
   mapHostAlloc(this, SrcAllocInfo);
   mapHostAlloc(this, DstAllocInfo);
@@ -2065,10 +2064,8 @@ void chipstar::Queue::memCopyAsync(void *Dst, const void *Src, size_t Size,
   validateDevicePtr(DstDev, "destination", DstAllocInfo);
   validateDevicePtr(SrcDev, "source", SrcAllocInfo);
 
-  Src = toRegisteredHost(SrcAllocInfo, Src, Kind);
-  Dst = toRegisteredHost(DstAllocInfo, Dst, Kind);
-
   std::shared_ptr<chipstar::Event> ChipEvent = memCopyAsyncImpl(Dst, Src, Size, Kind);
+  copyToRegisteredHost(DstAllocInfo, Dst, Size);
 
   mapHostAlloc(this, SrcAllocInfo);
   mapHostAlloc(this, DstAllocInfo);
@@ -2087,13 +2084,11 @@ void chipstar::Queue::memCopyAsync2D(void *Dst, size_t DPitch, const void *Src,
   unmapHostAlloc(this, DstAllocInfo);
 
   std::shared_ptr<chipstar::Event> ChipEvent = nullptr;
-
-  Src = toRegisteredHost(SrcAllocInfo, Src, Kind);
-  Dst = toRegisteredHost(DstAllocInfo, Dst, Kind);
   
   // perform the copy
   for (size_t i = 0; i < Height; ++i) {
     ChipEvent = memCopyAsyncImpl(Dst, Src, Width, Kind);
+    copyToRegisteredHost(DstAllocInfo, Dst, Width);
     ChipEvent->Msg = "memCopyAsync2D";
     Src = (char *)Src + SPitch;
     Dst = (char *)Dst + DPitch;
