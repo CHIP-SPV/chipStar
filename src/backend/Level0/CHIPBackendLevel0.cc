@@ -3002,7 +3002,7 @@ chipstar::Queue *CHIPDeviceLevel0::createQueue(const uintptr_t *NativeHandles,
   if (!CmdQ) {
     logWarn("initializeFromNative: native queue pointer is null. Creating a "
             "new queue");
-    NewQ = new CHIPQueueLevel0(this, 0, 0);
+    NewQ = new CHIPQueueLevel0(this, 0, L0_DEFAULT_QUEUE_PRIORITY);
   } else {
     NewQ = new CHIPQueueLevel0(this, CmdQ);
     // In this case CHIP does not own the queue hence setting right ownership

@@ -66,7 +66,7 @@
 
 static thread_local cl_int clStatus;
 
-#define OCL_DEFAULT_QUEUE_PRIORITY CL_QUEUE_PRIORITY_MED_KHR
+#define OCL_DEFAULT_QUEUE_PRIORITY DEFAULT_QUEUE_PRIORITY
 
 // cl_ext_buffer_device_address extension definitions (official Khronos values)
 #ifndef cl_ext_buffer_device_address
