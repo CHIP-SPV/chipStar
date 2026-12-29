@@ -44,6 +44,7 @@
 #include "logging.hh"
 #include "macros.hh"
 #include "CHIPException.hh"
+#include <atomic>
 #include <memory>
 #include <utility>
 #include <unordered_set>
@@ -498,6 +499,9 @@ struct AllocationInfo {
   /// hipMemRangeAttributeCoherencyMode reads it; the backends keep the range
   /// coherent regardless.
   bool CoarseGrain = false;
+
+  static inline std::atomic<unsigned> LastBufferId{0};
+  unsigned BufferId = ++LastBufferId; ///< Never reused within a process.
 
   /// True if the allocation is accessible from device.
   bool isDeviceAccessible() const {
