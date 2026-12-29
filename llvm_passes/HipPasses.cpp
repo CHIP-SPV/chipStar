@@ -1878,6 +1878,32 @@ public:
   }
 };
 
+// WORKAROUND(CHIP-SPV/chipStar#3049, no upstream report): the SPIR-V structurizer
+// emits an invalid OpSwitch for an endless empty loop, as Kokkos::abort ends
+// with. Reaching one hangs the GPU, so return instead and let the host see the
+// abort. Remove when CanaryVulkanEmptyLoop fires.
+class HipVulkanRemoveEmptyLoopsPass
+    : public HipRequiredPassInfoMixin<HipVulkanRemoveEmptyLoopsPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    bool Changed = false;
+    for (BasicBlock &BB : F) {
+      Instruction *Br = BB.getTerminator();
+      if (Br->getNumSuccessors() != 1 || Br->getSuccessor(0) != &BB ||
+          &*BB.getFirstNonPHIOrDbg() != Br)
+        continue;
+      Type *Ty = F.getReturnType();
+      ReturnInst::Create(F.getContext(),
+                         Ty->isVoidTy() ? nullptr : PoisonValue::get(Ty),
+                         Br->getIterator());
+      BB.removePredecessor(&BB);
+      Br->eraseFromParent();
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Replaces calls to chipStar's device library helpers that have no Vulkan
 // device library implementation with the IR the SPIR-V backend lowers.
 class HipVulkanLowerBuiltinsPass
@@ -6143,6 +6169,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(HipEmitLoweredNamesPass());
   MPM.addPass(HipStripUsedIntrinsicsPass());
   MPM.addPass(HipVulkanLowerIndirectCallsPass());
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanRemoveEmptyLoopsPass()));
   MPM.addPass(HipAbortPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanDropEmptyAsmPass()));
   MPM.addPass(HipVulkanLowerBuiltinsPass());
