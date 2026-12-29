@@ -3981,6 +3981,8 @@ hipError_t hipStreamSynchronize(hipStream_t Stream) {
 
 hipError_t hipStreamWaitEventInternal(hipStream_t Stream, hipEvent_t Event,
                                       unsigned int Flags) {
+  ERROR_IF((Flags != hipEventWaitDefault && Flags != hipEventWaitExternal),
+           hipErrorInvalidValue);
   auto ChipEvent = static_cast<chipstar::Event *>(Event);
 
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(Stream));
