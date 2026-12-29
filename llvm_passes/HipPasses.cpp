@@ -5497,9 +5497,12 @@ class HipVulkanSplitMixedPointersPass
   // The global or local pointer behind V, or null.
   static Value *classify(Value *V) {
     Value *X = V->stripPointerCasts();
-    // A generic pointer read from memory is a global one.
-    return X->getType()->getPointerAddressSpace() != SPIRV_GENERIC_AS ||
-                   isa<LoadInst>(getUnderlyingObject(X))
+    if (X->getType()->getPointerAddressSpace() != SPIRV_GENERIC_AS)
+      return X;
+    // A generic pointer read from memory, not from a local variable, is global.
+    auto *L = dyn_cast<LoadInst>(getUnderlyingObject(X));
+    return L && L->getType()->getPointerAddressSpace() == SPIRV_GENERIC_AS &&
+                   !isa<AllocaInst>(getUnderlyingObject(L->getPointerOperand()))
                ? X
                : nullptr;
   }
@@ -5523,6 +5526,13 @@ class HipVulkanSplitMixedPointersPass
     for (Value *X : In)
       if (!is_contained(Spaces, X->getType()))
         Spaces.push_back(X->getType());
+    // Loaded and other global pointers need no split between themselves.
+    if (none_of(Spaces, [](Type *T) {
+          unsigned AS = T->getPointerAddressSpace();
+          return AS != SPIRV_CROSSWORKGROUP_AS && AS != SPIRV_GENERIC_AS;
+        }) &&
+        is_contained(Spaces, PointerType::get(P->getContext(), SPIRV_GENERIC_AS)))
+      return false;
     if (Spaces.size() < 2)
       return false;
     // A phi's other incoming values need stand-ins valid on every edge: an
