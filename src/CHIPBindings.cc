@@ -6255,8 +6255,8 @@ hipError_t hipGetSymbolSize(size_t *Size, const void *Symbol) {
   CHIPInitialize();
   NULLCHECK(Size, Symbol);
 
-  chipstar::DeviceVar *Var =
-      Backend->getActiveDevice()->getGlobalVar((const char *)Symbol);
+  Backend->getActiveDevice()->prepareDeviceVariables(HostPtr(Symbol));
+  chipstar::DeviceVar *Var = Backend->getActiveDevice()->getGlobalVar(Symbol);
   ERROR_IF(!Var, hipErrorInvalidSymbol);
 
   *Size = Var->getSize();
