@@ -5494,11 +5494,14 @@ public:
 // branches on the flag.
 class HipVulkanSplitMixedPointersPass
     : public HipRequiredPassInfoMixin<HipVulkanSplitMixedPointersPass> {
-  // The non-generic pointer V casts, or null.
+  // The global or local pointer behind V, or null.
   static Value *classify(Value *V) {
     Value *X = V->stripPointerCasts();
-    return X->getType()->getPointerAddressSpace() == SPIRV_GENERIC_AS ? nullptr
-                                                                      : X;
+    // A generic pointer read from memory is a global one.
+    return X->getType()->getPointerAddressSpace() != SPIRV_GENERIC_AS ||
+                   isa<LoadInst>(getUnderlyingObject(X))
+               ? X
+               : nullptr;
   }
 
   // The pointer a load, store or atomic accesses, or null.
