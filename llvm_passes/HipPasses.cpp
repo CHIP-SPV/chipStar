@@ -3321,8 +3321,8 @@ class HipVulkanSplitPhiAccessesPass
     return P;
   }
 
-  // A phi of pointers into local variables at fixed offsets, read far from the
-  // phi: carry which one as an integer and branch on it at each access.
+  // A phi of pointers into local or shared variables at fixed offsets, accessed
+  // far from the phi: carry which one as an integer and branch on it.
   static bool indexPointerPhi(PHINode &Root, const DataLayout &DL) {
     SmallSetVector<PHINode *, 4> Phis;
     SmallSetVector<std::pair<Value *, int64_t>, 4> Leaves;
@@ -3334,8 +3334,10 @@ class HipVulkanSplitPhiAccessesPass
       Value *A = V->stripAndAccumulateConstantOffsets(DL, Off, true);
       auto *Arg = dyn_cast<Argument>(A);
       auto *AI = dyn_cast<AllocaInst>(A);
+      auto *GV = dyn_cast<GlobalVariable>(A);
       // The base must be there at every access, not only on the phi's edge.
-      if (!((AI && AI->isStaticAlloca()) || (Arg && Arg->hasByValAttr())) ||
+      if (!((AI && AI->isStaticAlloca()) || (Arg && Arg->hasByValAttr()) ||
+            (GV && GV->getAddressSpace() == SPIRV_WORKGROUP_AS)) ||
           A->getType() != V->getType())
         return std::nullopt;
       return std::make_pair(A, Off.getSExtValue());
@@ -3370,6 +3372,10 @@ class HipVulkanSplitPhiAccessesPass
       }
     }
     if (Leaves.empty() || Leaves.size() > 8)
+      return false;
+    // Offsets into one shared array are left to the array passes.
+    if (Root.getType()->getPointerAddressSpace() == SPIRV_WORKGROUP_AS &&
+        all_of(Leaves, [&](auto &L) { return L.first == Leaves[0].first; }))
       return false;
 
     Type *I32 = Type::getInt32Ty(Root.getContext());
@@ -3515,7 +3521,8 @@ public:
       for (BasicBlock &BB : F) {
         for (PHINode &P : BB.phis()) {
           if (!P.getType()->isPointerTy() ||
-              P.getType()->getPointerAddressSpace() != 0 ||
+              (P.getType()->getPointerAddressSpace() != 0 &&
+               P.getType()->getPointerAddressSpace() != SPIRV_WORKGROUP_AS) ||
               !Kept.insert(&P).second)
             continue;
           if (indexPointerPhi(P, F.getDataLayout())) {

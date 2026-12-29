@@ -76,4 +76,20 @@ done:
   ret void
 }
 
+
+; A store sunk below other accesses, through a phi of two shared variables (#3055).
+@sa = internal addrspace(3) global i32 poison, align 4
+@sb = internal addrspace(3) global i32 poison, align 4
+define spir_kernel void @w(i1 %c, ptr addrspace(1) %out) {
+entry:
+  br i1 %c, label %then, label %join
+then:
+  br label %join
+join:
+  %p = phi ptr addrspace(3) [ @sa, %then ], [ @sb, %entry ]
+  store i32 7, ptr addrspace(1) %out, align 4
+  store i32 0, ptr addrspace(3) %p, align 4
+  ret void
+}
+
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
