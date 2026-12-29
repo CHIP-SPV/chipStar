@@ -4487,6 +4487,9 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
   // A kernel's first launch times a small slice, so that a slow kernel never
   // gets a long one. Other work in the queue would be timed with it.
   bool Calibrate = false, Retimed = false;
+  std::chrono::steady_clock::time_point ProbeTime;
+  uint64_t GoodWant = 0; // Blocks of the last timed slice before growing.
+  double GoodSeconds = 0;
   // Not a grid of few slices: blocks that share out work at run time would do
   // all of it in the first one.
   if (Sliced && !Floor && !Refl->LocalMemBytes && !InCallbackThread &&
@@ -4512,32 +4515,56 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
           WI.pSemaphores = &TimelineSemaphore_;
           WI.pValues = &ProbeValue;
           VkResult Res = vkWaitSemaphores(Device, &WI, 20'000'000);
+          const bool Prompt = Res == VK_SUCCESS;
+          // Only in x: a row's edge clips a slice of a 2D or 3D grid, and its
+          // time would pass for a larger one's.
+          const bool CanGrow =
+              Grid.y == 1 && Grid.z == 1 &&
+              4 * Want * BlockThreads <= ChipVulkanMaxThreadsPerSubmit;
           // A late first slice may have waited for other streams' work, so
-          // the next one is timed too. A running callback may need the API
-          // lock held here.
-          bool Late = Res == VK_TIMEOUT && !Retimed;
-          for (unsigned I = 0; Late && Res == VK_TIMEOUT && I < 200; ++I)
+          // it is waited for and the next one timed instead. A slice
+          // that may grow, or has grown, is timed to its end under 0.5 s. A
+          // running callback may need the API lock held here.
+          for (unsigned I = 0;
+               Res == VK_TIMEOUT && I < (!Retimed ? 200u : CanGrow || GoodWant ? 50u : 0u);
+               ++I)
             Res = CallbackRunning ? VK_NOT_READY
                                   : vkWaitSemaphores(Device, &WI, 10'000'000);
           if (Res != VK_TIMEOUT && Res != VK_NOT_READY)
             checkVk(Res, "launchImpl: vkWaitSemaphores failed", hipErrorTbd);
           ProbeValue = 0;
-          if (Late && Res == VK_SUCCESS) {
+          if (!Prompt && !Retimed && Res == VK_SUCCESS) {
             Retimed = true;
           } else {
-            Calibrate = false;
-            // Done in time: the usual size. Not done: no slice larger than it.
-            if (Res == VK_TIMEOUT)
-              Floor = Want * BlockThreads;
-            else
-              Want = SliceBlocks;
-            if (Res == VK_NOT_READY)
-              Floor = 0; // Not timed; a later launch does it.
-            if (Floor) {
-              Kernel->setSliceFloor(Floor);
-              Kernel->setSliceThreads(Want * BlockThreads);
+            const std::chrono::duration<double> Ran =
+                std::chrono::steady_clock::now() - ProbeTime;
+            // Four times the blocks in under twice the time: the slice did
+            // not fill the device, so its time says little about the rate.
+            const bool Flat =
+                Res == VK_SUCCESS &&
+                (!GoodWant || Ran.count() < 2 * GoodSeconds);
+            if (!Prompt && Flat && CanGrow) {
+              GoodWant = Want;
+              GoodSeconds = Ran.count();
+              Want *= 4;
             } else {
-              Floor = ChipVulkanMaxThreadsPerSubmit;
+              Calibrate = false;
+              // Done in time: the usual size. Late: no slice larger than the
+              // largest one that stayed flat.
+              if (Prompt)
+                Want = SliceBlocks;
+              else if (GoodWant && !Flat)
+                Want = GoodWant;
+              if (!Prompt && Res != VK_NOT_READY)
+                Floor = Want * BlockThreads;
+              if (Res == VK_NOT_READY)
+                Floor = 0; // Not timed; a later launch does it.
+              if (Floor) {
+                Kernel->setSliceFloor(Floor);
+                Kernel->setSliceThreads(Want * BlockThreads);
+              } else {
+                Floor = ChipVulkanMaxThreadsPerSubmit;
+              }
             }
           }
         }
@@ -4649,8 +4676,10 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
         LaunchEvent = submitWithEvent(Cmd, NoWaits);
         const uint64_t Value =
             static_cast<CHIPEventVulkan *>(LaunchEvent.get())->getDoneValue();
-        if (Calibrate && !ProbeValue)
+        if (Calibrate && !ProbeValue) {
           ProbeValue = Value;
+          ProbeTime = SubmitTime;
+        }
         // The buffer of moved private arrays fits this slice size only.
         if (Sliced && !Calibrate && !Refl->LocalMemBytes) {
           if (!FirstValue) {
@@ -4665,6 +4694,8 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
       }
   // The grid ended before the second timing: slow, or later launches wait too.
   if (Calibrate && Retimed) {
+    if (GoodWant)
+      Want = GoodWant;
     Kernel->setSliceFloor(Want * BlockThreads);
     Kernel->setSliceThreads(Want * BlockThreads);
   }
