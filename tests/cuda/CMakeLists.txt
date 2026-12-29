@@ -169,3 +169,7 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# cudaDeviceSetLimit and the cudaLimit enumerators must be available.
+add_compile_test(NAME TestFix3056DeviceSetLimit
+  COMPILE_OPTIONS "-fsyntax-only TestFix3056DeviceSetLimit.cu")
