@@ -1841,6 +1841,37 @@ public:
   }
 };
 
+// Without maintenance8, OpSRem of a negative operand is poison in Vulkan;
+// OpSDiv is not.
+class HipVulkanLowerSRemPass
+    : public HipRequiredPassInfoMixin<HipVulkanLowerSRemPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    bool Changed = false;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      if (I.getOpcode() != Instruction::SRem)
+        continue;
+      IRBuilder<> B(&I);
+      SimplifyQuery Q(F.getDataLayout(), &I);
+      if (isKnownNonNegative(I.getOperand(0), Q) &&
+          isKnownNonNegative(I.getOperand(1), Q)) {
+        I.replaceAllUsesWith(B.CreateURem(I.getOperand(0), I.getOperand(1)));
+        I.eraseFromParent();
+        Changed = true;
+        continue;
+      }
+      // Each operand is used twice and must read the same both times.
+      Value *L = B.CreateFreeze(I.getOperand(0));
+      Value *R = B.CreateFreeze(I.getOperand(1));
+      I.replaceAllUsesWith(
+          B.CreateSub(L, B.CreateMul(B.CreateSDiv(L, R), R)));
+      I.eraseFromParent();
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Replaces calls to chipStar's device library helpers that have no Vulkan
 // device library implementation with the IR the SPIR-V backend lowers.
 class HipVulkanLowerBuiltinsPass
@@ -6320,6 +6351,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(StructurizeCFGPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitStructPhisPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldConstantsPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanLowerSRemPass()));
   // A pointer stored to a local nothing reads has no logical SPIR-V form.
   MPM.addPass(createModuleToFunctionPassAdaptor(DSEPass()));
   // Last, so that nothing folds the slot away.
