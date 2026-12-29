@@ -169,3 +169,7 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# The cudaIpc types, functions and flag must be available.
+add_compile_test(NAME TestFix3061IpcNames
+  COMPILE_OPTIONS "-fsyntax-only TestFix3061IpcNames.cu")
