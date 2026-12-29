@@ -6132,6 +6132,37 @@ public:
   }
 };
 
+// WORKAROUND(CHIP-SPV/chipStar#3048, no upstream report): the SPIR-V structurizer
+// asserts on a loop with no exit that contains a branch. Give it an exit that is
+// never taken. Remove when CanaryVulkanEndlessLoop fires.
+class HipVulkanEndlessLoopExitPass
+    : public HipRequiredPassInfoMixin<HipVulkanEndlessLoopExitPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM) {
+    LoopInfo &LI = AM.getResult<LoopAnalysis>(F);
+    bool Changed = false;
+    // A loop inside another one can always exit to it.
+    for (Loop *L : LI.getTopLevelLoops()) {
+      SmallVector<BasicBlock *, 4> Exits, Latches;
+      L->getExitBlocks(Exits);
+      if (!Exits.empty())
+        continue;
+      L->getLoopLatches(Latches);
+      BasicBlock *Latch = SplitEdge(Latches[0], L->getHeader(), nullptr, &LI);
+      BasicBlock *Dead = BasicBlock::Create(F.getContext(), "never", &F);
+      Type *Ty = F.getReturnType();
+      ReturnInst::Create(F.getContext(),
+                         Ty->isVoidTy() ? nullptr : PoisonValue::get(Ty), Dead);
+      Instruction *Br = Latch->getTerminator();
+      IRBuilder<> B(Br);
+      B.CreateCondBr(B.getTrue(), L->getHeader(), Dead);
+      Br->eraseFromParent();
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // For the shadervulkan environment the SPIR-V backend lowers the kernels
 // itself; it needs helpers inlined, generic pointers resolved and nothing but
 // the kernels left with external linkage.
@@ -6225,6 +6256,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   // which takes no switches, shapes them first. See
   // CanaryVulkanStructurizerSelectionMerge.
   MPM.addPass(createModuleToFunctionPassAdaptor(LowerSwitchPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanEndlessLoopExitPass()));
   // StructurizeCFG miscompiles a loop with several exits (mr-hip); give each
   // loop one exit first, as AMDGPU does.
   MPM.addPass(createModuleToFunctionPassAdaptor(FixIrreduciblePass()));
