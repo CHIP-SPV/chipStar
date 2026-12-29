@@ -45,7 +45,8 @@ jobs:
     env:
       PATH: /home/bianbu/.local/bin:/usr/local/bin:/usr/bin:/bin
       LLVM_DIR: /home/bianbu/install/llvm-23
-      POCL_DIR: /home/bianbu/install/pocl
+      # WORKAROUND(CHIP-SPV/chipStar#1594, pocl/pocl#2361): PoCL built with the fix for freed shadow buffers. Remove when a PoCL release has it.
+      POCL_DIR: /home/bianbu/install/pocl-1594-v2
       # Build dirs persist across jobs so ninja rebuilds only what changed.
       BUILD_ROOT: /home/bianbu/ci-build
     steps:
