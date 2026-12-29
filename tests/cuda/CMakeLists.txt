@@ -169,3 +169,7 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# 'enum cudaMemcpyKind' must compile, as with NVIDIA's real enum.
+add_compile_test(NAME TestFix3062EnumMemcpyKind
+  COMPILE_OPTIONS "-fsyntax-only TestFix3062EnumMemcpyKind.cu")
