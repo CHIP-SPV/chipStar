@@ -5374,6 +5374,7 @@ void CHIPBackendVulkan::initializeImpl() {
   addContext(Ctx);
 
   int Accepted = 0;
+  bool Nvidia = false;
   for (uint32_t i = 0; i < PhysCount; ++i) {
     VkPhysicalDeviceProperties Props{};
     vkGetPhysicalDeviceProperties(Phys[i], &Props);
@@ -5434,6 +5435,7 @@ void CHIPBackendVulkan::initializeImpl() {
     // Only the suitable device CHIP_DEVICE names is used, as HIP device 0.
     if (Accepted++ != ChipEnvVars.getDeviceIdx())
       continue;
+    Nvidia = Props.vendorID == 0x10de;
     CHIPDeviceVulkan *Dev = CHIPDeviceVulkan::create(Ctx, Phys[i], 0);
     (void)Dev; // create() registers it with the context.
     break;
@@ -5452,6 +5454,12 @@ void CHIPBackendVulkan::initializeImpl() {
                           hipErrorInitializationError);
 
   EventMonitor_ = ::Backend->createEventMonitor_();
+
+  // WORKAROUND(CHIP-SPV/chipStar#3039, no public NVIDIA tracker): an exit
+  // handler of the driver unloads parts of it, before the library destructor
+  // that stops the backend when there are no embedded kernels.
+  if (Nvidia && CHIPNumRegisteredFatBinaries == 0)
+    std::atexit(CHIPUninitialize);
 }
 
 void CHIPBackendVulkan::initializeFromNative(const uintptr_t * /*NH*/,
