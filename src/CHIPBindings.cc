@@ -3815,10 +3815,10 @@ hipStreamCreateWithPriorityInternal(hipStream_t *Stream, unsigned int Flags,
 
   chipstar::QueueFlags FlagsParsed{Flags};
 
-  // Clamp priority between min and max
-  auto MaxPriority = 0;
-  auto MinPriority = Backend->getQueuePriorityRange();
-  auto ClampedPriority = std::min(MinPriority, std::max(MaxPriority, Priority));
+  // HIP priorities are centred on 0 (normal), queue priorities are [0, Range].
+  auto Range = Backend->getQueuePriorityRange();
+  auto ClampedPriority =
+      std::clamp(Priority, -(Range / 2), Range - Range / 2) + Range / 2;
   chipstar::Queue *ChipQueue =
       Dev->createQueueAndRegister(FlagsParsed, ClampedPriority);
   *Stream = ChipQueue;
@@ -3829,7 +3829,7 @@ hipError_t hipStreamCreate(hipStream_t *Stream) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  RETURN(hipStreamCreateWithPriorityInternal(Stream, 0, 1));
+  RETURN(hipStreamCreateWithPriorityInternal(Stream, 0, 0));
   CHIP_CATCH
 }
 
@@ -3837,7 +3837,7 @@ hipError_t hipStreamCreateWithFlags(hipStream_t *Stream, unsigned int Flags) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  RETURN(hipStreamCreateWithPriorityInternal(Stream, Flags, 1));
+  RETURN(hipStreamCreateWithPriorityInternal(Stream, Flags, 0));
   CHIP_CATCH
 }
 
@@ -3857,10 +3857,11 @@ hipError_t hipDeviceGetStreamPriorityRange(int *LeastPriority,
   CHIPInitialize();
   NULLCHECK(LeastPriority, GreatestPriority);
 
+  auto Range = Backend->getQueuePriorityRange();
   if (LeastPriority)
-    *LeastPriority = Backend->getQueuePriorityRange();
+    *LeastPriority = Range - Range / 2;
   if (GreatestPriority)
-    *GreatestPriority = 0;
+    *GreatestPriority = -(Range / 2);
   RETURN(hipSuccess);
 
   CHIP_CATCH
@@ -4115,7 +4116,7 @@ static inline hipError_t hipStreamGetPriorityInternal(hipStream_t Stream,
     return hipErrorStreamCaptureInvalidated;
   }
 
-  *Priority = ChipQueue->getPriority();
+  *Priority = ChipQueue->getPriority() - Backend->getQueuePriorityRange() / 2;
   return hipSuccess;
 }
 
