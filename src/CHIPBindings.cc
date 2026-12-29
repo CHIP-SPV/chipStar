@@ -4237,7 +4237,7 @@ static inline hipError_t hipStreamQueryInternal(hipStream_t Stream) {
 
   if (ChipQueue->getCaptureStatus() != hipStreamCaptureStatusNone) {
     ChipQueue->setCaptureStatus(hipStreamCaptureStatusInvalidated);
-    return hipErrorStreamCaptureInvalidated;
+    return hipErrorStreamCaptureUnsupported;
   }
 
   if (ChipQueue->query()) {
@@ -4259,7 +4259,7 @@ static inline hipError_t hipStreamSynchronizeInternal(hipStream_t Stream) {
 
   if (ChipQueue->getCaptureStatus() != hipStreamCaptureStatusNone) {
     ChipQueue->setCaptureStatus(hipStreamCaptureStatusInvalidated);
-    return hipErrorStreamCaptureInvalidated;
+    return hipErrorStreamCaptureUnsupported;
   }
 
   // If this is a blocking stream (not the default stream), also sync with
