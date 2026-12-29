@@ -1674,28 +1674,43 @@ static void translateHostAddresses(std::vector<uint32_t> &W, uint64_t Root) {
       Users.erase(Cur);
     }
   }
-  const uint32_t Addr = Id(), PLow = Id(), PSpan = Id(), PTab = Id(),
-                 Entry = Id(),
-                 Slow = Id(), Head = Id(), Body = Id(), Merge = Id(),
-                 Join = Id(), Lo = Id(), Lo1 = Id(), Hi = Id(), Hi1 = Id();
+  // Fn, inlined into every dereference, keeps only the range check; the table
+  // search stays a call, or NVIDIA takes minutes on a large kernel.
+  const uint32_t Search = Id(), Addr = Id(), PLow = Id(), PSpan = Id(),
+                 PTab = Id(), Entry = Id(), Slow = Id(), Found = Id(),
+                 Join = Id(), Res = Id();
+  auto Params = [&](uint32_t A, uint32_t L, uint32_t S, uint32_t T) {
+    for (uint32_t P : {A, L, S, T})
+      Emit(55, {ULong, P});
+  };
   Emit(54, {ULong, Fn, 0, FnTy});
-  Emit(55, {ULong, Addr});
-  Emit(55, {ULong, PLow});
-  Emit(55, {ULong, PSpan});
-  Emit(55, {ULong, PTab});
+  Params(Addr, PLow, PSpan, PTab);
   Emit(248, {Entry});
   uint32_t Outside = Bin(174 /*OpUGreaterThanEqual*/, Bool,
                          Bin(130 /*OpISub*/, ULong, Addr, PLow), PSpan);
   Emit(247 /*OpSelectionMerge*/, {Join, 0});
   Emit(250, {Outside, Join, Slow});
   Emit(248, {Slow});
-  uint32_t Count = Load(Bin(128, ULong, PTab, C16));
-  uint32_t First = Bin(128, ULong, PTab, C24);
+  Emit(57, {ULong, Found, Search, Addr, PLow, PSpan, PTab});
+  Emit(249, {Join});
+  Emit(248, {Join});
+  Emit(245, {ULong, Res, Addr, Entry, Found, Slow});
+  Emit(254, {Res});
+  Emit(56, {});
+
+  const uint32_t SAddr = Id(), SLow = Id(), SSpan = Id(), STab = Id(),
+                 Start = Id(), Head = Id(), Body = Id(), Merge = Id(),
+                 Lo = Id(), Lo1 = Id(), Hi = Id(), Hi1 = Id();
+  Emit(54, {ULong, Search, 2 /*DontInline*/, FnTy});
+  Params(SAddr, SLow, SSpan, STab);
+  Emit(248, {Start});
+  uint32_t Count = Load(Bin(128, ULong, STab, C16));
+  uint32_t First = Bin(128, ULong, STab, C24);
   Emit(249, {Head});
   // Lo ends as the number of entries that start at or below the address.
   Emit(248, {Head});
-  Emit(245, {ULong, Lo, C0, Slow, Lo1, Body});
-  Emit(245, {ULong, Hi, Count, Slow, Hi1, Body});
+  Emit(245, {ULong, Lo, C0, Start, Lo1, Body});
+  Emit(245, {ULong, Hi, Count, Start, Hi1, Body});
   uint32_t More = Bin(176 /*OpULessThan*/, Bool, Lo, Hi);
   Emit(246, {Merge, Body, 0});
   Emit(250, {More, Body, Merge});
@@ -1704,7 +1719,7 @@ static void translateHostAddresses(std::vector<uint32_t> &W, uint64_t Root) {
                      Bin(128, ULong, Lo, Hi), C1);
   uint32_t Below = Bin(
       178 /*OpULessThanEqual*/, Bool,
-      Load(Bin(128, ULong, First, Bin(132, ULong, Mid, C24))), Addr);
+      Load(Bin(128, ULong, First, Bin(132, ULong, Mid, C24))), SAddr);
   Emit(169, {ULong, Lo1, Below, Bin(128, ULong, Mid, C1), Lo});
   Emit(169, {ULong, Hi1, Below, Hi, Mid});
   Emit(249, {Head});
@@ -1714,13 +1729,10 @@ static void translateHostAddresses(std::vector<uint32_t> &W, uint64_t Root) {
                     Bin(132, ULong, Bin(130, ULong, Lo, C1), C24));
   uint32_t Base = Load(At), Size = Load(Bin(128, ULong, At, C8)),
            Delta = Load(Bin(128, ULong, At, C16));
-  uint32_t Inside = Bin(176, Bool, Bin(130, ULong, Addr, Base), Size);
-  uint32_t Moved = Id(), Res = Id();
-  Emit(169, {ULong, Moved, Inside, Bin(128, ULong, Addr, Delta), Addr});
-  Emit(249, {Join});
-  Emit(248, {Join});
-  Emit(245, {ULong, Res, Addr, Entry, Moved, Merge});
-  Emit(254, {Res});
+  uint32_t Inside = Bin(176, Bool, Bin(130, ULong, SAddr, Base), Size);
+  uint32_t Moved = Id();
+  Emit(169, {ULong, Moved, Inside, Bin(128, ULong, SAddr, Delta), SAddr});
+  Emit(254, {Moved});
   Emit(56, {});
   Out[3] = Next;
   W = std::move(Out);
@@ -1880,12 +1892,6 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     for (size_t I = 5; I < Words.size() && (Words[I] >> 16);
          I += Words[I] >> 16)
       PhysicalPointers |= (Words[I] & 0xffff) == 120 /*OpConvertUToPtr*/;
-    translateHostAddresses(Words, ChipDevice_->getHostRangesAddress());
-    addNoContraction(Words);
-    decorateStorageBuffersCoherent(Words);
-    makeVolatileAccessesCoherent(Words);
-    if (ChipDevice_->hasDeviceClock())
-      useDeviceClock(Words);
     // WORKAROUND(CHIP-SPV/chipStar#1817, no public NVIDIA tracker): the NVIDIA
     // driver gets wrong results from calls to DontInline functions; the hint is
     // optional. Remove when NVIDIA drivers compute them correctly.
@@ -1894,6 +1900,12 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
          I += Words[I] >> 16)
       if ((Words[I] & 0xffff) == 54 /*OpFunction*/ && (Words[I] >> 16) >= 5)
         Words[I + 3] &= ~2u /*DontInline*/;
+    translateHostAddresses(Words, ChipDevice_->getHostRangesAddress());
+    addNoContraction(Words);
+    decorateStorageBuffersCoherent(Words);
+    makeVolatileAccessesCoherent(Words);
+    if (ChipDevice_->hasDeviceClock())
+      useDeviceClock(Words);
     VkShaderModuleCreateInfo Ci{};
     Ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     Ci.codeSize = Words.size() * sizeof(uint32_t);
