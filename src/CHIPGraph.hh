@@ -73,6 +73,9 @@ protected:
 
 public:
   std::string Msg; // TODO Graphs cleanup
+  /// Captured and not dropped from a stream's dependencies since, so
+  /// EndCapture requires it to be joined.
+  bool MustJoin = false;
   CHIPGraphNode(const CHIPGraphNode &Other)
       : Type_(Other.Type_), Enabled_(Other.Enabled_),
         Dependendants_(Other.Dependendants_),
@@ -337,7 +340,7 @@ public:
 
 class CHIPGraphNodeMemcpy : public CHIPGraphNode {
 private:
-  hipMemcpy3DParms Params_;
+  hipMemcpy3DParms Params_{};
 
   void *Dst_ = nullptr;
   const void *Src_ = nullptr;
@@ -365,6 +368,8 @@ public:
   virtual ~CHIPGraphNodeMemcpy() override {}
 
   hipMemcpy3DParms getParams() { return Params_; }
+  bool is1D() const { return Dst_ && Src_; }
+  hipMemcpyKind getKind() const { return is1D() ? Kind_ : Params_.kind; }
 
   // 1D MemCpy
   void setParams(void *Dst, const void *Src, size_t Count, hipMemcpyKind Kind) {
@@ -566,6 +571,8 @@ public:
 
   virtual void execute(chipstar::Queue *Queue) const override;
 
+  hipMemcpyKind getKind() const { return Kind_; }
+
   void setParams(void *Dst, const void *Symbol, size_t SizeBytes, size_t Offset,
                  hipMemcpyKind Kind) {
     Dst_ = Dst;
@@ -574,6 +581,8 @@ public:
     Offset_ = Offset;
     Kind_ = Kind;
   }
+
+  hipMemcpyKind getKind() const { return Kind_; }
 
   virtual CHIPGraphNode *clone() const override {
     auto NewNode = new CHIPGraphNodeMemcpyFromSymbol(*this);
@@ -605,10 +614,14 @@ public:
 
   virtual void execute(chipstar::Queue *Queue) const override;
 
+  hipMemcpyKind getKind() const { return Kind_; }
+
   virtual CHIPGraphNode *clone() const override {
     auto NewNode = new CHIPGraphNodeMemcpyToSymbol(*this);
     return NewNode;
   }
+
+  hipMemcpyKind getKind() const { return Kind_; }
 
   void setParams(void *Src, const void *Symbol, size_t SizeBytes, size_t Offset,
                  hipMemcpyKind Kind) {
@@ -738,7 +751,7 @@ protected:
    * that can be submitted to one or more queues
    *
    */
-  std::queue<std::set<CHIPGraphNode *>> ExecQueues_;
+  std::queue<std::vector<CHIPGraphNode *>> ExecQueues_;
 
   /**
    * @brief remove unnecessary dependencies
