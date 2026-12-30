@@ -415,6 +415,7 @@ using cudaMemRangeAttribute = hipMemRangeAttribute;
 using cudaMipmappedArray_const_t = hipMipmappedArray_const_t;
 using cudaMipmappedArray_t = hipMipmappedArray_t;
 using cudaPitchedPtr = hipPitchedPtr;
+using cudaMemoryType = hipMemoryType;
 using cudaPointerAttributes = hipPointerAttribute_t;
 using cudaResourceDesc = hipResourceDesc;
 using cudaResourceViewDesc = hipResourceViewDesc;
@@ -948,7 +949,19 @@ static inline cudaError_t cudaMemcpyAsync(void *Dst, const void *Src,
 }
 static inline cudaError_t
 cudaPointerGetAttributes(cudaPointerAttributes *attributes, const void *ptr) {
-  return hipPointerGetAttributes(attributes, ptr);
+  // CUDA reports a pointer it does not know as unregistered and succeeds.
+  hipError_t Pending = hipPeekAtLastError();
+  hipError_t Err = hipPointerGetAttributes(attributes, ptr);
+  if (Err == hipErrorInvalidValue && attributes) {
+    *attributes = {};
+    attributes->type = hipMemoryTypeUnregistered;
+    attributes->device = hipInvalidDeviceId;
+    attributes->hostPointer = const_cast<void *>(ptr);
+    if (Pending == hipSuccess)
+      (void)hipGetLastError();
+    return cudaSuccess;
+  }
+  return Err;
 }
 
 /*
