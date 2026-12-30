@@ -156,6 +156,7 @@ if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   # A specialised __clc_fma with fewer arguments must not crash the lowering (#2789).
   add_shell_test(TestVulkanClcFmaArity.bash)
   add_shell_test(TestVulkanSelectLaneStep.bash)
+  add_shell_test(TestVulkanSharedConstRoundTrip.bash)
   # Shared memory typed as a struct wrapping an array must be retyped (#2791).
   add_shell_test(TestVulkanRetypeStruct.bash)
   add_shell_test(TestVulkanRetypeStructMembers.bash)

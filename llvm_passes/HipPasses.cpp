@@ -3820,6 +3820,16 @@ public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
     bool Changed = false;
+    // A constant integer round trip cancels out; address spaces are not
+    // inferred through it.
+    for (Instruction &I : instructions(F))
+      for (Use &U : I.operands())
+        if (auto *CE = dyn_cast<ConstantExpr>(U.get()))
+          if (Constant *Folded = ConstantFoldConstant(CE, DL); Folded != CE) {
+            U.set(Folded);
+            Changed = true;
+          }
+
     SmallVector<IntToPtrInst *, 4> Casts;
     for (Instruction &I : instructions(F))
       if (auto *C = dyn_cast<IntToPtrInst>(&I))
