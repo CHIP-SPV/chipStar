@@ -108,10 +108,9 @@ is a non-exhaustive list of known issues and limitations:
   won't compile for now and might produce possibly obscure error
   messages.
 
-* Warp functions ending with `_sync` are not currently
-  supported. Workaround: call the legacy warp functions instead if
-  possible - the current requirement of chipStar is that all threads
-  in the warp must converge at the same warp function.
+* Threads do not wait for each other at warp functions ending with
+  `_sync`: the threads in the mask must reach the same call together, and
+  on PoCL all threads of the warp must.
 
 * Some runtime API types and functions might be undeclared.
 

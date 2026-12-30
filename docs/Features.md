@@ -97,9 +97,9 @@ CUDA features not present in HIP are unsupported unless explicitly stated otherw
 
 * device intrinsics are mapped to OpenCL's default functions to reduce rounding error differences
 
-* Warp functions (__all, __any, __ballot): only the non-sync versions are supported
+* Warp functions (__all, __any, __ballot): the _sync versions apply the mask to the result, but do not make threads wait for each other (see Using.md)
 
-* Shuffle functions (__shfl_{up,down,xor}): only the non-sync versions are supported
+* Shuffle functions (__shfl_{up,down,xor}): the _sync versions ignore the mask unless it is 0, which returns 0
 
 * texture functions: only with certain image types
 
