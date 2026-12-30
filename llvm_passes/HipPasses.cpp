@@ -76,6 +76,7 @@
 #include "llvm/Transforms/Utils/FixIrreducible.h"
 #include "llvm/Transforms/Utils/UnifyLoopExits.h"
 #include "llvm/Transforms/Utils/LowerSwitch.h"
+#include "llvm/IR/PatternMatch.h"
 #include "llvm/Transforms/IPO/GlobalDCE.h"
 #include "llvm/Transforms/Scalar/SROA.h"
 #include "llvm/Transforms/Scalar/InferAddressSpaces.h"
@@ -6199,6 +6200,53 @@ public:
 // For the shadervulkan environment the SPIR-V backend lowers the kernels
 // itself; it needs helpers inlined, generic pointers resolved and nothing but
 // the kernels left with external linkage.
+// WORKAROUND(CHIP-SPV/chipStar#2853, Mesa ACO): writes X + (lane test ? 1 : 0),
+// or -1, as a select. ACO before Mesa 25.3 drops the lane mask of the carry
+// add or subtract it makes of the sum. Remove once no such Mesa is supported.
+class HipVulkanSelectLaneStepPass
+    : public HipRequiredPassInfoMixin<HipVulkanSelectLaneStepPass> {
+  // The lane number, or arithmetic on it.
+  static bool fromLane(Value *V, unsigned Depth = 0) {
+    while (auto *Fr = dyn_cast<FreezeInst>(V))
+      V = Fr->getOperand(0);
+    if (auto *II = dyn_cast<IntrinsicInst>(V))
+      return II->getCalledFunction()->getName() ==
+             "llvm.spv.subgroup.local.invocation.id";
+    // A select too: a signed remainder is expanded into them.
+    auto *I = dyn_cast<Instruction>(V);
+    return I && isa<BinaryOperator, SelectInst>(I) && Depth < 4 &&
+           any_of(I->operands(),
+                  [&](Value *Op) { return fromLane(Op, Depth + 1); });
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    using namespace PatternMatch;
+    bool Changed = false;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      Value *X, *C, *L, *R;
+      int Step;
+      if (match(&I, m_c_Add(m_Value(X), m_SExt(m_Value(C)))))
+        Step = -1;
+      else if (match(&I, m_c_Add(m_Value(X), m_ZExt(m_Value(C)))) ||
+               match(&I, m_c_Add(m_Value(X),
+                                 m_Select(m_Value(C), m_One(), m_Zero()))))
+        Step = 1;
+      else
+        continue;
+      if (!match(C, m_ICmp(m_Value(L), m_Value(R))) ||
+          !(fromLane(L) || fromLane(R)))
+        continue;
+      IRBuilder<> B(&I);
+      I.replaceAllUsesWith(B.CreateSelect(
+          C, B.CreateAdd(X, ConstantInt::getSigned(X->getType(), Step)), X));
+      I.eraseFromParent();
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
 #ifndef CHIP_KEEP_KERNEL_DEBUG_INFO
   MPM.addPass(HipStripDebugInfoPass());
@@ -6304,6 +6352,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(DSEPass()));
   // Last, so that nothing folds the slot away.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanIntToPtrPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSelectLaneStepPass()));
 }
 #endif
 
