@@ -763,11 +763,14 @@ void CHIPModuleVulkan::createModulePipelineCache(std::string_view Spv) {
   }
   VkPipelineCacheCreateInfo Ci{};
   Ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+  CacheKey_ = Key;
   if (Hit) {
     Ci.initialDataSize = Hit.data().size();
     Ci.pInitialData = Hit.data().data();
     if (vkCreatePipelineCache(Dev, &Ci, nullptr, &PipelineCache_) ==
         VK_SUCCESS) {
+      // The driver may have ignored or compacted the data.
+      vkGetPipelineCacheData(Dev, PipelineCache_, &StoredCacheSize_, nullptr);
       cache::logOutcome("vulkan", Key, cache::Outcome::Hit, "");
       return;
     }
@@ -778,26 +781,25 @@ void CHIPModuleVulkan::createModulePipelineCache(std::string_view Spv) {
   }
   if (vkCreatePipelineCache(Dev, &Ci, nullptr, &PipelineCache_) != VK_SUCCESS)
     PipelineCache_ = VK_NULL_HANDLE;
-  PendingCacheKey_ = Key;
 }
 
-/// Store the pipeline cache once the first pipeline has been compiled.
+/// Store the pipeline cache again whenever a new pipeline has grown it.
 void CHIPModuleVulkan::storeModulePipelineCache() {
-  if (PendingCacheKey_.empty() || PipelineCache_ == VK_NULL_HANDLE)
+  if (CacheKey_.empty() || PipelineCache_ == VK_NULL_HANDLE)
     return;
   VkDevice Dev = ChipDevice_->getLogicalDevice();
   size_t Size = 0;
   std::vector<uint8_t> Data;
   if (vkGetPipelineCacheData(Dev, PipelineCache_, &Size, nullptr) ==
           VK_SUCCESS &&
-      Size > 0) {
+      Size > StoredCacheSize_) {
     Data.resize(Size);
     if (vkGetPipelineCacheData(Dev, PipelineCache_, &Size, Data.data()) ==
-        VK_SUCCESS)
-      chipstar::cache::store(ChipEnvVars.getModuleCacheDir().value(), "vulkan",
-                             PendingCacheKey_, Data.data(), Size);
+            VK_SUCCESS &&
+        chipstar::cache::store(ChipEnvVars.getModuleCacheDir().value(),
+                               "vulkan", CacheKey_, Data.data(), Size))
+      StoredCacheSize_ = Size;
   }
-  PendingCacheKey_.clear();
 }
 
 // Gives each ChipVulkanDynSharedName variable its own array type whose length
@@ -1836,9 +1838,17 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
                           hipErrorInvalidImage);
 
   createModulePipelineCache(SrcBin);
-  if (!getInfo().BuildError.empty())
-    CHIPERR_LOG_AND_THROW("Device compiler errors:\n" + getInfo().BuildError,
-                          hipErrorSharedObjectInitFailed);
+  // Rejected kernels are absent from FuncInfoMap, so only their own launches
+  // fail, unless none but chipStar's own (__chip_*) kernels are left.
+  if (!getInfo().BuildError.empty()) {
+    const auto &Kernels = getInfo().FuncInfoMap;
+    if (std::all_of(Kernels.begin(), Kernels.end(), [](const auto &Kv) {
+          return Kv.first.rfind("__chip_", 0) == 0;
+        }))
+      CHIPERR_LOG_AND_THROW("Device compiler errors:\n" + getInfo().BuildError,
+                            hipErrorSharedObjectInitFailed);
+    logError("Device compiler errors:\n{}", getInfo().BuildError);
+  }
 
   // A function without a body is a device symbol nobody defined; the SPIR-V
   // preprocessing already logged its name.
@@ -4777,6 +4787,7 @@ void CHIPQueueVulkan::drainDevicePrintf() {
   // A callback waiting for the queue would wait on itself.
   if (Buffers.empty() || InCallbackThread)
     return;
+  std::lock_guard<std::mutex> PrintfLock(Dev->getPrintfMtx());
   {
     // Kernels of every stream write the same buffers.
     std::lock_guard<std::mutex> SubmitLock(Dev->getSubmitMtx());

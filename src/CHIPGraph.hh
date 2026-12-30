@@ -582,8 +582,6 @@ public:
     Kind_ = Kind;
   }
 
-  hipMemcpyKind getKind() const { return Kind_; }
-
   virtual CHIPGraphNode *clone() const override {
     auto NewNode = new CHIPGraphNodeMemcpyFromSymbol(*this);
     return NewNode;
@@ -620,8 +618,6 @@ public:
     auto NewNode = new CHIPGraphNodeMemcpyToSymbol(*this);
     return NewNode;
   }
-
-  hipMemcpyKind getKind() const { return Kind_; }
 
   void setParams(void *Src, const void *Symbol, size_t SizeBytes, size_t Offset,
                  hipMemcpyKind Kind) {
