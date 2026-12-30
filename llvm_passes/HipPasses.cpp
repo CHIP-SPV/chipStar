@@ -5370,6 +5370,12 @@ public:
         uint64_t Total = DL.getTypeAllocSize(AI->getAllocatedType());
         Type *T =
             uniformType(Accesses, Total, DL, Indexed ? I64 : nullptr);
+        // So do pointers only written among narrower values.
+        if (!T && !Indexed && none_of(Accesses, [](Instruction *I) {
+              return isa<LoadInst>(I) && I->getType()->isPointerTy();
+            }) &&
+            (T = uniformType(Accesses, Total, DL, I64)))
+          Indexed = true;
         // Private memory has no atomics to take a part of an element with.
         if (!T || any_of(Accesses, [&](Instruction *I) {
               return DL.getTypeAllocSize(accessType(I)) <
