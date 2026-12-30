@@ -57,6 +57,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/Transforms/Utils/ModuleUtils.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/TypeFinder.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "PassPluginCompat.h"
 #include "chipStarConfig.hh"
@@ -4212,8 +4213,19 @@ public:
     LLVMContext &C = M.getContext();
     auto *I32 = Type::getInt32Ty(C);
     auto *SliceTy = StructType::getTypeByName(C, ChipVulkanSliceArg);
-    if (!SliceTy)
-      SliceTy = StructType::create({ArrayType::get(I32, 6)}, ChipVulkanSliceArg);
+    if (!SliceTy) {
+      // The runtime knows the argument by its type's name, and SPIR-V merges
+      // identical structs: take a length no struct of the program has.
+      TypeFinder Structs;
+      Structs.run(M, /*onlyNamed=*/false);
+      unsigned N = 6;
+      while (any_of(Structs, [&](StructType *ST) {
+        return ST->getNumElements() == 1 &&
+               ST->getElementType(0) == ArrayType::get(I32, N);
+      }))
+        ++N;
+      SliceTy = StructType::create({ArrayType::get(I32, N)}, ChipVulkanSliceArg);
+    }
     bool Changed = false;
     SmallVector<Function *, 8> Kernels(make_pointer_range(M.functions()));
     for (Function *FP : Kernels) {
