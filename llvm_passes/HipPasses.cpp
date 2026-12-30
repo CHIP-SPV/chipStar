@@ -4307,6 +4307,65 @@ public:
   }
 };
 
+// The SPIR-V backend aborts on a 64-bit load over two floats of a by-value
+// argument: such a load becomes two float loads.
+class HipVulkanSplitFloatPairLoadsPass
+    : public HipRequiredPassInfoMixin<HipVulkanSplitFloatPairLoadsPass> {
+  // Whether a float starts at byte Off of T.
+  static bool floatAt(Type *T, uint64_t Off, const DataLayout &DL) {
+    if (auto *S = dyn_cast<StructType>(T)) {
+      const StructLayout *SL = DL.getStructLayout(S);
+      if (Off >= SL->getSizeInBytes().getFixedValue())
+        return false;
+      unsigned I = SL->getElementContainingOffset(Off);
+      return floatAt(S->getElementType(I),
+                     Off - SL->getElementOffset(I).getFixedValue(), DL);
+    }
+    if (auto *A = dyn_cast<ArrayType>(T)) {
+      uint64_t Size = DL.getTypeAllocSize(A->getElementType());
+      return Size && Off / Size < A->getNumElements() &&
+             floatAt(A->getElementType(), Off % Size, DL);
+    }
+    return Off == 0 && T->isFloatTy();
+  }
+
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    if (F.getCallingConv() != CallingConv::SPIR_KERNEL)
+      return PreservedAnalyses::all();
+    const DataLayout &DL = F.getDataLayout();
+    SmallVector<LoadInst *, 4> Loads;
+    for (Instruction &I : instructions(F)) {
+      auto *L = dyn_cast<LoadInst>(&I);
+      if (!L || !L->isSimple() || !L->getType()->isIntegerTy(64))
+        continue;
+      APInt Off(DL.getIndexTypeSizeInBits(L->getPointerOperandType()), 0);
+      auto *A = dyn_cast<Argument>(
+          L->getPointerOperand()->stripAndAccumulateConstantOffsets(
+              DL, Off, /*AllowNonInbounds=*/true));
+      if (A && A->hasByValAttr() &&
+          floatAt(A->getParamByValType(), Off.getZExtValue(), DL) &&
+          floatAt(A->getParamByValType(), Off.getZExtValue() + 4, DL))
+        Loads.push_back(L);
+    }
+    for (LoadInst *L : Loads) {
+      IRBuilder<> B(L);
+      Value *Half[2];
+      for (unsigned I = 0; I < 2; I++) {
+        Value *P = B.CreateConstInBoundsGEP1_64(B.getInt8Ty(),
+                                                L->getPointerOperand(), 4 * I);
+        Value *V = B.CreateAlignedLoad(B.getFloatTy(), P,
+                                       commonAlignment(L->getAlign(), 4 * I));
+        Half[I] = B.CreateZExt(B.CreateBitCast(V, B.getInt32Ty()),
+                               B.getInt64Ty());
+      }
+      L->replaceAllUsesWith(B.CreateOr(Half[0], B.CreateShl(Half[1], 32)));
+      L->eraseFromParent();
+    }
+    return Loads.empty() ? PreservedAnalyses::all() : PreservedAnalyses::none();
+  }
+};
+
 // Private arrays of a kernel that exceed what a driver gives each invocation
 // as scratch move into one storage buffer, hidden argument
 // __chip_localmem_<bytes per invocation>, that the runtime sizes for one
@@ -6257,6 +6316,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(
       createModuleToFunctionPassAdaptor(HipVulkanDropPrivateVolatilePass()));
   // printf needs its constant strings out of the -O0 argument spills.
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitFloatPairLoadsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
   MPM.addPass(
       createModuleToFunctionPassAdaptor(HipVulkanSplitPointerVectorsPass()));
