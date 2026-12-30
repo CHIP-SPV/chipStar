@@ -111,6 +111,10 @@ set_tests_properties(TestFix2677CuccDebug PROPERTIES
 add_compile_test(NAME TestFix2680HostAllocNames
   COMPILE_OPTIONS "-fsyntax-only -Werror=switch host-alloc-names.cu")
 
+# cudaDevAttr* names must be spelled as in CUDA.
+add_compile_test(NAME cucc-devattr-names
+  COMPILE_OPTIONS "-c TestFix3150DevAttrNames.cu -o /dev/null")
+
 # Test accidental inclusion of NVidia's cuda_runtime.h which is simulated by
 # defining its include guard macro.
 add_compile_test(NAME cucc-accidental-nvidia-header-inclusion
