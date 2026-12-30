@@ -1587,12 +1587,38 @@ public:
     bool Changed = false;
     for (Function &F : make_early_inc_range(M))
       Changed |= passAsIntegers(F);
-    if (Calls.empty() && Targets.empty())
+    SmallVector<LoadInst *> NullChecked;
+    for (Function &F : M)
+      for (Instruction &I : instructions(F))
+        if (auto *LI = dyn_cast<LoadInst>(&I);
+            LI && LI->getType()->isPointerTy() &&
+            LI->getType()->getPointerAddressSpace() == 0 &&
+            any_of(LI->users(), [](User *U) {
+              auto *Cmp = dyn_cast<ICmpInst>(U);
+              return Cmp && isa<ConstantPointerNull>(Cmp->getOperand(1));
+            }))
+          NullChecked.push_back(LI);
+    if (Calls.empty() && Targets.empty() && NullChecked.empty())
       return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
 
     for (auto [F, Id] : Targets)
       F->replaceUsesWithIf(ConstantExpr::getIntToPtr(Id, F->getType()),
                            TakesAddress);
+
+    // A stored function's number is stored as the integer it is loaded as.
+    for (Function &F : M)
+      for (Instruction &I : make_early_inc_range(instructions(F)))
+        if (auto *SI = dyn_cast<StoreInst>(&I))
+          if (Value *Int = storedNumber(SI)) {
+            Value *Old = SI->getValueOperand();
+            SI->setOperand(0, Int);
+            if (auto *Sel = dyn_cast<SelectInst>(Old); Sel && Sel->use_empty())
+              Sel->eraseFromParent();
+            Changed = true;
+          }
+
+    for (LoadInst *Load : NullChecked)
+      loadAsInteger(Load);
 
     for (CallInst *CI : Calls) {
       IRBuilder<> B(CI);
@@ -1648,6 +1674,31 @@ public:
   }
 
 private:
+  // The integer to store when SI stores a function's number, or one of a
+  // select's two, else null.
+  static Value *storedNumber(StoreInst *SI) {
+    auto Number = [](Value *V) -> Constant * {
+      if (isa<ConstantPointerNull>(V))
+        return ConstantInt::get(Type::getInt64Ty(V->getContext()), 0);
+      auto *CE = dyn_cast<ConstantExpr>(V);
+      return CE && CE->getOpcode() == Instruction::IntToPtr &&
+                     CE->getOperand(0)->getType()->isIntegerTy(64)
+                 ? CE->getOperand(0)
+                 : nullptr;
+    };
+    Value *V = SI->getValueOperand();
+    if (!V->getType()->isPointerTy() || V->getType()->getPointerAddressSpace())
+      return nullptr;
+    if (auto *Sel = dyn_cast<SelectInst>(V)) {
+      Value *T = Sel->getTrueValue(), *F = Sel->getFalseValue();
+      Constant *TN = Number(T), *FN = Number(F);
+      if (!TN || !FN || (!isa<ConstantExpr>(T) && !isa<ConstantExpr>(F)))
+        return nullptr;
+      return IRBuilder<>(SI).CreateSelect(Sel->getCondition(), TN, FN);
+    }
+    return Number(V);
+  }
+
   // Loaded as an integer, a function pointer in a struct or a device variable
   // is not taken for a data pointer by the later passes.
   static void loadAsInteger(LoadInst *Load) {
