@@ -6360,6 +6360,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(DSEPass()));
   MPM.addPass(HipVulkanRetypeArraysPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSpeculateSelectLoadsPass()));
+  // A dead ptrtoint of a local's address keeps SROA from splitting it.
+  MPM.addPass(createModuleToFunctionPassAdaptor(DCEPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
   // SROA leaves the integer bits of split pointer fields dead.
   MPM.addPass(createModuleToFunctionPassAdaptor(DCEPass()));
