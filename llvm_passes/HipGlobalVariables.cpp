@@ -423,6 +423,11 @@ static void emitGlobalVarInitBody(Module &M, IRBuilder<> &Builder,
     auto Alignment = OriginalGVar->getAlign();
     auto Size =
         M.getDataLayout().getTypeStoreSize(OriginalGVar->getValueType());
+    // Mesa compiles a byte table copy in time quadratic in the element count;
+    // the buffer behind a Vulkan variable is aligned for words.
+    if (Triple(M.getTargetTriple()).getEnvironmentName() == "shadervulkan" &&
+        Size % 4 == 0)
+      Alignment = std::max(Alignment.valueOrOne(), Align(Size % 8 ? 4 : 8));
     Constant *Init = OriginalGVar->getInitializer();
     GlobalVariable *InitSrc =
         Init->isNullValue() ? nullptr
