@@ -5753,8 +5753,12 @@ public:
       char Param;
       if (!demangle(F.getName(), Name, Param))
         continue;
-      // IPO can drop constant arguments while keeping the mangled name.
-      if ((Name == "fma" || Name == "__clc_fma") && F.arg_size() != 3)
+      // A program's own fma can take other types, and IPO can drop constant
+      // arguments while keeping the mangled name.
+      Type *Ret = F.getReturnType();
+      if ((Name == "fma" || Name == "__clc_fma") &&
+          (F.arg_size() != 3 || !Ret->isFPOrFPVectorTy() ||
+           any_of(F.args(), [&](Argument &A) { return A.getType() != Ret; })))
         continue;
       // chipStar's warp ballot, defined through sub-group builtins, and
       // libclc's software fma, whose control flow the backend cannot
