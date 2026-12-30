@@ -201,6 +201,8 @@ class CHIPModuleVulkan : public chipstar::Module {
   CHIPDeviceVulkan *ChipDevice_ = nullptr;
 
   VkShaderModule ShaderModule_ = VK_NULL_HANDLE;
+  // The words of a large module, pruned per pipeline.
+  std::vector<uint32_t> LargeModule_;
 
   /// This module's pipelines; its data is the module-cache artifact.
   VkPipelineCache PipelineCache_ = VK_NULL_HANDLE;

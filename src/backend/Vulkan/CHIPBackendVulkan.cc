@@ -1821,6 +1821,118 @@ dropUnsupportedFloatModes(std::vector<uint32_t> &W,
   W = std::move(Out);
 }
 
+// The part of module W that entry point Name uses: NVIDIA compiles the whole
+// shader module for every pipeline. A word equal to an id counts as a use.
+static std::vector<uint32_t> pruneToEntry(const std::vector<uint32_t> &W,
+                                          const std::string &Name) {
+  const uint32_t Bound = W[3];
+  std::vector<size_t> Def(Bound, 0);
+  std::vector<uint8_t> Live(Bound, 0);
+  std::vector<uint32_t> Work;
+  auto Use = [&](size_t Begin, size_t End) {
+    for (size_t K = Begin; K < End; ++K)
+      if (W[K] < Bound && !Live[W[K]]) {
+        Live[W[K]] = 1;
+        Work.push_back(W[K]);
+      }
+  };
+  // Word holding the result of a type, constant or variable, else 0.
+  auto ResultAt = [](uint32_t Op) {
+    if (Op >= 19 && Op < 39) // OpType*
+      return 1;
+    if (Op == 1 || (Op >= 41 && Op <= 52) || Op == 59)
+      return 2;
+    return 0;
+  };
+  uint32_t Entry = 0;
+  bool InFunctions = false;
+  for (size_t I = 5; I < W.size(); I += W[I] >> 16) {
+    uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
+    if (!N || I + N > W.size())
+      return W;
+    if (Op == 15 /*OpEntryPoint*/ &&
+        Name == reinterpret_cast<const char *>(&W[I + 3])) {
+      Entry = W[I + 2];
+      Use(I + 2, I + N);
+    } else if (Op == 54 /*OpFunction*/) {
+      InFunctions = true;
+      Def[W[I + 2]] = I;
+    } else if ((Op == 16 || Op == 331) && W[I + 1] == Entry) {
+      Use(I + 3, I + N); // execution modes of the entry point
+    } else if (Op == 71 && N == 4 && W[I + 2] == 11 /*BuiltIn*/ &&
+               W[I + 3] == 25 /*WorkgroupSize*/) {
+      Use(I + 1, I + 2);
+    } else if (!InFunctions) {
+      if (int At = ResultAt(Op))
+        Def[W[I + At]] = I;
+      else if (Op == 12 /*OpExtInst*/)
+        Use(I + 1, I + N);
+    }
+  }
+  if (!Entry)
+    return W;
+  while (!Work.empty()) {
+    size_t I = Def[Work.back()];
+    Work.pop_back();
+    if (!I)
+      continue;
+    if ((W[I] & 0xffff) != 54) {
+      Use(I + 1, I + (W[I] >> 16));
+      continue;
+    }
+    for (; I < W.size(); I += W[I] >> 16) {
+      Use(I + 1, I + (W[I] >> 16));
+      if ((W[I] & 0xffff) == 56 /*OpFunctionEnd*/)
+        break;
+    }
+  }
+  std::vector<uint32_t> Out(W.begin(), W.begin() + 5);
+  bool Skip = false;
+  InFunctions = false;
+  for (size_t I = 5; I < W.size(); I += W[I] >> 16) {
+    uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
+    bool Keep = true;
+    if (Op == 54) {
+      InFunctions = true;
+      Skip = !Live[W[I + 2]];
+    }
+    if (Skip) {
+      Skip = Op != 56;
+      continue;
+    }
+    if (Op == 15)
+      Keep = W[I + 2] == Entry;
+    else if (Op == 16 || Op == 331)
+      Keep = W[I + 1] == Entry;
+    else if (Op == 5 /*OpName*/ || Op == 6 /*OpMemberName*/)
+      Keep = false;
+    else if (Op == 71 || Op == 72 || Op == 332 || Op == 5632 || Op == 5633 ||
+             Op == 39 /*OpTypeForwardPointer*/)
+      Keep = Live[W[I + 1]];
+    else if (!InFunctions && ResultAt(Op))
+      Keep = Live[W[I + ResultAt(Op)]];
+    if (Keep)
+      Out.insert(Out.end(), W.begin() + I, W.begin() + I + N);
+  }
+  // NVIDIA's compiler segfaults when the id bound dwarfs the module, so pad it
+  // with an OpSourceExtension, which goes before the names and annotations.
+  if (Out.size() < Bound / 64) {
+    size_t At = 5;
+    for (; At < Out.size(); At += Out[At] >> 16) {
+      uint32_t Op = Out[At] & 0xffff;
+      if (Op != 17 && Op != 10 && Op != 11 && Op != 14 && Op != 15 &&
+          Op != 16 && Op != 331)
+        break;
+    }
+    size_t Words = std::min<size_t>(Bound / 64 - Out.size() + 2, 0xffff);
+    std::vector<uint32_t> Pad(Words, 0x20202020);
+    Pad[0] = uint32_t(Words) << 16 | 4;
+    Pad.back() = 0;
+    Out.insert(Out.begin() + At, Pad.begin(), Pad.end());
+  }
+  return Out;
+}
+
 void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
   logTrace("CHIPModuleVulkan::compile()");
   std::lock_guard<std::mutex> Lock(ModuleMtx_);
@@ -1914,6 +2026,8 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     Ci.pCode = Words.data();
     VkResult R =
         vkCreateShaderModule(Dev, &Ci, /*pAlloc=*/nullptr, &ShaderModule_);
+    if (Words.size() * sizeof(uint32_t) > (1u << 20))
+      LargeModule_ = std::move(Words);
     if (R != VK_SUCCESS || ShaderModule_ == VK_NULL_HANDLE) {
       ShaderModule_ = VK_NULL_HANDLE;
       CHIPERR_LOG_AND_THROW(
@@ -2234,12 +2348,25 @@ VkPipeline CHIPModuleVulkan::getOrCreatePipeline(const std::string &KernelName,
   Ci.basePipelineHandle = VK_NULL_HANDLE;
   Ci.basePipelineIndex = -1;
 
+  VkShaderModule Pruned = VK_NULL_HANDLE;
+  if (!LargeModule_.empty()) {
+    std::vector<uint32_t> Words = pruneToEntry(LargeModule_, KernelName);
+    VkShaderModuleCreateInfo ModCi{};
+    ModCi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    ModCi.codeSize = Words.size() * sizeof(uint32_t);
+    ModCi.pCode = Words.data();
+    if (vkCreateShaderModule(Dev, &ModCi, nullptr, &Pruned) == VK_SUCCESS)
+      Ci.stage.module = Pruned;
+  }
+
   VkPipeline Pipeline = VK_NULL_HANDLE;
   VkResult R = vkCreateComputePipelines(
       Dev,
       PipelineCache_ != VK_NULL_HANDLE ? PipelineCache_
                                        : ChipDevice_->getPipelineCache(),
       /*createInfoCount=*/1, &Ci, /*pAlloc=*/nullptr, &Pipeline);
+  if (Pruned != VK_NULL_HANDLE)
+    vkDestroyShaderModule(Dev, Pruned, nullptr);
   if (R != VK_SUCCESS || Pipeline == VK_NULL_HANDLE)
     CHIPERR_LOG_AND_THROW("vkCreateComputePipelines failed (VkResult=" +
                               std::to_string(static_cast<int>(R)) +
