@@ -144,6 +144,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFloatDivisionRounding.hip)
   # Exhausts the native Vulkan command buffer ring from a stream callback.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2313VulkanCallbackManySubmits.hip)
+  # Native Vulkan only: elsewhere an undefined function fails the whole module.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFixVulkanRejectedKernel.hip)
   # Native Vulkan only: it exercises that queue's waits on submitted work.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2364VulkanCallbackWaits.hip
     TestFix2348VulkanCallbackBlockingCalls.hip)
@@ -165,6 +167,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestVulkanPointerInMemory.hip TestVulkanManagedPointerInMemory.hip)
   # Native Vulkan only: its lowering of a choice between shared arrays.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedSelect.hip)
+  # Native Vulkan only: its module cache.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanModuleCacheAllPipelines.hip)
   # Native Vulkan only: its module reflection.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanHostRegisterInStruct.hip)
   # Native Vulkan only: its lowering of a by-value argument's pointer array.
@@ -479,6 +483,11 @@ set_tests_properties(TestSyncThreadsGlobalMem PROPERTIES TIMEOUT 300)
 set_tests_properties(TestIGCCaching PROPERTIES
   TIMEOUT 60
   ENVIRONMENT "CHIP_MODULE_CACHE_DIR=/tmp/chipstar_test_cache_igc")
+
+if(TEST TestVulkanModuleCacheAllPipelines)
+  set_tests_properties(TestVulkanModuleCacheAllPipelines PROPERTIES ENVIRONMENT
+    "CHIP_MODULE_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vk-module-cache")
+endif()
 
 # Test hipLaunchHostFunc with multi-stream and events (from PR #1071)
 set_tests_properties(TestHipLaunchHostFuncMultiStream PROPERTIES
