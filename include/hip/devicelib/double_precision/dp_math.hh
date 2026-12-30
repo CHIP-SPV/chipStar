@@ -605,8 +605,7 @@ CHIP_DEF_LONG_DOUBLE_FN2(pow)
 // An integer argument ties the api_half and double overloads of these names
 // (int -> _Float16 and int -> double have the same conversion rank);
 // [cmath.syn] treats such an argument as double. Only the names half_math.hh
-// declares for api_half; the float/double ties of the other names are
-// CHIP-SPV/chipStar#1623.
+// declares for api_half; the other names are done below.
 #define CHIP_DEF_INTEGRAL_FN1(NAME)                                            \
   template <class T>                                                           \
   static inline __device__ typename chipDevicelibImpl::enableIfType<           \
@@ -626,8 +625,72 @@ CHIP_DEF_INTEGRAL_FN1(rint)
 CHIP_DEF_INTEGRAL_FN1(sin)
 CHIP_DEF_INTEGRAL_FN1(sqrt)
 CHIP_DEF_INTEGRAL_FN1(trunc)
+// float/double ties:
+CHIP_DEF_INTEGRAL_FN1(acosh)
+CHIP_DEF_INTEGRAL_FN1(asinh)
+CHIP_DEF_INTEGRAL_FN1(atanh)
+CHIP_DEF_INTEGRAL_FN1(erf)
+CHIP_DEF_INTEGRAL_FN1(exp2)
+CHIP_DEF_INTEGRAL_FN1(lgamma)
+CHIP_DEF_INTEGRAL_FN1(log1p)
+CHIP_DEF_INTEGRAL_FN1(logb)
+CHIP_DEF_INTEGRAL_FN1(nearbyint)
+CHIP_DEF_INTEGRAL_FN1(tan)
+CHIP_DEF_INTEGRAL_FN1(tgamma)
 
 #undef CHIP_DEF_INTEGRAL_FN1
+
+// [cmath.syn]: integers, or a float mixed with a double, give double; (int,
+// float) already resolves to float and is left alone.
+namespace chipDevicelibImpl {
+template <class T> struct isStdArg {
+  static const bool Value = isIntegral<T>::Value ||
+                            isSameType<T, float>::Value ||
+                            isSameType<T, double>::Value;
+};
+// All integral, or both a float and a double among integral/float/double.
+template <class T, class U, class V = U> struct isPromoted {
+  static const bool Value =
+      isStdArg<T>::Value && isStdArg<U>::Value && isStdArg<V>::Value &&
+      (isSameType<T, float>::Value || isSameType<U, float>::Value ||
+       isSameType<V, float>::Value) ==
+          (isSameType<T, double>::Value || isSameType<U, double>::Value ||
+           isSameType<V, double>::Value);
+};
+} // namespace chipDevicelibImpl
+
+#define CHIP_DEF_PROMOTED_FN2(NAME)                                            \
+  template <class T, class U>                                                  \
+  static inline __device__ typename chipDevicelibImpl::enableIfType<           \
+      chipDevicelibImpl::isPromoted<T, U>::Value, double>::Type                \
+  NAME(T x, U y) {                                                             \
+    return ::NAME(static_cast<double>(x), static_cast<double>(y));             \
+  }
+
+CHIP_DEF_PROMOTED_FN2(atan2)
+CHIP_DEF_PROMOTED_FN2(copysign)
+CHIP_DEF_PROMOTED_FN2(fdim)
+CHIP_DEF_PROMOTED_FN2(fmin)
+CHIP_DEF_PROMOTED_FN2(nextafter)
+CHIP_DEF_PROMOTED_FN2(remainder)
+
+#undef CHIP_DEF_PROMOTED_FN2
+
+// The exponent is an int by contract, so only x is promoted.
+template <class T>
+static inline __device__ typename chipDevicelibImpl::enableIfType<
+    chipDevicelibImpl::isIntegral<T>::Value, double>::Type
+ldexp(T x, int e) {
+  return ::ldexp(static_cast<double>(x), e);
+}
+
+template <class T, class U, class V>
+static inline __device__ typename chipDevicelibImpl::enableIfType<
+    chipDevicelibImpl::isPromoted<T, U, V>::Value, double>::Type
+fma(T x, U y, V z) {
+  return ::fma(static_cast<double>(x), static_cast<double>(y),
+               static_cast<double>(z));
+}
 
 namespace std {
 // Clang does provide device side std:: functions via HIP include
