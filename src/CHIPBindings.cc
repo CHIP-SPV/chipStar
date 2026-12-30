@@ -4647,6 +4647,23 @@ hipError_t hipMalloc(void **Ptr, size_t Size) {
   CHIP_CATCH
 }
 
+hipError_t hipExtMallocWithFlags(void **Ptr, size_t Size, unsigned int Flags) {
+  CHIP_TRY
+  LOCK(ApiMtx);
+  CHIPInitialize();
+
+  if (!Ptr || Flags > hipDeviceMallocContiguous ||
+      (Flags == hipMallocSignalMemory && Size != 8))
+    RETURN(hipErrorInvalidValue);
+
+  // chipStar cannot provide the memory these flags ask for.
+  if (Flags != hipDeviceMallocDefault && Size != 0)
+    RETURN(hipErrorNotSupported);
+
+  RETURN(hipMallocInternal(Ptr, Size));
+  CHIP_CATCH
+}
+
 hipError_t hipMallocManaged(void **DevPtr, size_t Size, unsigned int Flags) {
   CHIP_TRY
   LOCK(ApiMtx);
