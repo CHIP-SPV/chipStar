@@ -132,15 +132,8 @@ compilation itself is host side and is covered on the x86 gate. Before this
 rule the hipRTC tests shipped and failed on salami with `hipcc: not found`,
 which is issue
 [#1602](https://github.com/CHIP-SPV/chipStar/issues/1602): the tree's
-`bin/hipcc` is a wrapper whose exec target is the builder container's path,
-and `bin/hipcc.bin` behind it is x86, so no `PATH` change could have helped.
-
-One hipcc issue is worked around here:
-
-* hipcc drops `HIPCC_LINK_FLAGS_APPEND` on its `-no-hip-rt` link path
-  (`hipBin_spirv.h`: the no-hip-rt copy is taken before the append is
-  applied). Pass 2 wraps `bin/hipcc` to put the flags on every invocation
-  that links.
+`bin/hipcc` is a symlink to `bin/hipcc.bin`, which is x86, so no `PATH`
+change could have helped.
 
 Reproduce locally (image build is a one-off, ~40 min for the LLVM):
 
