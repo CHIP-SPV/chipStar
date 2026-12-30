@@ -177,6 +177,14 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
+# cuda*Symbol must take a const void * as the symbol address itself.
+if(UNIX AND NOT APPLE)
+  add_test(NAME TestFix3101SymbolConstVoid
+    COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc TestFix3101SymbolConstVoid.cu -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix3101SymbolConstVoid && ${CMAKE_CURRENT_BINARY_DIR}/TestFix3101SymbolConstVoid"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  set_tests_properties(TestFix3101SymbolConstVoid PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
+endif()
+
 add_compile_test(NAME TestFix2800FuncSetAttribute
   COMPILE_OPTIONS "-c TestFix2800FuncSetAttribute.cu -o /dev/null")
 
