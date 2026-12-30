@@ -80,6 +80,9 @@
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/Transforms/IPO/GlobalDCE.h"
 #include "llvm/Transforms/Scalar/SROA.h"
+#include "llvm/Analysis/ScalarEvolution.h"
+#include "llvm/Transforms/Scalar/LoopUnrollPass.h"
+#include "llvm/Transforms/Utils/LoopUtils.h"
 #include "llvm/Transforms/Scalar/InferAddressSpaces.h"
 #include "llvm/Transforms/IPO/Internalize.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
@@ -6433,6 +6436,37 @@ public:
   }
 };
 
+// Marks a short loop indexing a small local array for full unrolling, which turns
+// the array into registers; the SPIR-V target has no such unroll preference.
+class HipVulkanUnrollPrivateLoopsPass
+    : public HipRequiredPassInfoMixin<HipVulkanUnrollPrivateLoopsPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM) {
+    const DataLayout &DL = F.getDataLayout();
+    auto &SE = AM.getResult<ScalarEvolutionAnalysis>(F);
+    // The size limits are those of the AMDGPU target.
+    auto IndexesSmallAlloca = [&](Instruction &I) {
+      auto *G = dyn_cast<GetElementPtrInst>(&I);
+      if (!G || G->hasAllConstantIndices())
+        return false;
+      auto *A = dyn_cast<AllocaInst>(getUnderlyingObject(G));
+      auto Size = A ? A->getAllocationSize(DL) : std::nullopt;
+      return Size && !Size->isScalable() && Size->getFixedValue() <= 960;
+    };
+    for (Loop *L : AM.getResult<LoopAnalysis>(F).getLoopsInPreorder()) {
+      unsigned Trips = SE.getSmallConstantTripCount(L), Size = 0;
+      bool Indexes = false;
+      for (BasicBlock *BB : L->blocks()) {
+        Size += BB->size();
+        Indexes |= any_of(*BB, IndexesSmallAlloca);
+      }
+      if (L->isInnermost() && Indexes && Trips && uint64_t(Trips) * Size <= 2700)
+        addStringMetadataToLoop(L, "llvm.loop.unroll.full", 1);
+    }
+    return PreservedAnalyses::all();
+  }
+};
+
 static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
 #ifndef CHIP_KEEP_KERNEL_DEBUG_INFO
   MPM.addPass(HipStripDebugInfoPass());
@@ -6464,6 +6498,11 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
       createModuleToFunctionPassAdaptor(HipVulkanDropPrivateVolatilePass()));
   // printf needs its constant strings out of the -O0 argument spills.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitFloatPairLoadsPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
+  MPM.addPass(
+      createModuleToFunctionPassAdaptor(HipVulkanUnrollPrivateLoopsPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(
+      LoopUnrollPass(LoopUnrollOptions(3, /*OnlyWhenForced=*/true))));
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
   MPM.addPass(
       createModuleToFunctionPassAdaptor(HipVulkanSplitPointerVectorsPass()));
