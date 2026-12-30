@@ -136,10 +136,9 @@ def prepare_argparser() -> argparse.ArgumentParser:
     # function in Table 9 to compile to its intrinsic counterpart. "
     # [CUDA PM v12.2 13.2].
     #
-    # CUDA intrinsics have defined numerical accuracy. This means -ffast-math
-    # is potentially more relaxed than --use_fast_math so we may not use it.
+    # Maps to clang's option for float division; -ffast-math is more relaxed.
     parser.add_argument("-use_fast_math", "--use_fast_math",
-                        nargs=0, action=IgnoredOption)
+                        action='store_true')
     parser.add_argument("-gencode", "--gencode",
                         nargs="?", action=IgnoredOption, quiet=True)
 
@@ -499,6 +498,11 @@ def main():
     
     if known_args.device_c or known_args.dc or "-dc" in other_args or "--device-c" in other_args:
         hipcc_args.append("-c")
+
+    if known_args.use_fast_math:
+        hipcc_args.extend(["--start-no-unused-arguments",
+                           "-fno-hip-fp32-correctly-rounded-divide-sqrt",
+                           "--end-no-unused-arguments"])
 
     # Host objects must link into PIE executables (system g++ defaults to PIE).
     hipcc_args.append("-fPIE")

@@ -97,6 +97,14 @@ severe. Measured on the Arc B570 with [ulp-test](https://github.com/pvelesko/ulp
 | `sinf`   | ~8.7e8                        |
 | `tanf`   | ~8.7e8                        |
 
+Float `/` is relaxed too: `hipcc -ffast-math` and `--use_fast_math` also pass
+clang's `-fno-hip-fp32-correctly-rounded-divide-sqrt`, which marks float
+division as not needing correct rounding. Native Vulkan uses the marking; the
+SPIR-V path only writes it as an INTEL extension decoration, if enabled. The
+rounding intrinsics that are plain divisions (`__fdiv_rn`, `__frcp_rn` and the
+like) are relaxed with it. `cucc -use_fast_math` passes only that option, so it
+relaxes division and leaves the functions above unchanged.
+
 Note how `native_sin`/`native_tan` lose essentially all accuracy for large
 arguments (they have no argument-reduction guarantee). Use fast math only when
 the reduced precision is acceptable for your workload.
