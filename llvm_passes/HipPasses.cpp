@@ -2230,7 +2230,12 @@ public:
       for (auto [ArgNo, Arg] : enumerate(drop_begin(CI->args()))) {
         Value *A = Arg;
         Type *T = A->getType();
-        if (std::optional<StringRef> S = constString(A)) {
+        std::optional<StringRef> S = constString(A);
+        // A null string prints as CUDA prints it.
+        if (isa<ConstantPointerNull>(A) && ArgNo < StrArgs.size() &&
+            StrArgs[ArgNo])
+          S = "(null)";
+        if (S) {
           W.append({B.getInt32(4), B.getInt32(S->size()), B.getInt32(0)});
           appendWords(B, *S, W);
           continue;
