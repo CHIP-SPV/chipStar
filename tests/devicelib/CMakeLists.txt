@@ -166,6 +166,7 @@ set_tests_properties(TestFix2018BesselI1Neg PROPERTIES
 add_hip_test(TestFix2015DsqrtDouble.cpp)
 set_tests_properties(TestFix2015DsqrtDouble PROPERTIES
   PASS_REGULAR_EXPRESSION "PASSED")
+
 add_test(NAME "TestFix3124PowfSingle"
   COMMAND ${CMAKE_BINARY_DIR}/bin/hipcc --offload-device-only -S -emit-llvm -O1 -o -
     ${CMAKE_CURRENT_SOURCE_DIR}/TestFix3124PowfSingle.cpp)
