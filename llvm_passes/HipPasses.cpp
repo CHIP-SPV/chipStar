@@ -4262,6 +4262,27 @@ public:
   }
 };
 
+// An access through a constant null pointer never runs in a correct program,
+// and has no Vulkan form: a load reads zero and a store is dropped.
+class HipVulkanDropNullAccessPass
+    : public HipRequiredPassInfoMixin<HipVulkanDropNullAccessPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    bool Changed = false;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      Value *P = getLoadStorePointerOperand(&I);
+      if (!P || !isa<ConstantPointerNull>(getUnderlyingObject(P)) ||
+          I.isVolatile())
+        continue;
+      if (!I.getType()->isVoidTy())
+        I.replaceAllUsesWith(Constant::getNullValue(I.getType()));
+      I.eraseFromParent();
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 // Private arrays of a kernel that exceed what a driver gives each invocation
 // as scratch move into one storage buffer, hidden argument
 // __chip_localmem_<bytes per invocation>, that the runtime sizes for one
@@ -6200,6 +6221,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(HipVulkanRetypeArraysPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSpeculateSelectLoadsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanDropNullAccessPass()));
   // SROA leaves the integer bits of split pointer fields dead.
   MPM.addPass(createModuleToFunctionPassAdaptor(DCEPass()));
   // Devices need not support floating-point atomic min/max (the B570 has none
