@@ -856,7 +856,8 @@ set(HIP_FIXUPS_HEADER_INSTALL
 # On the new offload driver, the --hip-path needs to be wrapped in
 # -Xoffload-compiler-${OFFLOAD_TRIPLE}.
 if(USE_NEW_OFFLOAD_DRIVER)
-  set(HIP_RDC_SUPPLEMENT_LINK_FLAGS_ --offload-link)
+  # Extract device code from static libraries even when no object of the link has any.
+  set(HIP_RDC_SUPPLEMENT_LINK_FLAGS_ --offload-link -Wl,--should-extract=generic)
 else()
   set(HIP_RDC_SUPPLEMENT_LINK_FLAGS_
     # Infors clang the type of the code object inputs (which are different than
