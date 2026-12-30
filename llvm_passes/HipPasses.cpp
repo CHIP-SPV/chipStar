@@ -5274,10 +5274,26 @@ public:
     for (Function &F : M) {
       Changed |= mergeChosenAllocas(F, DL);
       SmallVector<AllocaInst *, 8> Allocas;
-      for (Instruction &I : instructions(F))
-        if (auto *AI = dyn_cast<AllocaInst>(&I);
-            AI && isa<ArrayType, StructType>(AI->getAllocatedType()))
+      for (Instruction &I : instructions(F)) {
+        auto *AI = dyn_cast<AllocaInst>(&I);
+        if (!AI)
+          continue;
+        // A scalar indexed at run time becomes a byte array: the backend drops
+        // the index of a pointer into a scalar.
+        Type *Ty = AI->getAllocatedType();
+        if ((Ty->isIntegerTy() || Ty->isFloatingPointTy()) &&
+            !AI->isArrayAllocation() &&
+            any_of(AI->users(), [](User *U) {
+              auto *G = dyn_cast<GetElementPtrInst>(U);
+              return G && !G->hasAllConstantIndices();
+            })) {
+          AI->setAllocatedType(ArrayType::get(Type::getInt8Ty(F.getContext()),
+                                              DL.getTypeAllocSize(Ty)));
+          Changed = true;
+        }
+        if (isa<ArrayType, StructType>(AI->getAllocatedType()))
           Allocas.push_back(AI);
+      }
       for (AllocaInst *AI : Allocas) {
         SmallVector<Instruction *, 8> Accesses, Markers;
         SetVector<Value *> Derived;
