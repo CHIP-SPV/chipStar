@@ -257,6 +257,11 @@ target_include_directories(TestFix3039ExitNoKernels
 add_test(NAME TestFix3039ExitNoKernels COMMAND TestFix3039ExitNoKernels)
 set_tests_properties(TestFix3039ExitNoKernels PROPERTIES
   PASS_REGULAR_EXPRESSION "PASS")
+# The kernel output is the check; a filtered-out test has no entry to set.
+if(TEST TestVulkanPrintfNullString)
+  set_tests_properties(TestVulkanPrintfNullString PROPERTIES
+    PASS_REGULAR_EXPRESSION "s=\\(null\\) p=")
+endif()
 # The fold to sitofp i1 that #1891 miscompiles only happens with optimization.
 target_compile_options(TestFix1891SitofpBool PRIVATE -O2)
 # Exports its vkQueueSubmit interposer so libCHIP binds to it.
