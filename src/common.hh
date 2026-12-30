@@ -51,7 +51,7 @@ struct SPVModuleInfo {
   bool HasNoIGBAs = false;
 
   /// Why the device compiler could not compile a kernel of the module, which
-  /// then fails to load (Vulkan: "__hipspv_error: <message>" entry points).
+  /// is then left out (Vulkan: "__hipspv_error: <message>" entry points).
   std::string BuildError;
 };
 
