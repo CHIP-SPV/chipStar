@@ -3829,6 +3829,38 @@ public:
             U.set(Folded);
             Changed = true;
           }
+    // A virtual base offset is a load from a constant vtable, addressed
+    // through an integer that changes its address space.
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      auto *LI = dyn_cast<LoadInst>(&I);
+      if (!LI || !LI->isSimple() || !LI->getType()->isIntegerTy(64))
+        continue;
+      Value *P = LI->getPointerOperand();
+      APInt Off(64, 0);
+      while (auto *O = dyn_cast<Operator>(P)) {
+        if (auto *G = dyn_cast<GEPOperator>(O)) {
+          if (!G->accumulateConstantOffset(DL, Off))
+            break;
+        } else if (O->getOpcode() == Instruction::IntToPtr) {
+          auto *Int = dyn_cast<PtrToIntOperator>(O->getOperand(0));
+          if (!Int)
+            break;
+          O = Int;
+        } else if (O->getOpcode() != Instruction::AddrSpaceCast) {
+          break;
+        }
+        P = O->getOperand(0);
+      }
+      auto *G = dyn_cast<GlobalVariable>(P);
+      if (!G || !G->isConstant() || !G->hasDefinitiveInitializer())
+        continue;
+      if (Constant *C = ConstantFoldLoadFromConst(G->getInitializer(),
+                                                  LI->getType(), Off, DL)) {
+        LI->replaceAllUsesWith(ConstantFoldConstant(C, DL));
+        LI->eraseFromParent();
+        Changed = true;
+      }
+    }
 
     SmallVector<IntToPtrInst *, 4> Casts;
     for (Instruction &I : instructions(F))
