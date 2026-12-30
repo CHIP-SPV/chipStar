@@ -6231,6 +6231,8 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitMixedPointersPass()));
   // Before the retype, which gives its compare-and-swap loops integer storage.
   MPM.addPass(HipVulkanLockSharedFloatAtomicsPass());
+  // A local nothing reads can still hold a shared pointer, which blocks the retype.
+  MPM.addPass(createModuleToFunctionPassAdaptor(DSEPass()));
   MPM.addPass(HipVulkanRetypeArraysPass());
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSpeculateSelectLoadsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG)));
