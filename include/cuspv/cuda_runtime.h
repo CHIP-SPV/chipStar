@@ -1151,13 +1151,22 @@ Count) { return hipMemsetD32(Dst, Value, Count);
 */
 
 //##################
+// A const void * symbol is the address already; the templates would take the
+// address of the local pointer.
 template <typename T>
 static inline cudaError_t cudaGetSymbolSize(size_t *Size, const T &Symbol) {
   return hipGetSymbolSize(Size, (const void *)(&Symbol));
 }
+static inline cudaError_t cudaGetSymbolSize(size_t *Size, const void *Symbol) {
+  return hipGetSymbolSize(Size, Symbol);
+}
 template <typename T>
 static inline cudaError_t cudaGetSymbolAddress(void **DevPtr, const T &Symbol) {
   return hipGetSymbolAddress(DevPtr, (const void *)(&Symbol));
+}
+static inline cudaError_t cudaGetSymbolAddress(void **DevPtr,
+                                               const void *Symbol) {
+  return hipGetSymbolAddress(DevPtr, Symbol);
 }
 template <typename T>
 static inline cudaError_t
@@ -1167,6 +1176,12 @@ cudaMemcpyToSymbol(const T &Symbol, const void *Src, size_t SizeBytes,
   return hipMemcpyToSymbol((const void *)(&Symbol), Src, SizeBytes, Offset,
                            Kind);
 }
+static inline cudaError_t
+cudaMemcpyToSymbol(const void *Symbol, const void *Src, size_t SizeBytes,
+                   size_t Offset = 0,
+                   cudaMemcpyKind Kind = cudaMemcpyHostToDevice) {
+  return hipMemcpyToSymbol(Symbol, Src, SizeBytes, Offset, Kind);
+}
 template <typename T>
 static inline cudaError_t
 cudaMemcpyToSymbolAsync(const T &Symbol, const void *Src, size_t SizeBytes,
@@ -1174,6 +1189,12 @@ cudaMemcpyToSymbolAsync(const T &Symbol, const void *Src, size_t SizeBytes,
                         cudaStream_t Stream __dparm(0)) {
   return hipMemcpyToSymbolAsync((const void *)(&Symbol), Src, SizeBytes, Offset,
                                 Kind, Stream);
+}
+static inline cudaError_t
+cudaMemcpyToSymbolAsync(const void *Symbol, const void *Src, size_t SizeBytes,
+                        size_t Offset, cudaMemcpyKind Kind,
+                        cudaStream_t Stream __dparm(0)) {
+  return hipMemcpyToSymbolAsync(Symbol, Src, SizeBytes, Offset, Kind, Stream);
 }
 template <typename T>
 static inline cudaError_t
@@ -1183,6 +1204,12 @@ cudaMemcpyFromSymbol(void *Dst, const T &Symbol, size_t SizeBytes,
   return hipMemcpyFromSymbol(Dst, (const void *)(&Symbol), SizeBytes, Offset,
                              Kind);
 }
+static inline cudaError_t
+cudaMemcpyFromSymbol(void *Dst, const void *Symbol, size_t SizeBytes,
+                     size_t Offset = 0,
+                     cudaMemcpyKind Kind = cudaMemcpyDeviceToHost) {
+  return hipMemcpyFromSymbol(Dst, Symbol, SizeBytes, Offset, Kind);
+}
 template <typename T>
 static inline cudaError_t
 cudaMemcpyFromSymbolAsync(void *Dst, const T &Symbol, size_t SizeBytes,
@@ -1190,6 +1217,12 @@ cudaMemcpyFromSymbolAsync(void *Dst, const T &Symbol, size_t SizeBytes,
                           cudaStream_t Stream __dparm(0)) {
   return hipMemcpyFromSymbolAsync(Dst, (const void *)(&Symbol), SizeBytes,
                                   Offset, Kind, Stream);
+}
+static inline cudaError_t
+cudaMemcpyFromSymbolAsync(void *Dst, const void *Symbol, size_t SizeBytes,
+                          size_t Offset, cudaMemcpyKind Kind,
+                          cudaStream_t Stream __dparm(0)) {
+  return hipMemcpyFromSymbolAsync(Dst, Symbol, SizeBytes, Offset, Kind, Stream);
 }
 
 //##################
