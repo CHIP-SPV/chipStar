@@ -2995,7 +2995,10 @@ hipError_t hipPointerGetAttributes(hipPointerAttribute_t *attributes,
       attributes->device = AllocInfo->Device;
       attributes->devicePointer = const_cast<void *>(ptr);
       attributes->isManaged = AllocInfo->Managed;
-      attributes->type = AllocInfo->MemoryType;
+      // HIP reports registered memory as host and managed memory as managed.
+      attributes->type = AllocInfo->IsHostRegistered ? hipMemoryTypeHost
+                         : AllocInfo->Managed        ? hipMemoryTypeManaged
+                                                     : AllocInfo->MemoryType;
 
       // Seems strange but the expected behavior is that if
       // hipPointerGetAttributes gets called with an offset host pointer, the
@@ -4699,6 +4702,8 @@ hipError_t hipMallocManaged(void **DevPtr, size_t Size, unsigned int Flags) {
   void *RetVal = Backend->getActiveDevice()->getContext()->allocate(
       Size, hipMemoryType::hipMemoryTypeUnified);
   ERROR_IF((!RetVal), hipErrorMemoryAllocation);
+  Backend->getActiveDevice()->AllocTracker->getAllocInfo(RetVal)->Managed =
+      true;
 
   *DevPtr = RetVal;
   RETURN(hipSuccess);
