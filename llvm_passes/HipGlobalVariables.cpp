@@ -511,10 +511,12 @@ static bool shouldLower(const GlobalVariable &GVar) {
     return false;
   }
 
-  // String literals get an unnamed_addr attribute, we know by it to
-  // skip them. The device heap may also get local_unnamed_addr from -O3
-  // when it has no users in the module, but we still need to lower it.
-  if (!IsDeviceHeap && GVar.hasAtLeastLocalUnnamedAddr()) {
+  // String literals are unnamed_addr. local_unnamed_addr is only the
+  // optimizer's per-TU view: the host or another TU may still name the variable.
+  // An unused printf buffer is skipped to save its allocation.
+  if (!IsDeviceHeap && (GVar.hasGlobalUnnamedAddr() ||
+                        (GVar.hasAtLeastLocalUnnamedAddr() &&
+                         GVar.getName() == "__hipspv_printf_buf"))) {
     LLVM_DEBUG(dbgs() << "Skipping variable " << GVar.getName()
                       << " - has unnamed_addr\n");
     return false;

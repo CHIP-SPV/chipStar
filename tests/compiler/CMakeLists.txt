@@ -124,6 +124,7 @@ add_hipcc_test(TestFix1909VectorTypesCxx11.cpp
 
 # A shared memory clone must not keep memory(argmem: none) (#1679).
 add_shell_test(TestFix1679DynMemCloneMemoryAttr.bash)
+add_shell_test(TestUnusedDeviceVarKept.bash)
 
 add_hipcc_test(TestFixDivideNameLeak.hip HIPCC_OPTIONS -fsyntax-only)
 add_hipcc_test(TestFix2876OclNameLeak.hip HIPCC_OPTIONS -fsyntax-only)
