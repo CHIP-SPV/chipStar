@@ -57,9 +57,7 @@
 
 #pragma pop_macro("__NVCC__")
 
-// for memset
 #ifdef __cplusplus
-#include <cstring>
 // Host float math overloads (e.g. modf(float, float *)), as CUDA's headers.
 #include <math.h>
 #else
@@ -335,35 +333,7 @@
 #define cudaDeviceGetDefaultMemPool hipDeviceGetDefaultMemPool
 #define cudaMemPoolAttrReleaseThreshold hipMemPoolAttrReleaseThreshold
 
-// contains flags missing from hipDeviceProp_t but present in cuda's cudaDeviceProp
-struct cudaDeviceProp : hipDeviceProp_t {
-  int  deviceOverlap;
-  int  asyncEngineCount;
-  size_t  surfaceAlignment;
-  int  unifiedAddressing;
-
-  int  maxTexture1DLayered[2];
-  int  maxTexture1DMipmap;
-
-  int  maxTexture2DGather[2];
-  int  maxTexture2DLayered[3];
-  int  maxTexture2DLinear[3];
-  int  maxTexture2DMipmap[2];
-
-  int  maxTexture3DAlt[3];
-
-  int  maxTextureCubemap;
-  int  maxTextureCubemapLayered[2];
-
-  int  maxSurface1D;
-  int  maxSurface2D[2];
-  int  maxSurface3D[3];
-  int  maxSurface1DLayered[2];
-  int  maxSurface2DLayered[3];
-
-  int  maxSurfaceCubemap;
-  int  maxSurfaceCubemapLayered[2];
-};
+#define cudaDeviceProp hipDeviceProp_t
 
 // compute mode
 #define cudaComputeModeDefault hipComputeModeDefault
@@ -631,9 +601,6 @@ cudaDeviceGetAttribute(int *RetPtr, cudaDeviceAttribute_t Attr, int DeviceId) {
 }
 static inline cudaError_t cudaGetDeviceProperties(cudaDeviceProp *Prop,
                                                   int DeviceId) {
-  // TODO we should somehow fill the extra properties
-  // for now memset to 0 at least not return garbage
-  std::memset(Prop, 0, sizeof(cudaDeviceProp));
   return hipGetDeviceProperties(Prop, DeviceId);
 }
 static inline cudaError_t cudaDeviceGetLimit(size_t *PValue, cudaLimit Limit) {
