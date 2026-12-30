@@ -204,8 +204,9 @@ class CHIPModuleVulkan : public chipstar::Module {
 
   /// This module's pipelines; its data is the module-cache artifact.
   VkPipelineCache PipelineCache_ = VK_NULL_HANDLE;
-  /// Module-cache key still to be stored (set on a miss, cleared on store).
-  std::string PendingCacheKey_;
+  /// Module-cache key, and the size of the cache data stored under it.
+  std::string CacheKey_;
+  size_t StoredCacheSize_ = 0;
 
   /// Per-kernel reflection records, keyed by kernel name.
   std::unordered_map<std::string, VulkanKernelReflection> Reflection_;
