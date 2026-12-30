@@ -619,8 +619,6 @@ public:
     return NewNode;
   }
 
-  hipMemcpyKind getKind() const { return Kind_; }
-
   void setParams(void *Src, const void *Symbol, size_t SizeBytes, size_t Offset,
                  hipMemcpyKind Kind) {
     Src_ = Src;
