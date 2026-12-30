@@ -1601,6 +1601,7 @@ static void translateHostAddresses(std::vector<uint32_t> &W, uint64_t Root) {
   uint32_t ULong = 0, Bool = 0, FnTy = 0, Cur = 0;
   size_t FirstFn = 0;
   std::set<uint32_t> Users; // functions with an OpConvertUToPtr
+  size_t Uses = 0;
   for (size_t I = 5; I < W.size() && (W[I] >> 16); I += W[I] >> 16) {
     uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
     if (Op == 21 && N == 4 && W[I + 2] == 64 && W[I + 3] == 0)
@@ -1615,8 +1616,10 @@ static void translateHostAddresses(std::vector<uint32_t> &W, uint64_t Root) {
       Cur = W[I + 2];
       if (!FirstFn)
         FirstFn = I;
-    } else if (Op == 120 /*OpConvertUToPtr*/ && N == 4)
+    } else if (Op == 120 /*OpConvertUToPtr*/ && N == 4) {
       Users.insert(Cur);
+      ++Uses;
+    }
   }
   if (Users.empty() || !ULong)
     return;
@@ -1680,7 +1683,8 @@ static void translateHostAddresses(std::vector<uint32_t> &W, uint64_t Root) {
                  Entry = Id(),
                  Slow = Id(), Head = Id(), Body = Id(), Merge = Id(),
                  Join = Id(), Lo = Id(), Lo1 = Id(), Hi = Id(), Hi1 = Id();
-  Emit(54, {ULong, Fn, 0, FnTy});
+  // NVIDIA takes minutes to inline thousands of calls; a call costs run time.
+  Emit(54, {ULong, Fn, Uses > 1000 ? 2u /*DontInline*/ : 0u, FnTy});
   Emit(55, {ULong, Addr});
   Emit(55, {ULong, PLow});
   Emit(55, {ULong, PSpan});
@@ -1890,12 +1894,6 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     for (size_t I = 5; I < Words.size() && (Words[I] >> 16);
          I += Words[I] >> 16)
       PhysicalPointers |= (Words[I] & 0xffff) == 120 /*OpConvertUToPtr*/;
-    translateHostAddresses(Words, ChipDevice_->getHostRangesAddress());
-    addNoContraction(Words);
-    decorateStorageBuffersCoherent(Words);
-    makeVolatileAccessesCoherent(Words);
-    if (ChipDevice_->hasDeviceClock())
-      useDeviceClock(Words);
     // WORKAROUND(CHIP-SPV/chipStar#1817, no public NVIDIA tracker): the NVIDIA
     // driver gets wrong results from calls to DontInline functions; the hint is
     // optional. Remove when NVIDIA drivers compute them correctly.
@@ -1904,6 +1902,12 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
          I += Words[I] >> 16)
       if ((Words[I] & 0xffff) == 54 /*OpFunction*/ && (Words[I] >> 16) >= 5)
         Words[I + 3] &= ~2u /*DontInline*/;
+    translateHostAddresses(Words, ChipDevice_->getHostRangesAddress());
+    addNoContraction(Words);
+    decorateStorageBuffersCoherent(Words);
+    makeVolatileAccessesCoherent(Words);
+    if (ChipDevice_->hasDeviceClock())
+      useDeviceClock(Words);
     VkShaderModuleCreateInfo Ci{};
     Ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     Ci.codeSize = Words.size() * sizeof(uint32_t);
