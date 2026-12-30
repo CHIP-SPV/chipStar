@@ -211,6 +211,12 @@ class CHIPModuleVulkan : public chipstar::Module {
   /// Per-kernel reflection records, keyed by kernel name.
   std::unordered_map<std::string, VulkanKernelReflection> Reflection_;
 
+public:
+  /// A kernel was launched since the printf buffer was last drained.
+  std::atomic<bool> PrintfPending{false};
+
+private:
+
   std::unordered_map<std::string, VkDescriptorSetLayout> DSLayouts_;
   std::unordered_map<std::string, VkPipelineLayout> PipelineLayouts_;
 

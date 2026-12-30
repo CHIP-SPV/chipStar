@@ -4668,6 +4668,8 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     Kernel->setSliceFloor(Want * BlockThreads);
     Kernel->setSliceThreads(Want * BlockThreads);
   }
+  // After the submit, so that a drain that sees it waits for this launch.
+  Module->PrintfPending = true;
   if (LaunchEvent)
     LaunchEvent->Msg = "KernelLaunch";
   return LaunchEvent;
@@ -4676,11 +4678,14 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
 std::vector<chipstar::DeviceVar *> CHIPDeviceVulkan::getDevicePrintfBuffers() {
   std::vector<chipstar::DeviceVar *> Out;
   // An uninitialized buffer holds whatever its allocation held before.
-  for (auto *Mod : getCompiledModules())
+  for (auto *Mod : getCompiledModules()) {
+    if (!static_cast<CHIPModuleVulkan *>(Mod)->PrintfPending.exchange(false))
+      continue;
     for (auto *V : Mod->getDeviceVariables())
       if (Mod->deviceVariablesInitialized() &&
           V->getName() == "__hipspv_printf_buf" && V->getDevAddr())
         Out.push_back(V);
+  }
   return Out;
 }
 
@@ -4777,14 +4782,15 @@ static void printDevicePrintfRecord(const uint32_t *W, uint32_t NW) {
 }
 
 void CHIPQueueVulkan::drainDevicePrintf() {
-  if (InDrain)
+  // A callback waiting for the queue would wait on itself.
+  if (InDrain || InCallbackThread)
     return;
   auto *Dev = static_cast<CHIPDeviceVulkan *>(ChipDevice_);
-  auto Buffers = Dev->getDevicePrintfBuffers();
-  // A callback waiting for the queue would wait on itself.
-  if (Buffers.empty() || InCallbackThread)
-    return;
+  // Held from here, so that a second drain returns after the first has printed.
   std::lock_guard<std::mutex> PrintfLock(Dev->getPrintfMtx());
+  auto Buffers = Dev->getDevicePrintfBuffers();
+  if (Buffers.empty())
+    return;
   {
     // Kernels of every stream write the same buffers.
     std::lock_guard<std::mutex> SubmitLock(Dev->getSubmitMtx());
