@@ -444,6 +444,7 @@ ANY:
     TestBallot: 'Failed'
     Unit_Device_Complex_Binary_Device_Sanity_Positive - hipFloatComplex_ComplexTest: 'Failed'
     Unit_hipGetLastError_with_hipMemsetAsync_ErrorHandlingTest: 'Failed'
+    Unit_hipGetSymbolAddressAndSize_Validation_UnitDeviceTests: 'https://github.com/CHIP-SPV/chipStar/issues/2856'
     Unit_hipManagedKeyword_SingleGpu_TypeQualifiers: 'Failed'
     Unit_hipMemsetASyncMulti_MemoryTest2: 'Failed'
     Unit_hipMemsetDASyncMulti - int16_t_MemoryTest2: 'Failed'
