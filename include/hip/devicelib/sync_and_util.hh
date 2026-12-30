@@ -178,8 +178,9 @@ using ::memcpy;
 using ::memset;
 }
 
-extern "C++" inline __device__ unsigned __activemask()
-    __attribute__((unavailable("unsupported in chipStar.")));
+extern "C++" inline __device__ unsigned __activemask() {
+  return (unsigned)__ballot(1);
+}
 
 
 extern "C++" {
