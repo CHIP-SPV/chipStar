@@ -66,6 +66,15 @@ set_tests_properties(cucc-cucc-debug-env PROPERTIES
   ENVIRONMENT CHIP_CUCC_VERBOSE=1
   PASS_REGULAR_EXPRESSION "Executing: .*hipcc .*")
 
+# -use_fast_math must relax float '/' (#3145).
+foreach(FM -use_fast_math --use_fast_math)
+  add_compile_test(NAME cucc-fast-math-div${FM} COMPILE_OPTIONS "${FM} some.cu -E -o /dev/null")
+  set_tests_properties(cucc-fast-math-div${FM} PROPERTIES
+    ENVIRONMENT CHIP_CUCC_VERBOSE=1
+    PASS_REGULAR_EXPRESSION "Executing: .*-fno-hip-fp32-correctly-rounded-divide-sqrt"
+    FAIL_REGULAR_EXPRESSION "error:;compilation: '-fno-hip-fp32")
+endforeach()
+
 # The cudaFuncCache values and the cudaFuncSetCacheConfig overload for
 # functions must be available.
 add_compile_test(NAME TestFix2685FuncCacheConfig
