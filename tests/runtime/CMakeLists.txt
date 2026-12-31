@@ -168,6 +168,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestVulkanPointerInMemory.hip TestVulkanManagedPointerInMemory.hip)
   # Native Vulkan only: its lowering of a choice between shared arrays.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedSelect.hip)
+  # Native Vulkan only: OpenCL leaves %s of a null pointer undefined.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPrintfNullString.hip)
   # Native Vulkan only: its module cache.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanModuleCacheAllPipelines.hip)
   # Native Vulkan only: its module reflection.
