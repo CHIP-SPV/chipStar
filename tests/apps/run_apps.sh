@@ -202,7 +202,6 @@ build_opensn() {
   module load frameworks
   export ZE_FLAT_DEVICE_HIERARCHY=COMPOSITE
   export ONEAPI_DEVICE_SELECTOR=level_zero:gpu
-  load_chipstar
 
   local base=$WRK_DIR
   [ -d opensn ] && rm -rf opensn
@@ -225,6 +224,7 @@ build_opensn() {
   # the main build needs this cmake, not the default 3.x
   module use "$OPENSN_CMAKE_MODULE_PATH"
   module load "$OPENSN_CMAKE_MODULE"
+  load_chipstar
 
   source "$base/opensn/dependencies/bin/set_opensn_env.sh"
   mkdir -p build_debug
