@@ -2230,7 +2230,12 @@ public:
       for (auto [ArgNo, Arg] : enumerate(drop_begin(CI->args()))) {
         Value *A = Arg;
         Type *T = A->getType();
-        if (std::optional<StringRef> S = constString(A)) {
+        std::optional<StringRef> S = constString(A);
+        // A null string prints as CUDA prints it.
+        if (isa<ConstantPointerNull>(A) && ArgNo < StrArgs.size() &&
+            StrArgs[ArgNo])
+          S = "(null)";
+        if (S) {
           W.append({B.getInt32(4), B.getInt32(S->size()), B.getInt32(0)});
           appendWords(B, *S, W);
           continue;
@@ -2867,6 +2872,29 @@ class HipVulkanSpeculateSelectLoadsPass
     return P;
   }
 
+  // WORKAROUND(CHIP-SPV/chipStar#2985, no upstream report): the SPIR-V backend
+  // asserts on a null generic access, so do not split one out of a select.
+  // Dereferencing null is undefined in HIP. Remove when CanaryVulkanNullAccess
+  // fires.
+  static bool skipNull(Instruction &I, unsigned Operand) {
+    Value *Old = I.getOperand(Operand), *P = Old;
+    SmallPtrSet<Value *, 4> Seen;
+    while (auto *S = dyn_cast<SelectInst>(P)) {
+      auto Null = [](Value *V) {
+        return isa<ConstantPointerNull>(V) &&
+               V->getType()->getPointerAddressSpace() == SPIRV_GENERIC_AS;
+      };
+      bool TrueIsNull = Null(S->getTrueValue());
+      if (!Seen.insert(S).second || (!TrueIsNull && !Null(S->getFalseValue())))
+        break;
+      P = TrueIsNull ? S->getFalseValue() : S->getTrueValue();
+    }
+    if (P == Old)
+      return false;
+    I.setOperand(Operand, uncast(P));
+    return true;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
@@ -2878,6 +2906,7 @@ public:
     // By index: rewriting a nested choice appends the new loads.
     for (unsigned I = 0; I < Work.size(); ++I) {
       LoadInst *L = Work[I];
+      Changed |= skipNull(*L, 0);
       auto Load = [&](BasicBlock::iterator At, Value *P) {
         auto *C = cast<LoadInst>(L->clone());
         C->setOperand(0, uncast(P));
@@ -2935,9 +2964,11 @@ public:
     }
     SmallVector<StoreInst *, 8> Stores;
     for (Instruction &I : instructions(F))
-      if (auto *St = dyn_cast<StoreInst>(&I))
+      if (auto *St = dyn_cast<StoreInst>(&I)) {
+        Changed |= skipNull(*St, 1);
         if (isa<SelectInst>(St->getPointerOperand()))
           Stores.push_back(St);
+      }
     for (StoreInst *St : Stores) {
       auto *S = cast<SelectInst>(St->getPointerOperand());
       Instruction *Then, *Else;
@@ -4889,16 +4920,21 @@ class HipVulkanRetypeArraysPass
       if (isa<PHINode, SelectInst, ICmpInst>(D))
         for (Value *W : cast<User>(D)->operands())
           if (W->getType()->isPointerTy() && W != Obj &&
-              !isa<PoisonValue, UndefValue>(W) && !Derived.count(W))
+              !isa<PoisonValue, UndefValue, ConstantPointerNull>(W) &&
+              !Derived.count(W))
             return false;
     return true;
   }
+  static constexpr int64_t NullBias = int64_t(1) << 62;
   // The byte offset of P from Obj, emitted next to P's definitions.
   static Value *byteOffset(Value *P, Value *Obj, const DataLayout &DL,
                            DenseMap<Value *, Value *> &Memo) {
     Type *I64 = Type::getInt64Ty(Obj->getContext());
     if (P == Obj || isa<PoisonValue, UndefValue>(P))
       return ConstantInt::get(I64, 0);
+    // Null is far below Obj, out of reach of any offset into it.
+    if (isa<ConstantPointerNull>(P))
+      return ConstantInt::getSigned(I64, -NullBias);
     if (Value *O = Memo.lookup(P))
       return O;
     if (auto *Phi = dyn_cast<PHINode>(P)) {
@@ -5183,6 +5219,10 @@ class HipVulkanRetypeArraysPass
       if (auto *Cmp = dyn_cast<ICmpInst>(D)) {
         Value *L = byteOffset(Cmp->getOperand(0), Obj, DL, Memo);
         Value *R = byteOffset(Cmp->getOperand(1), Obj, DL, Memo);
+        // Biased so that null orders first, unsigned too.
+        IRBuilder<> B(Cmp);
+        L = B.CreateAdd(L, B.getInt64(NullBias));
+        R = B.CreateAdd(R, B.getInt64(NullBias));
         Cmp->replaceAllUsesWith(
             new ICmpInst(Cmp->getIterator(), Cmp->getPredicate(), L, R));
       }
@@ -5480,11 +5520,17 @@ public:
 // branches on the flag.
 class HipVulkanSplitMixedPointersPass
     : public HipRequiredPassInfoMixin<HipVulkanSplitMixedPointersPass> {
-  // The non-generic pointer V casts, or null.
+  // The global or local pointer behind V, or null.
   static Value *classify(Value *V) {
     Value *X = V->stripPointerCasts();
-    return X->getType()->getPointerAddressSpace() == SPIRV_GENERIC_AS ? nullptr
-                                                                      : X;
+    if (X->getType()->getPointerAddressSpace() != SPIRV_GENERIC_AS)
+      return X;
+    // A generic pointer read from memory, not from a local variable, is global.
+    auto *L = dyn_cast<LoadInst>(getUnderlyingObject(X));
+    return L && L->getType()->getPointerAddressSpace() == SPIRV_GENERIC_AS &&
+                   !isa<AllocaInst>(getUnderlyingObject(L->getPointerOperand()))
+               ? X
+               : nullptr;
   }
 
   // The pointer a load, store or atomic accesses, or null.
@@ -5506,6 +5552,13 @@ class HipVulkanSplitMixedPointersPass
     for (Value *X : In)
       if (!is_contained(Spaces, X->getType()))
         Spaces.push_back(X->getType());
+    // Loaded and other global pointers need no split between themselves.
+    if (none_of(Spaces, [](Type *T) {
+          unsigned AS = T->getPointerAddressSpace();
+          return AS != SPIRV_CROSSWORKGROUP_AS && AS != SPIRV_GENERIC_AS;
+        }) &&
+        is_contained(Spaces, PointerType::get(P->getContext(), SPIRV_GENERIC_AS)))
+      return false;
     if (Spaces.size() < 2)
       return false;
     // A phi's other incoming values need stand-ins valid on every edge: an
@@ -5744,8 +5797,12 @@ public:
       char Param;
       if (!demangle(F.getName(), Name, Param))
         continue;
-      // IPO can drop constant arguments while keeping the mangled name.
-      if ((Name == "fma" || Name == "__clc_fma") && F.arg_size() != 3)
+      // A program's own fma can take other types, and IPO can drop constant
+      // arguments while keeping the mangled name.
+      Type *Ret = F.getReturnType();
+      if ((Name == "fma" || Name == "__clc_fma") &&
+          (F.arg_size() != 3 || !Ret->isFPOrFPVectorTy() ||
+           any_of(F.args(), [&](Argument &A) { return A.getType() != Ret; })))
         continue;
       // chipStar's warp ballot, defined through sub-group builtins, and
       // libclc's software fma, whose control flow the backend cannot

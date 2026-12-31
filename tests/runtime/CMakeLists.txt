@@ -117,6 +117,7 @@ set(RUNTIME_TESTS_MANUAL
 
   TestFixVolatileLoadLowering.hip # compiled by TestFixVolatileLoadLoweringSPIRV.bash, not a test
   TestFixKokkosUnorderedMapInsert.hip # reference idiom only, see the comment below
+  TestFix3039ExitNoKernels.cpp    # no embedded kernels, registered below
   TestModuleCacheInvalidation.hip # run several times through a driver script
   TestStreamWaitEventOrdering.cpp # not registered as a test
   TestTemplateKernelModules.hip   # multi-TU, linked from hand-built objects
@@ -144,6 +145,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFloatDivisionRounding.hip)
   # Exhausts the native Vulkan command buffer ring from a stream callback.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2313VulkanCallbackManySubmits.hip)
+  # Native Vulkan only: elsewhere an undefined function fails the whole module.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFixVulkanRejectedKernel.hip)
   # Native Vulkan only: it exercises that queue's waits on submitted work.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2364VulkanCallbackWaits.hip
     TestFix2348VulkanCallbackBlockingCalls.hip)
@@ -165,6 +168,10 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestVulkanPointerInMemory.hip TestVulkanManagedPointerInMemory.hip)
   # Native Vulkan only: its lowering of a choice between shared arrays.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedSelect.hip)
+  # Native Vulkan only: OpenCL leaves %s of a null pointer undefined.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPrintfNullString.hip)
+  # Native Vulkan only: its module cache.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanModuleCacheAllPipelines.hip)
   # Native Vulkan only: its module reflection.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanHostRegisterInStruct.hip)
   # Native Vulkan only: its lowering of a by-value argument's pointer array.
@@ -243,6 +250,20 @@ target_include_directories(TestFix2269BackendDtorDeleteOnce
 add_test(NAME TestFix2269BackendDtorDeleteOnce COMMAND TestFix2269BackendDtorDeleteOnce)
 set_tests_properties(TestFix2269BackendDtorDeleteOnce PROPERTIES
   PASS_REGULAR_EXPRESSION "PASS" FAIL_REGULAR_EXPRESSION "FAIL")
+# Plain C++: with no fat binary only the exit of the process stops the backend.
+add_executable(TestFix3039ExitNoKernels TestFix3039ExitNoKernels.cpp)
+target_link_libraries(TestFix3039ExitNoKernels CHIP)
+target_compile_definitions(TestFix3039ExitNoKernels PRIVATE __HIP_PLATFORM_SPIRV__)
+target_include_directories(TestFix3039ExitNoKernels
+  PRIVATE $<TARGET_PROPERTY:CHIP,INCLUDE_DIRECTORIES>)
+add_test(NAME TestFix3039ExitNoKernels COMMAND TestFix3039ExitNoKernels)
+set_tests_properties(TestFix3039ExitNoKernels PROPERTIES
+  PASS_REGULAR_EXPRESSION "PASS")
+# The kernel output is the check; a filtered-out test has no entry to set.
+if(TEST TestVulkanPrintfNullString)
+  set_tests_properties(TestVulkanPrintfNullString PROPERTIES
+    PASS_REGULAR_EXPRESSION "s=\\(null\\) p=")
+endif()
 # The fold to sitofp i1 that #1891 miscompiles only happens with optimization.
 target_compile_options(TestFix1891SitofpBool PRIVATE -O2)
 # Exports its vkQueueSubmit interposer so libCHIP binds to it.
@@ -479,6 +500,11 @@ set_tests_properties(TestSyncThreadsGlobalMem PROPERTIES TIMEOUT 300)
 set_tests_properties(TestIGCCaching PROPERTIES
   TIMEOUT 60
   ENVIRONMENT "CHIP_MODULE_CACHE_DIR=/tmp/chipstar_test_cache_igc")
+
+if(TEST TestVulkanModuleCacheAllPipelines)
+  set_tests_properties(TestVulkanModuleCacheAllPipelines PROPERTIES ENVIRONMENT
+    "CHIP_MODULE_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vk-module-cache")
+endif()
 
 # Test hipLaunchHostFunc with multi-stream and events (from PR #1071)
 set_tests_properties(TestHipLaunchHostFuncMultiStream PROPERTIES

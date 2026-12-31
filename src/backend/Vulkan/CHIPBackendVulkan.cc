@@ -763,11 +763,14 @@ void CHIPModuleVulkan::createModulePipelineCache(std::string_view Spv) {
   }
   VkPipelineCacheCreateInfo Ci{};
   Ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+  CacheKey_ = Key;
   if (Hit) {
     Ci.initialDataSize = Hit.data().size();
     Ci.pInitialData = Hit.data().data();
     if (vkCreatePipelineCache(Dev, &Ci, nullptr, &PipelineCache_) ==
         VK_SUCCESS) {
+      // The driver may have ignored or compacted the data.
+      vkGetPipelineCacheData(Dev, PipelineCache_, &StoredCacheSize_, nullptr);
       cache::logOutcome("vulkan", Key, cache::Outcome::Hit, "");
       return;
     }
@@ -778,26 +781,25 @@ void CHIPModuleVulkan::createModulePipelineCache(std::string_view Spv) {
   }
   if (vkCreatePipelineCache(Dev, &Ci, nullptr, &PipelineCache_) != VK_SUCCESS)
     PipelineCache_ = VK_NULL_HANDLE;
-  PendingCacheKey_ = Key;
 }
 
-/// Store the pipeline cache once the first pipeline has been compiled.
+/// Store the pipeline cache again whenever a new pipeline has grown it.
 void CHIPModuleVulkan::storeModulePipelineCache() {
-  if (PendingCacheKey_.empty() || PipelineCache_ == VK_NULL_HANDLE)
+  if (CacheKey_.empty() || PipelineCache_ == VK_NULL_HANDLE)
     return;
   VkDevice Dev = ChipDevice_->getLogicalDevice();
   size_t Size = 0;
   std::vector<uint8_t> Data;
   if (vkGetPipelineCacheData(Dev, PipelineCache_, &Size, nullptr) ==
           VK_SUCCESS &&
-      Size > 0) {
+      Size > StoredCacheSize_) {
     Data.resize(Size);
     if (vkGetPipelineCacheData(Dev, PipelineCache_, &Size, Data.data()) ==
-        VK_SUCCESS)
-      chipstar::cache::store(ChipEnvVars.getModuleCacheDir().value(), "vulkan",
-                             PendingCacheKey_, Data.data(), Size);
+            VK_SUCCESS &&
+        chipstar::cache::store(ChipEnvVars.getModuleCacheDir().value(),
+                               "vulkan", CacheKey_, Data.data(), Size))
+      StoredCacheSize_ = Size;
   }
-  PendingCacheKey_.clear();
 }
 
 // Gives each ChipVulkanDynSharedName variable its own array type whose length
@@ -1836,9 +1838,17 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
                           hipErrorInvalidImage);
 
   createModulePipelineCache(SrcBin);
-  if (!getInfo().BuildError.empty())
-    CHIPERR_LOG_AND_THROW("Device compiler errors:\n" + getInfo().BuildError,
-                          hipErrorSharedObjectInitFailed);
+  // Rejected kernels are absent from FuncInfoMap, so only their own launches
+  // fail, unless none but chipStar's own (__chip_*) kernels are left.
+  if (!getInfo().BuildError.empty()) {
+    const auto &Kernels = getInfo().FuncInfoMap;
+    if (std::all_of(Kernels.begin(), Kernels.end(), [](const auto &Kv) {
+          return Kv.first.rfind("__chip_", 0) == 0;
+        }))
+      CHIPERR_LOG_AND_THROW("Device compiler errors:\n" + getInfo().BuildError,
+                            hipErrorSharedObjectInitFailed);
+    logError("Device compiler errors:\n{}", getInfo().BuildError);
+  }
 
   // A function without a body is a device symbol nobody defined; the SPIR-V
   // preprocessing already logged its name.
@@ -4658,6 +4668,8 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     Kernel->setSliceFloor(Want * BlockThreads);
     Kernel->setSliceThreads(Want * BlockThreads);
   }
+  // After the submit, so that a drain that sees it waits for this launch.
+  Module->PrintfPending = true;
   if (LaunchEvent)
     LaunchEvent->Msg = "KernelLaunch";
   return LaunchEvent;
@@ -4666,11 +4678,14 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
 std::vector<chipstar::DeviceVar *> CHIPDeviceVulkan::getDevicePrintfBuffers() {
   std::vector<chipstar::DeviceVar *> Out;
   // An uninitialized buffer holds whatever its allocation held before.
-  for (auto *Mod : getCompiledModules())
+  for (auto *Mod : getCompiledModules()) {
+    if (!static_cast<CHIPModuleVulkan *>(Mod)->PrintfPending.exchange(false))
+      continue;
     for (auto *V : Mod->getDeviceVariables())
       if (Mod->deviceVariablesInitialized() &&
           V->getName() == "__hipspv_printf_buf" && V->getDevAddr())
         Out.push_back(V);
+  }
   return Out;
 }
 
@@ -4767,13 +4782,26 @@ static void printDevicePrintfRecord(const uint32_t *W, uint32_t NW) {
 }
 
 void CHIPQueueVulkan::drainDevicePrintf() {
-  if (InDrain)
+  // A callback waiting for the queue would wait on itself.
+  if (InDrain || InCallbackThread)
     return;
   auto *Dev = static_cast<CHIPDeviceVulkan *>(ChipDevice_);
+  // Held from here, so that a second drain returns after the first has printed.
+  std::lock_guard<std::mutex> PrintfLock(Dev->getPrintfMtx());
   auto Buffers = Dev->getDevicePrintfBuffers();
-  // A callback waiting for the queue would wait on itself.
-  if (Buffers.empty() || InCallbackThread)
+  if (Buffers.empty())
     return;
+  struct Reset {
+    CHIPDeviceVulkan *Dev;
+    bool Done = false;
+    ~Reset() {
+      InDrain = false;
+      // A failed drain leaves records in the buffers for the next one.
+      if (!Done)
+        for (auto *Mod : Dev->getCompiledModules())
+          static_cast<CHIPModuleVulkan *>(Mod)->PrintfPending = true;
+    }
+  } ResetDrain{Dev};
   {
     // Kernels of every stream write the same buffers.
     std::lock_guard<std::mutex> SubmitLock(Dev->getSubmitMtx());
@@ -4782,9 +4810,6 @@ void CHIPQueueVulkan::drainDevicePrintf() {
             hipErrorTbd);
   }
   InDrain = true;
-  struct Reset {
-    ~Reset() { InDrain = false; }
-  } ResetDrain;
   bool Abort = false;
   for (auto *V : Buffers) {
     uint32_t Hdr[2] = {0, 0};
@@ -4816,6 +4841,7 @@ void CHIPQueueVulkan::drainDevicePrintf() {
       I += NW;
     }
   }
+  ResetDrain.Done = true;
   fflush(stdout);
   fflush(stderr);
   if (Abort && !getenv("CHIP_HOST_IGNORES_DEVICE_ABORT"))
@@ -5363,6 +5389,11 @@ void CHIPBackendVulkan::initializeImpl() {
   addContext(Ctx);
 
   int Accepted = 0;
+#ifdef __APPLE__
+  bool StopAtExit = true;
+#else
+  bool StopAtExit = false;
+#endif
   for (uint32_t i = 0; i < PhysCount; ++i) {
     VkPhysicalDeviceProperties Props{};
     vkGetPhysicalDeviceProperties(Phys[i], &Props);
@@ -5423,6 +5454,7 @@ void CHIPBackendVulkan::initializeImpl() {
     // Only the suitable device CHIP_DEVICE names is used, as HIP device 0.
     if (Accepted++ != ChipEnvVars.getDeviceIdx())
       continue;
+    StopAtExit |= Props.vendorID == 0x10de;
     CHIPDeviceVulkan *Dev = CHIPDeviceVulkan::create(Ctx, Phys[i], 0);
     (void)Dev; // create() registers it with the context.
     break;
@@ -5441,6 +5473,12 @@ void CHIPBackendVulkan::initializeImpl() {
                           hipErrorInitializationError);
 
   EventMonitor_ = ::Backend->createEventMonitor_();
+
+  // WORKAROUND(CHIP-SPV/chipStar#3039, no public NVIDIA tracker): the library
+  // destructor that stops the backend without embedded kernels runs too late:
+  // after NVIDIA's exit handler unloads the driver, and on macOS after globals.
+  if (StopAtExit && CHIPNumRegisteredFatBinaries == 0)
+    std::atexit(CHIPUninitialize);
 }
 
 void CHIPBackendVulkan::initializeFromNative(const uintptr_t * /*NH*/,

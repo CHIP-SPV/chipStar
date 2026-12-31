@@ -204,11 +204,18 @@ class CHIPModuleVulkan : public chipstar::Module {
 
   /// This module's pipelines; its data is the module-cache artifact.
   VkPipelineCache PipelineCache_ = VK_NULL_HANDLE;
-  /// Module-cache key still to be stored (set on a miss, cleared on store).
-  std::string PendingCacheKey_;
+  /// Module-cache key, and the size of the cache data stored under it.
+  std::string CacheKey_;
+  size_t StoredCacheSize_ = 0;
 
   /// Per-kernel reflection records, keyed by kernel name.
   std::unordered_map<std::string, VulkanKernelReflection> Reflection_;
+
+public:
+  /// A kernel was launched since the printf buffer was last drained.
+  std::atomic<bool> PrintfPending{false};
+
+private:
 
   std::unordered_map<std::string, VkDescriptorSetLayout> DSLayouts_;
   std::unordered_map<std::string, VkPipelineLayout> PipelineLayouts_;
@@ -430,6 +437,8 @@ class CHIPDeviceVulkan : public chipstar::Device {
 
   /// Serializes use of ComputeQueue_, which must be externally synchronized.
   mutable std::mutex SubmitMtx_;
+  // The printf buffers belong to the device: one drain at a time.
+  std::mutex PrintfMtx_;
 
   bool HasShaderInt8_ = false;
   bool HasShaderInt64_ = false;
@@ -500,6 +509,7 @@ public:
   void addHostRange(const void *Host, size_t Size, VkBuffer Buffer);
   void removeHostRange(const void *Host);
   std::mutex &getSubmitMtx() const { return SubmitMtx_; }
+  std::mutex &getPrintfMtx() { return PrintfMtx_; }
   VkPipelineCache getPipelineCache() const { return PipelineCache_; }
   VkQueryPool getTimestampQueryPool() const { return TimestampQueryPool_; }
 

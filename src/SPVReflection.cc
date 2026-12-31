@@ -26,6 +26,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -79,6 +80,7 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
     std::vector<InstWord> Interface;
   };
   std::vector<EntryPoint> EntryPoints;
+  std::set<std::string> Rejected;
   bool Logical = false;
   bool Physical = false;
   bool ArgFields = false;
@@ -101,6 +103,11 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
         EP.Name = decodeString(W, 3, WC, &End);
         if (EP.Name.rfind("__hipspv_error: ", 0) == 0) {
           Output.BuildError += EP.Name.substr(strlen("__hipspv_error: ")) + "\n";
+          constexpr char In[] = "in function ";
+          if (size_t B = EP.Name.find(In); B != std::string::npos) {
+            B += strlen(In);
+            Rejected.insert(EP.Name.substr(B, EP.Name.find(": ", B) - B));
+          }
           // As for the unresolved imports of an OpenCL module.
           constexpr char Undef[] = "call to undefined function ";
           if (size_t P = EP.Name.find(Undef); P != std::string::npos)
@@ -163,6 +170,13 @@ bool tryAnalyzeVulkanReflection(const InstWord *Stream, size_t NumWords,
   }
   if (!Logical || EntryPoints.empty())
     return false;
+
+  // A rejected kernel keeps an empty entry point, which must not be launched.
+  EntryPoints.erase(std::remove_if(EntryPoints.begin(), EntryPoints.end(),
+                                   [&](const EntryPoint &EP) {
+                                     return Rejected.count(EP.Name);
+                                   }),
+                    EntryPoints.end());
 
   // Byte size of a push constant member: a struct or array passed by value
   // ends at its last member, which is all the kernel reads.
