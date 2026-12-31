@@ -6467,6 +6467,47 @@ public:
   }
 };
 
+// Fuses a*b+c where contraction is allowed, which Vulkan drivers do not do.
+class HipVulkanFuseMulAddPass
+    : public HipRequiredPassInfoMixin<HipVulkanFuseMulAddPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    // Erased last: in unreachable code a multiply can follow its use.
+    SmallVector<Instruction *, 8> Dead;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      bool Sub = I.getOpcode() == Instruction::FSub;
+      if ((!Sub && I.getOpcode() != Instruction::FAdd) || !I.hasAllowContract())
+        continue;
+      auto Mul = [](Value *V) -> BinaryOperator * {
+        auto *M = dyn_cast<BinaryOperator>(V);
+        bool Fusable = M && M->getOpcode() == Instruction::FMul &&
+                       M->hasAllowContract() && M->hasOneUse();
+        return Fusable ? M : nullptr;
+      };
+      unsigned Side = Mul(I.getOperand(0)) ? 0 : 1;
+      BinaryOperator *M = Mul(I.getOperand(Side));
+      if (!M)
+        continue;
+      IRBuilder<> B(&I);
+      B.setFastMathFlags(I.getFastMathFlags() & M->getFastMathFlags());
+      Value *X = M->getOperand(0), *Y = M->getOperand(1),
+            *Z = I.getOperand(1 - Side);
+      if (Sub && Side == 0) // a*b - c
+        Z = B.CreateFNeg(Z);
+      else if (Sub) // c - a*b
+        X = B.CreateFNeg(X);
+      Value *Fma = B.CreateIntrinsic(Intrinsic::fma, {I.getType()}, {X, Y, Z});
+      Fma->takeName(&I);
+      I.replaceAllUsesWith(Fma);
+      I.eraseFromParent();
+      Dead.push_back(M);
+    }
+    for (Instruction *M : Dead)
+      M->eraseFromParent();
+    return !Dead.empty() ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
 #ifndef CHIP_KEEP_KERNEL_DEBUG_INFO
   MPM.addPass(HipStripDebugInfoPass());
@@ -6549,6 +6590,7 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   // for double).
   MPM.addPass(createModuleToFunctionPassAdaptor(HipLowerFPAtomicMinMaxPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanPreciseDivPass()));
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFuseMulAddPass()));
   // A Volatile memory operand does not make another invocation's store visible
   // under the GLSL450 memory model, so volatile becomes a relaxed atomic.
   MPM.addPass(createModuleToFunctionPassAdaptor(HipLowerVolatileAccessesPass()));
