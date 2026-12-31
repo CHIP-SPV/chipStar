@@ -943,11 +943,58 @@ specializeDynamicShared(std::vector<uint32_t> &W,
   return MaxElem;
 }
 
+// The interface variables of the entry points that synchronize nothing, i.e.
+// reach no barrier, atomic or volatile access, and no other entry point uses.
+static std::set<uint32_t>
+findUnsynchronizedVariables(const std::vector<uint32_t> &W) {
+  std::set<uint32_t> Syncing, Relaxed, Kept;
+  std::map<uint32_t, std::set<uint32_t>> Callees;
+  std::map<uint32_t, std::set<uint32_t>> Interface; // by entry function
+  uint32_t Fn = 0;
+  for (size_t I = 5; I < W.size() && (W[I] >> 16); I += W[I] >> 16) {
+    uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
+    if (Op == 15) { // OpEntryPoint: the ids follow the name.
+      const char *Name = reinterpret_cast<const char *>(&W[I + 3]);
+      for (size_t J = I + 4 + std::strlen(Name) / 4; J < I + N; J++)
+        Interface[W[I + 2]].insert(W[J]);
+    } else if (Op == 54) { // OpFunction
+      Fn = W[I + 2];
+    } else if (Op == 63 || Op == 64) { // OpCopyMemory[Sized]
+      // An odd operand may be a Volatile mask; a false alarm only costs speed.
+      for (size_t J = I + (Op == 63 ? 3 : 4); J < I + N; J++)
+        if (W[J] & 1)
+          Syncing.insert(Fn);
+    } else if (Op == 57) { // OpFunctionCall
+      Callees[Fn].insert(W[I + 3]);
+    } else if (Op == 224 || Op == 225 ||             // barriers
+               (Op >= 227 && Op <= 242) ||           // atomics
+               Op == 318 || Op == 319 ||             // atomic flags
+               Op == 5614 || Op == 5615 || Op == 6035 || // float atomics
+               (Op == 61 && N > 4 && (W[I + 4] & 1)) ||  // volatile OpLoad
+               (Op == 62 && N > 3 && (W[I + 3] & 1))) {  // volatile OpStore
+      Syncing.insert(Fn);
+    }
+  }
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (auto &[Caller, Called] : Callees)
+      for (uint32_t C : Called)
+        if (Syncing.count(C))
+          Changed |= Syncing.insert(Caller).second;
+  }
+  for (auto &[Entry, Ids] : Interface)
+    (Syncing.count(Entry) ? Kept : Relaxed).insert(Ids.begin(), Ids.end());
+  for (uint32_t Id : Kept)
+    Relaxed.erase(Id);
+  return Relaxed;
+}
+
 // Without the Vulkan memory model only Coherent accesses are made available
 // and visible to other invocations, which __syncthreads needs for global memory.
 static void decorateStorageBuffersCoherent(std::vector<uint32_t> &W) {
   std::vector<uint32_t> Deco;
   std::set<uint32_t> Private; // Private arrays' buffer; no one else sees it.
+  std::set<uint32_t> Relaxed = findUnsynchronizedVariables(W);
   size_t After = 0;
   for (size_t I = 5; I < W.size();) {
     uint32_t Op = W[I] & 0xffff, N = W[I] >> 16;
@@ -958,7 +1005,8 @@ static void decorateStorageBuffersCoherent(std::vector<uint32_t> &W) {
       Private.insert(W[I + 1]);
     if (Op == 71 || Op == 72 || Op == 332) // OpDecorate, OpMemberDecorate, OpDecorateString
       After = I + N;
-    if (Op == 59 && W[I + 3] == 12 && !Private.count(W[I + 2])) // OpVariable StorageBuffer
+    if (Op == 59 && W[I + 3] == 12 && !Private.count(W[I + 2]) &&
+        !Relaxed.count(W[I + 2])) // OpVariable StorageBuffer
       Deco.insert(Deco.end(), {(3u << 16) | 71, W[I + 2], 23}); // Coherent
     I += N;
   }
