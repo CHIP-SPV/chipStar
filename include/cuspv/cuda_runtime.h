@@ -192,7 +192,7 @@
 // device attributes
 #define cudaDevAttrCudaCompatibleBegin hipDeviceAttributeCudaCompatibleBegin
 #define cudaDevAttrEccEnabled hipDeviceAttributeEccEnabled
-#define cudaDevAttrAccessPolicyMaxWindowSize                                   \
+#define cudaDevAttrMaxAccessPolicyWindowSize                                   \
   hipDeviceAttributeAccessPolicyMaxWindowSize
 #define cudaDevAttrAsyncEngineCount hipDeviceAttributeAsyncEngineCount
 #define cudaDevAttrCanMapHostMemory hipDeviceAttributeCanMapHostMemory
@@ -225,7 +225,7 @@
 #define cudaDevAttrComputeCapabilityMajor                                      \
   hipDeviceAttributeComputeCapabilityMajor
 #define cudaDevAttrManagedMemory hipDeviceAttributeManagedMemory
-#define cudaDevAttrMaxBlocksPerMultiProcessor                                  \
+#define cudaDevAttrMaxBlocksPerMultiprocessor                                  \
   hipDeviceAttributeMaxBlocksPerMultiProcessor
 #define cudaDevAttrMaxBlockDimX hipDeviceAttributeMaxBlockDimX
 #define cudaDevAttrMaxBlockDimY hipDeviceAttributeMaxBlockDimY
@@ -233,37 +233,43 @@
 #define cudaDevAttrMaxGridDimX hipDeviceAttributeMaxGridDimX
 #define cudaDevAttrMaxGridDimY hipDeviceAttributeMaxGridDimY
 #define cudaDevAttrMaxGridDimZ hipDeviceAttributeMaxGridDimZ
-#define cudaDevAttrMaxSurface1D hipDeviceAttributeMaxSurface1D
-#define cudaDevAttrMaxSurface1DLayered hipDeviceAttributeMaxSurface1DLayered
-#define cudaDevAttrMaxSurface2D hipDeviceAttributeMaxSurface2D
-#define cudaDevAttrMaxSurface2DLayered hipDeviceAttributeMaxSurface2DLayered
-#define cudaDevAttrMaxSurface3D hipDeviceAttributeMaxSurface3D
-#define cudaDevAttrMaxSurfaceCubemap hipDeviceAttributeMaxSurfaceCubemap
-#define cudaDevAttrMaxSurfaceCubemapLayered                                    \
+#define cudaDevAttrMaxSurface1DWidth hipDeviceAttributeMaxSurface1D
+#define cudaDevAttrMaxSurface1DLayeredWidth                                    \
+  hipDeviceAttributeMaxSurface1DLayered
+#define cudaDevAttrMaxSurface2DWidth hipDeviceAttributeMaxSurface2D
+#define cudaDevAttrMaxSurface2DLayeredWidth                                    \
+  hipDeviceAttributeMaxSurface2DLayered
+#define cudaDevAttrMaxSurface3DWidth hipDeviceAttributeMaxSurface3D
+#define cudaDevAttrMaxSurfaceCubemapWidth hipDeviceAttributeMaxSurfaceCubemap
+#define cudaDevAttrMaxSurfaceCubemapLayeredWidth                               \
   hipDeviceAttributeMaxSurfaceCubemapLayered
 #define cudaDevAttrMaxTexture1DWidth hipDeviceAttributeMaxTexture1DWidth
-#define cudaDevAttrMaxTexture1DLayered hipDeviceAttributeMaxTexture1DLayered
-#define cudaDevAttrMaxTexture1DLinear hipDeviceAttributeMaxTexture1DLinear
-#define cudaDevAttrMaxTexture1DMipmap hipDeviceAttributeMaxTexture1DMipmap
+#define cudaDevAttrMaxTexture1DLayeredWidth                                    \
+  hipDeviceAttributeMaxTexture1DLayered
+#define cudaDevAttrMaxTexture1DLinearWidth hipDeviceAttributeMaxTexture1DLinear
+#define cudaDevAttrMaxTexture1DMipmappedWidth                                  \
+  hipDeviceAttributeMaxTexture1DMipmap
 #define cudaDevAttrMaxTexture2DWidth hipDeviceAttributeMaxTexture2DWidth
 #define cudaDevAttrMaxTexture2DHeight hipDeviceAttributeMaxTexture2DHeight
-#define cudaDevAttrMaxTexture2DGather hipDeviceAttributeMaxTexture2DGather
-#define cudaDevAttrMaxTexture2DLayered hipDeviceAttributeMaxTexture2DLayered
-#define cudaDevAttrMaxTexture2DLinear hipDeviceAttributeMaxTexture2DLinear
-#define cudaDevAttrMaxTexture2DMipmap hipDeviceAttributeMaxTexture2DMipmap
+#define cudaDevAttrMaxTexture2DGatherWidth hipDeviceAttributeMaxTexture2DGather
+#define cudaDevAttrMaxTexture2DLayeredWidth                                    \
+  hipDeviceAttributeMaxTexture2DLayered
+#define cudaDevAttrMaxTexture2DLinearWidth hipDeviceAttributeMaxTexture2DLinear
+#define cudaDevAttrMaxTexture2DMipmappedWidth                                  \
+  hipDeviceAttributeMaxTexture2DMipmap
 #define cudaDevAttrMaxTexture3DWidth hipDeviceAttributeMaxTexture3DWidth
 #define cudaDevAttrMaxTexture3DHeight hipDeviceAttributeMaxTexture3DHeight
 #define cudaDevAttrMaxTexture3DDepth hipDeviceAttributeMaxTexture3DDepth
-#define cudaDevAttrMaxTexture3DAlt hipDeviceAttributeMaxTexture3DAlt
-#define cudaDevAttrMaxTextureCubemap hipDeviceAttributeMaxTextureCubemap
-#define cudaDevAttrMaxTextureCubemapLayered                                    \
+#define cudaDevAttrMaxTexture3DWidthAlt hipDeviceAttributeMaxTexture3DAlt
+#define cudaDevAttrMaxTextureCubemapWidth hipDeviceAttributeMaxTextureCubemap
+#define cudaDevAttrMaxTextureCubemapLayeredWidth                               \
   hipDeviceAttributeMaxTextureCubemapLayered
 #define cudaDevAttrMaxThreadsDim hipDeviceAttributeMaxThreadsDim
 #define cudaDevAttrMaxThreadsPerBlock hipDeviceAttributeMaxThreadsPerBlock
 #define cudaDevAttrMaxThreadsPerMultiProcessor                                 \
   hipDeviceAttributeMaxThreadsPerMultiProcessor
 #define cudaDevAttrMaxPitch hipDeviceAttributeMaxPitch
-#define cudaDevAttrMemoryBusWidth hipDeviceAttributeMemoryBusWidth
+#define cudaDevAttrGlobalMemoryBusWidth hipDeviceAttributeMemoryBusWidth
 #define cudaDevAttrMemoryClockRate hipDeviceAttributeMemoryClockRate
 #define cudaDevAttrComputeCapabilityMinor                                      \
   hipDeviceAttributeComputeCapabilityMinor
@@ -275,13 +281,13 @@
   hipDeviceAttributePageableMemoryAccessUsesHostPageTables
 #define cudaDevAttrPciBusId hipDeviceAttributePciBusId
 #define cudaDevAttrPciDeviceId hipDeviceAttributePciDeviceId
-#define cudaDevAttrPciDomainID hipDeviceAttributePciDomainID
-#define cudaDevAttrPersistingL2CacheMaxSize                                    \
+#define cudaDevAttrPciDomainId hipDeviceAttributePciDomainId
+#define cudaDevAttrMaxPersistingL2CacheSize                                    \
   hipDeviceAttributePersistingL2CacheMaxSize
 #define cudaDevAttrMaxRegistersPerBlock hipDeviceAttributeMaxRegistersPerBlock
 #define cudaDevAttrMaxRegistersPerMultiprocessor                               \
   hipDeviceAttributeMaxRegistersPerMultiprocessor
-#define cudaDevAttrReservedSharedMemPerBlock                                   \
+#define cudaDevAttrReservedSharedMemoryPerBlock                                \
   hipDeviceAttributeReservedSharedMemPerBlock
 #define cudaDevAttrMaxSharedMemoryPerBlock                                     \
   hipDeviceAttributeMaxSharedMemoryPerBlock
@@ -331,6 +337,10 @@
   hipDeviceAttributePhysicalMultiProcessorCount
 #define cudaDevAttrAmdSpecificEnd hipDeviceAttributeAmdSpecificEnd
 #define cudaDevAttrVendorSpecificBegin hipDeviceAttributeVendorSpecificBegin
+#define cudaDevAttrHostRegisterSupported hipDeviceAttributeHostRegisterSupported
+#define cudaDevAttrMemoryPoolsSupported hipDeviceAttributeMemoryPoolsSupported
+#define cudaDevAttrMemoryPoolSupportedHandleTypes                              \
+  hipDeviceAttributeMemoryPoolSupportedHandleTypes
 #define cudaMemAdviseSetReadMostly hipMemAdviseSetReadMostly
 #define cudaDeviceGetDefaultMemPool hipDeviceGetDefaultMemPool
 #define cudaMemPoolAttrReleaseThreshold hipMemPoolAttrReleaseThreshold
