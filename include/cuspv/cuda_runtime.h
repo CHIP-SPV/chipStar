@@ -892,6 +892,11 @@ static inline cudaError_t cudaHostGetDevicePointer(void **DevPtr, void *HostPtr,
                                                    unsigned int Flags) {
   return hipHostGetDevicePointer(DevPtr, HostPtr, Flags);
 }
+template <typename T>
+static inline cudaError_t cudaHostGetDevicePointer(T **DevPtr, void *HostPtr,
+                                                   unsigned int Flags) {
+  return hipHostGetDevicePointer((void **)DevPtr, HostPtr, Flags);
+}
 static inline cudaError_t cudaHostGetFlags(unsigned int *FlagsPtr,
                                            void *HostPtr) {
   return hipHostGetFlags(FlagsPtr, HostPtr);
@@ -933,6 +938,34 @@ static inline cudaError_t cudaMallocAsync(void **Ptr, size_t Size,
                                           cudaStream_t Stream __dparm(0)) {
   #warning "cudaMallocAsync is mapped to hipMalloc"
   return hipMallocAsync(Ptr, Size, Stream);
+}
+template <typename T>
+static inline cudaError_t cudaMallocAsync(T **Ptr, size_t Size,
+                                          cudaStream_t Stream) {
+  return cudaMallocAsync((void **)Ptr, Size, Stream);
+}
+// The pool is ignored: chipStar allocates as for the pool-less form.
+static inline cudaError_t cudaMallocFromPoolAsync(void **Ptr, size_t Size,
+                                                  cudaMemPool_t Pool,
+                                                  cudaStream_t Stream) {
+  return hipMallocFromPoolAsync(Ptr, Size, Pool, Stream);
+}
+template <typename T>
+static inline cudaError_t cudaMallocFromPoolAsync(T **Ptr, size_t Size,
+                                                  cudaMemPool_t Pool,
+                                                  cudaStream_t Stream) {
+  return hipMallocFromPoolAsync((void **)Ptr, Size, Pool, Stream);
+}
+static inline cudaError_t cudaMallocAsync(void **Ptr, size_t Size,
+                                          cudaMemPool_t Pool,
+                                          cudaStream_t Stream) {
+  return hipMallocFromPoolAsync(Ptr, Size, Pool, Stream);
+}
+template <typename T>
+static inline cudaError_t cudaMallocAsync(T **Ptr, size_t Size,
+                                          cudaMemPool_t Pool,
+                                          cudaStream_t Stream) {
+  return hipMallocFromPoolAsync((void **)Ptr, Size, Pool, Stream);
 }
 
 static inline cudaError_t cudaMemGetInfo(size_t *Free, size_t *Total) {
