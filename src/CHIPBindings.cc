@@ -465,11 +465,18 @@ hipError_t hipGraphNodeSetEnabled(hipGraphExec_t hGraphExec,
   CHIP_CATCH
 }
 
+// Executable graphs not yet destroyed; guarded by ApiMtx.
+static std::set<hipGraphExec_t> LiveGraphExecs;
+
 hipError_t hipGraphUpload(hipGraphExec_t graphExec, hipStream_t stream) {
   CHIP_TRY
   LOCK(ApiMtx);
   CHIPInitialize();
-  UNIMPLEMENTED(hipErrorNotSupported);
+  if (!LiveGraphExecs.count(graphExec))
+    RETURN(hipErrorInvalidValue);
+  // Upload only pre-stages a launch, and there is nothing to pre-stage.
+  Backend->findQueue(static_cast<chipstar::Queue *>(stream));
+  RETURN(hipSuccess);
   CHIP_CATCH
 }
 
@@ -1796,6 +1803,7 @@ hipError_t hipGraphInstantiate(hipGraphExec_t *pGraphExec, hipGraph_t graph,
     delete GraphExec;
     throw;
   }
+  LiveGraphExecs.insert(GraphExec);
   *pGraphExec = GraphExec;
 
   RETURN(hipSuccess);
@@ -1843,6 +1851,7 @@ hipError_t hipGraphExecDestroy(hipGraphExec_t graphExec) {
   if (!graphExec)
     RETURN(hipErrorInvalidValue);
   EXEC(graphExec)->releaseUserObjects();
+  LiveGraphExecs.erase(graphExec);
   delete graphExec;
   RETURN(hipSuccess);
   CHIP_CATCH
