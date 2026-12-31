@@ -737,6 +737,11 @@ CHIPModuleVulkan::~CHIPModuleVulkan() {
     vkDestroyShaderModule(Dev, ShaderModule_, nullptr);
 }
 
+static size_t hashBytes(const void *Data, size_t Size) {
+  return std::hash<std::string_view>{}(
+      {static_cast<const char *>(Data), Size});
+}
+
 /// The module-cache artifact is this module's VkPipelineCache data, keyed by
 /// the SPIR-V, the device and driver, the loaded libraries and the compiler
 /// environment.
@@ -765,6 +770,7 @@ void CHIPModuleVulkan::createModulePipelineCache(std::string_view Spv) {
   Ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
   CacheKey_ = Key;
   if (Hit) {
+    StoredCacheHash_ = hashBytes(Hit.data().data(), Hit.data().size());
     Ci.initialDataSize = Hit.data().size();
     Ci.pInitialData = Hit.data().data();
     if (vkCreatePipelineCache(Dev, &Ci, nullptr, &PipelineCache_) ==
@@ -794,11 +800,17 @@ void CHIPModuleVulkan::storeModulePipelineCache() {
           VK_SUCCESS &&
       Size > StoredCacheSize_) {
     Data.resize(Size);
-    if (vkGetPipelineCacheData(Dev, PipelineCache_, &Size, Data.data()) ==
-            VK_SUCCESS &&
+    if (vkGetPipelineCacheData(Dev, PipelineCache_, &Size, Data.data()) !=
+        VK_SUCCESS)
+      return;
+    // The size can grow back to what is already on disk (RADV).
+    size_t Hash = hashBytes(Data.data(), Size);
+    if (Hash == StoredCacheHash_ ||
         chipstar::cache::store(ChipEnvVars.getModuleCacheDir().value(),
-                               "vulkan", CacheKey_, Data.data(), Size))
+                               "vulkan", CacheKey_, Data.data(), Size)) {
       StoredCacheSize_ = Size;
+      StoredCacheHash_ = Hash;
+    }
   }
 }
 
