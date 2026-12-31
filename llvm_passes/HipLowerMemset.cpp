@@ -29,6 +29,8 @@
 #include "HipLowerMemset.h"
 
 #include <llvm/ADT/SmallPtrSet.h>
+#include <llvm/Analysis/ValueTracking.h>
+#include <llvm/Support/KnownBits.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/IRBuilder.h>
@@ -64,6 +66,37 @@ static bool zeroWholeVariable(MemSetInst *MemSet) {
   return true;
 }
 
+// Byte stores would make an array of words a byte array (see
+// HipVulkanRetypeArraysPass), so set aligned memory four bytes at a time.
+static bool storeWords(MemSetInst *MemSet) {
+  Value *Len = MemSet->getLength();
+  const DataLayout &DL = MemSet->getModule()->getDataLayout();
+  if (MemSet->isVolatile() || MemSet->getDestAlign().valueOrOne() < 4 ||
+      computeKnownBits(Len, DL).countMinTrailingZeros() < 2)
+    return false;
+  IRBuilder<> B(MemSet);
+  Value *Word = B.CreateMul(B.CreateZExt(MemSet->getValue(), B.getInt32Ty()),
+                            B.getInt32(0x01010101));
+  Value *Words = B.CreateLShr(B.CreateZExtOrTrunc(Len, B.getInt64Ty()), 2);
+  Value *Any = B.CreateICmpNE(Words, B.getInt64(0));
+  BasicBlock *Pre = MemSet->getParent();
+  BasicBlock *Exit = Pre->splitBasicBlock(MemSet->getIterator());
+  BasicBlock *Loop = BasicBlock::Create(B.getContext(), "memset.words",
+                                        Pre->getParent(), Exit);
+  Pre->getTerminator()->eraseFromParent();
+  B.SetInsertPoint(Pre);
+  B.CreateCondBr(Any, Loop, Exit);
+  B.SetInsertPoint(Loop);
+  PHINode *I = B.CreatePHI(B.getInt64Ty(), 2);
+  I->addIncoming(B.getInt64(0), Pre);
+  B.CreateAlignedStore(
+      Word, B.CreateInBoundsGEP(B.getInt32Ty(), MemSet->getDest(), I), Align(4));
+  Value *Next = B.CreateAdd(I, B.getInt64(1));
+  I->addIncoming(Next, Loop);
+  B.CreateCondBr(B.CreateICmpULT(Next, Words), Loop, Exit);
+  return true;
+}
+
 static bool lowerMemsets(Function &F) {
   SmallPtrSet<MemSetInst *, 8> WorkList;
   // Vulkan's logical pointers cannot take a memset; expand them all.
@@ -83,7 +116,7 @@ static bool lowerMemsets(Function &F) {
 
   for (auto *MemSet : WorkList) {
     // Logical SPIR-V cannot store bytes into a typed global; zero it whole.
-    if (Vulkan && zeroWholeVariable(MemSet)) {
+    if (Vulkan && (zeroWholeVariable(MemSet) || storeWords(MemSet))) {
       MemSet->eraseFromParent();
       continue;
     }
