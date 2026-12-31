@@ -80,7 +80,6 @@ ANY:
     'Unit_hipMemcpyParam2DAsync_Positive_Synchronization_Behavior_MemoryTest1': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemcpyParam2D_Positive_Synchronization_Behavior_MemoryTest1': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemcpy_Positive_Synchronization_Behavior_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
-    'Unit_hipMemGetAddressRange_Negative_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemPoolGetAccess_Negative_Parameters_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemPoolGetAttribute_Negative_Parameters_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
     'Unit_hipMemPoolSetAccess_Negative_Parameters_MemoryTest2': 'memory test fails on chipStar (Aurora L0+OCL); narrowed from over-broad _MemoryTest exclusion'
