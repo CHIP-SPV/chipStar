@@ -179,6 +179,7 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPrintfNullString.hip)
   # Native Vulkan only: its module cache.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanModuleCacheAllPipelines.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix3161VulkanCacheRewrite.hip)
   # Native Vulkan only: its module reflection.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanHostRegisterInStruct.hip)
   # Native Vulkan only: its lowering of a by-value argument's pointer array.
@@ -507,6 +508,14 @@ set_tests_properties(TestSyncThreadsGlobalMem PROPERTIES TIMEOUT 300)
 set_tests_properties(TestIGCCaching PROPERTIES
   TIMEOUT 60
   ENVIRONMENT "CHIP_MODULE_CACHE_DIR=/tmp/chipstar_test_cache_igc")
+
+if(TEST TestFix3161VulkanCacheRewrite)
+  # Exports its pipeline cache interposers so libCHIP binds to them.
+  set_target_properties(TestFix3161VulkanCacheRewrite PROPERTIES ENABLE_EXPORTS ON)
+  target_link_libraries(TestFix3161VulkanCacheRewrite ${CMAKE_DL_LIBS})
+  set_tests_properties(TestFix3161VulkanCacheRewrite PROPERTIES ENVIRONMENT
+    "CHIP_MODULE_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vk-cache-rewrite")
+endif()
 
 if(TEST TestVulkanModuleCacheAllPipelines)
   set_tests_properties(TestVulkanModuleCacheAllPipelines PROPERTIES ENVIRONMENT
