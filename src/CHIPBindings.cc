@@ -1829,7 +1829,7 @@ hipError_t hipGraphLaunch(hipGraphExec_t graphExec, hipStream_t stream) {
   LOCK(ApiMtx);
   CHIPInitialize();
 
-  if (!graphExec)
+  if (!LiveGraphExecs.count(graphExec))
     RETURN(hipErrorInvalidValue);
 
   auto ChipQueue = Backend->findQueue(static_cast<chipstar::Queue *>(stream));
