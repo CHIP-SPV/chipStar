@@ -2775,80 +2775,6 @@ public:
   static bool isRequired() { return true; }
 };
 
-// WORKAROUND(CHIP-SPV/chipStar#2984, no upstream report): the SPIR-V backend
-// defines the undef of a struct phi where it does not dominate the phi. Carry
-// cmpxchg results across blocks as scalars. Remove when
-// CanaryVulkanStructPhiUndef fires.
-class HipVulkanSplitStructPhisPass
-    : public HipRequiredPassInfoMixin<HipVulkanSplitStructPhisPass> {
-public:
-  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
-    SmallSetVector<PHINode *, 8> Phis;
-    for (Instruction &I : instructions(F))
-      if (isa<PHINode>(I) && I.getType()->isStructTy())
-        Phis.insert(cast<PHINode>(&I));
-    // Only phis that are read field by field can be split.
-    while (Phis.remove_if([&](PHINode *P) {
-      return any_of(P->users(), [&](User *U) {
-        auto *EV = dyn_cast<ExtractValueInst>(U);
-        auto *Phi = dyn_cast<PHINode>(U);
-        return !(EV && EV->getNumIndices() == 1) && !(Phi && Phis.count(Phi));
-      });
-    }))
-      ;
-
-    SmallVector<ExtractValueInst *, 16> Reads;
-    for (Instruction &I : instructions(F))
-      if (auto *EV = dyn_cast<ExtractValueInst>(&I)) {
-        Value *Agg = EV->getAggregateOperand();
-        auto *Phi = dyn_cast<PHINode>(Agg);
-        if (EV->getNumIndices() == 1 &&
-            (isa<AtomicCmpXchgInst>(Agg) || (Phi && Phis.count(Phi))))
-          Reads.push_back(EV);
-      }
-
-    DenseMap<std::pair<Value *, unsigned>, Value *> Fields;
-    std::function<Value *(Value *, unsigned)> Field = [&](Value *V,
-                                                          unsigned I) {
-      if (auto *C = dyn_cast<Constant>(V))
-        return static_cast<Value *>(C->getAggregateElement(I));
-      if (Value *Known = Fields.lookup({V, I}))
-        return Known;
-      auto *Phi = dyn_cast<PHINode>(V);
-      if (Phi && Phis.count(Phi)) {
-        Type *Ty = cast<StructType>(Phi->getType())->getElementType(I);
-        PHINode *New = PHINode::Create(Ty, Phi->getNumIncomingValues(), "",
-                                       Phi->getIterator());
-        Fields[{V, I}] = New; // Before the incoming values: phis form cycles.
-        for (unsigned N = 0; N < Phi->getNumIncomingValues(); ++N)
-          New->addIncoming(Field(Phi->getIncomingValue(N), I),
-                           Phi->getIncomingBlock(N));
-        return static_cast<Value *>(New);
-      }
-      IRBuilder<> B(F.getContext());
-      if (auto *Def = dyn_cast<Instruction>(V))
-        B.SetInsertPoint(*Def->getInsertionPointAfterDef());
-      else
-        B.SetInsertPoint(F.getEntryBlock().getFirstInsertionPt());
-      return Fields[{V, I}] = B.CreateExtractValue(V, I);
-    };
-
-    for (ExtractValueInst *EV : Reads) {
-      Value *New = Field(EV->getAggregateOperand(), EV->getIndices()[0]);
-      EV->replaceAllUsesWith(New);
-    }
-    // After the loop: Fields is keyed by address, which erasing would free.
-    for (ExtractValueInst *EV : Reads)
-      EV->eraseFromParent();
-    for (PHINode *P : Phis)
-      P->replaceAllUsesWith(PoisonValue::get(P->getType()));
-    for (PHINode *P : Phis)
-      P->eraseFromParent();
-    return Reads.empty() && Phis.empty() ? PreservedAnalyses::all()
-                                         : PreservedAnalyses::none();
-  }
-};
-
 // Logical SPIR-V cannot select between variables, so a load through a select
 // of two pointers that are safe to load becomes a select of two loads. A store,
 // or a load that may fault from a private pointer, goes on each side of a
@@ -2909,29 +2835,6 @@ class HipVulkanSpeculateSelectLoadsPass
     return P;
   }
 
-  // WORKAROUND(CHIP-SPV/chipStar#2985, no upstream report): the SPIR-V backend
-  // asserts on a null generic access, so do not split one out of a select.
-  // Dereferencing null is undefined in HIP. Remove when CanaryVulkanNullAccess
-  // fires.
-  static bool skipNull(Instruction &I, unsigned Operand) {
-    Value *Old = I.getOperand(Operand), *P = Old;
-    SmallPtrSet<Value *, 4> Seen;
-    while (auto *S = dyn_cast<SelectInst>(P)) {
-      auto Null = [](Value *V) {
-        return isa<ConstantPointerNull>(V) &&
-               V->getType()->getPointerAddressSpace() == SPIRV_GENERIC_AS;
-      };
-      bool TrueIsNull = Null(S->getTrueValue());
-      if (!Seen.insert(S).second || (!TrueIsNull && !Null(S->getFalseValue())))
-        break;
-      P = TrueIsNull ? S->getFalseValue() : S->getTrueValue();
-    }
-    if (P == Old)
-      return false;
-    I.setOperand(Operand, uncast(P));
-    return true;
-  }
-
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
@@ -2943,7 +2846,6 @@ public:
     // By index: rewriting a nested choice appends the new loads.
     for (unsigned I = 0; I < Work.size(); ++I) {
       LoadInst *L = Work[I];
-      Changed |= skipNull(*L, 0);
       auto Load = [&](BasicBlock::iterator At, Value *P) {
         auto *C = cast<LoadInst>(L->clone());
         C->setOperand(0, uncast(P));
@@ -3002,7 +2904,6 @@ public:
     SmallVector<StoreInst *, 8> Stores;
     for (Instruction &I : instructions(F))
       if (auto *St = dyn_cast<StoreInst>(&I)) {
-        Changed |= skipNull(*St, 1);
         if (isa<SelectInst>(St->getPointerOperand()))
           Stores.push_back(St);
       }
@@ -6329,7 +6230,6 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   MPM.addPass(createModuleToFunctionPassAdaptor(FixIrreduciblePass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(UnifyLoopExitsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(StructurizeCFGPass()));
-  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSplitStructPhisPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanFoldConstantsPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanLowerSRemPass()));
   // A pointer stored to a local nothing reads has no logical SPIR-V form.
