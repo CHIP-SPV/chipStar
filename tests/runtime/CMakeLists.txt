@@ -159,6 +159,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
     TestFix2286VulkanDestroyStreamInCallback.hip)
   # Native Vulkan only: that backend marks floating-point arithmetic exact.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFloatNoRearrange.hip)
+  # Native Vulkan only: elsewhere a function pointer needs an INTEL extension.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFnPtrNullCheck.hip)
   # Native Vulkan only: its lowering of a null shared pointer.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedNullPointer.hip)
   # Native Vulkan only: its retype of shared memory.
