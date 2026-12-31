@@ -4791,6 +4791,17 @@ void CHIPQueueVulkan::drainDevicePrintf() {
   auto Buffers = Dev->getDevicePrintfBuffers();
   if (Buffers.empty())
     return;
+  struct Reset {
+    CHIPDeviceVulkan *Dev;
+    bool Done = false;
+    ~Reset() {
+      InDrain = false;
+      // A failed drain leaves records in the buffers for the next one.
+      if (!Done)
+        for (auto *Mod : Dev->getCompiledModules())
+          static_cast<CHIPModuleVulkan *>(Mod)->PrintfPending = true;
+    }
+  } ResetDrain{Dev};
   {
     // Kernels of every stream write the same buffers.
     std::lock_guard<std::mutex> SubmitLock(Dev->getSubmitMtx());
@@ -4799,9 +4810,6 @@ void CHIPQueueVulkan::drainDevicePrintf() {
             hipErrorTbd);
   }
   InDrain = true;
-  struct Reset {
-    ~Reset() { InDrain = false; }
-  } ResetDrain;
   bool Abort = false;
   for (auto *V : Buffers) {
     uint32_t Hdr[2] = {0, 0};
@@ -4833,6 +4841,7 @@ void CHIPQueueVulkan::drainDevicePrintf() {
       I += NW;
     }
   }
+  ResetDrain.Done = true;
   fflush(stdout);
   fflush(stderr);
   if (Abort && !getenv("CHIP_HOST_IGNORES_DEVICE_ABORT"))
