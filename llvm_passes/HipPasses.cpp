@@ -1841,8 +1841,7 @@ public:
   }
 };
 
-// Without maintenance8, OpSRem of a negative operand is poison in Vulkan;
-// OpSDiv is not.
+// Without maintenance8, OpSRem of a negative operand is poison in Vulkan.
 class HipVulkanLowerSRemPass
     : public HipRequiredPassInfoMixin<HipVulkanLowerSRemPass> {
 public:
@@ -1860,11 +1859,18 @@ public:
         Changed = true;
         continue;
       }
+      // The remainder of the magnitudes, with the sign of the dividend. Not
+      // L - (L / R) * R: KosmicKrisp then loses atomic updates (#3047).
       // Each operand is used twice and must read the same both times.
       Value *L = B.CreateFreeze(I.getOperand(0));
       Value *R = B.CreateFreeze(I.getOperand(1));
-      I.replaceAllUsesWith(
-          B.CreateSub(L, B.CreateMul(B.CreateSDiv(L, R), R)));
+      Value *Zero = Constant::getNullValue(I.getType());
+      Value *Neg = B.CreateICmpSLT(L, Zero);
+      Value *AbsL = B.CreateSelect(Neg, B.CreateSub(Zero, L), L);
+      Value *AbsR = B.CreateSelect(B.CreateICmpSLT(R, Zero),
+                                   B.CreateSub(Zero, R), R);
+      Value *Rem = B.CreateURem(AbsL, AbsR);
+      I.replaceAllUsesWith(B.CreateSelect(Neg, B.CreateSub(Zero, Rem), Rem));
       I.eraseFromParent();
       Changed = true;
     }
