@@ -7285,6 +7285,9 @@ extern "C" void __hipUnregisterFatBinary(void *Data) {
   auto NumBins = CHIPNumRegisteredFatBinaries.fetch_sub(1);
   assert(NumBins && "Underflow!");
 
+  if (CHIPInForkedChild())
+    return;
+
   logDebug("Unregister module: {}", Data);
   SPVRegister::Handle ModHandle{Data};
   getSPVRegister().unregisterSource(ModHandle);
