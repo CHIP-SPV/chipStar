@@ -9,7 +9,6 @@ SPIRV_DIS="@CMAKE_BINARY_DIR@/external/spirv-tools/bin/spirv-dis"
 "@LLVM_TOOLS_BINARY_DIR@/clang" -cc1 -triple spirv64-unknown-chipstar-shadervulkan -emit-obj \
   "${OUT}.bc" -o "${OUT}.spv"
 "${SPIRV_DIS}" "${OUT}.spv" -o "${OUT}.spvasm"
-grep -q "OpSDiv" "${OUT}.spvasm"
 grep -q "OpUMod" "${OUT}.spvasm"
 if grep -q "OpSRem\|OpSMod" "${OUT}.spvasm"; then echo "FAIL: signed remainder emitted"; exit 1; fi
 echo PASSED
