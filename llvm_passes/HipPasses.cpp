@@ -3693,6 +3693,28 @@ public:
   }
 };
 
+// Gives a void function one exit block: its returns and its unreachables, which
+// are undefined behaviour to reach, branch to it.
+class HipVulkanSingleExitPass
+    : public HipRequiredPassInfoMixin<HipVulkanSingleExitPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
+    SmallVector<Instruction *, 4> Exits;
+    for (BasicBlock &BB : F)
+      if (isa<ReturnInst, UnreachableInst>(BB.getTerminator()))
+        Exits.push_back(BB.getTerminator());
+    if (Exits.size() < 2 || !F.getReturnType()->isVoidTy())
+      return PreservedAnalyses::all();
+    BasicBlock *Exit = BasicBlock::Create(F.getContext(), "exit", &F);
+    ReturnInst::Create(F.getContext(), Exit);
+    for (Instruction *I : Exits) {
+      IRBuilder<>(I).CreateBr(Exit);
+      I->eraseFromParent();
+    }
+    return PreservedAnalyses::none();
+  }
+};
+
 // Vulkan has no numeric address for shared memory: an address that is added to
 // and aligned (Kokkos' scratch allocator) is computed as an offset instead.
 class HipVulkanSharedIntToPtrPass
@@ -6290,6 +6312,11 @@ static void addVulkanLinkTimePasses(ModulePassManager &MPM) {
   // which takes no switches, shapes them first. See
   // CanaryVulkanStructurizerSelectionMerge.
   MPM.addPass(createModuleToFunctionPassAdaptor(LowerSwitchPass()));
+  // WORKAROUND(CHIP-SPV/chipStar#1738, no upstream report): the structurizer
+  // leaves a selection through an unstructured exit when two paths share an
+  // exit block and another ends the function. Remove when
+  // CanaryVulkanStructurizerExitGuard fires.
+  MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanSingleExitPass()));
   MPM.addPass(createModuleToFunctionPassAdaptor(HipVulkanEndlessLoopExitPass()));
   // StructurizeCFG miscompiles a loop with several exits (mr-hip); give each
   // loop one exit first, as AMDGPU does.
