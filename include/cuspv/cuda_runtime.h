@@ -912,6 +912,11 @@ static inline cudaError_t cudaMallocPitch(void **Ptr, size_t *Pitch,
                                           size_t Width, size_t Height) {
   return hipMallocPitch(Ptr, Pitch, Width, Height);
 }
+template <typename T>
+static inline cudaError_t cudaMallocPitch(T **Ptr, size_t *Pitch, size_t Width,
+                                          size_t Height) {
+  return hipMallocPitch((void **)Ptr, Pitch, Width, Height);
+}
 static inline cudaError_t cudaMalloc3DArray(cudaArray_t *Array,
                                             const cudaChannelFormatDesc *Desc,
                                             cudaExtent Extent,
