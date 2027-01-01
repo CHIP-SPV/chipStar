@@ -848,6 +848,8 @@ void chipstar::Device::init() {
   std::call_once(PropsPopulated_,
                  &chipstar::Device::populateDevicePropertiesImpl, this);
   HipDeviceProps_.sharedMemPerBlockOptin = HipDeviceProps_.sharedMemPerBlock;
+  HipDeviceProps_.sharedMemPerMultiprocessor =
+      HipDeviceProps_.maxSharedMemoryPerMultiProcessor;
   if (!AllocTracker)
     AllocTracker = new chipstar::AllocationTracker(
         HipDeviceProps_.totalGlobalMem, HipDeviceProps_.name);
