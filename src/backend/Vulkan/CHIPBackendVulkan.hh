@@ -226,6 +226,8 @@ private:
   uint32_t DynSharedElemBytes_ = 0;
   /// Each kernel's workgroup memory other than dynamic shared memory.
   std::unordered_map<std::string, uint32_t> StaticSharedBytes_;
+  /// Each kernel's private arrays and structs, in bytes.
+  std::unordered_map<std::string, uint32_t> PrivateBytes_;
   /// Each kernel's dynamic shared array element size.
   std::unordered_map<std::string, uint32_t> DynElemBytes_;
   /// Specialization constant id of the dynamic shared memory size.
@@ -248,6 +250,10 @@ public:
   uint32_t getStaticSharedBytes(const std::string &Kernel) const {
     auto It = StaticSharedBytes_.find(Kernel);
     return It == StaticSharedBytes_.end() ? 0 : It->second;
+  }
+  uint32_t getPrivateBytes(const std::string &Kernel) const {
+    auto It = PrivateBytes_.find(Kernel);
+    return It == PrivateBytes_.end() ? 0 : It->second;
   }
   CHIPDeviceVulkan *getDevice() const { return ChipDevice_; }
 

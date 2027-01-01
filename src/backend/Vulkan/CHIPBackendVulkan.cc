@@ -805,12 +805,14 @@ void CHIPModuleVulkan::storeModulePipelineCache() {
 // Gives each ChipVulkanDynSharedName variable its own array type whose length
 // is a new specialization constant, decorated SpecId and holding the size in
 // bytes, divided by its element size, and fills StaticBytes with each entry point's other workgroup
-// memory and ElemBytes with its dynamic array's element size. Returns the
-// largest element size, or 0 if the module has none.
+// memory, PrivateBytes with its private arrays and structs and ElemBytes with
+// its dynamic array's element size. Returns the largest element size, or 0 if
+// the module has none.
 static uint32_t
 specializeDynamicShared(std::vector<uint32_t> &W,
                         std::unordered_map<std::string, uint32_t> &StaticBytes,
                         std::unordered_map<std::string, uint32_t> &ElemBytes,
+                        std::unordered_map<std::string, uint32_t> &PrivateBytes,
                         uint32_t &SpecId) {
   std::unordered_map<uint32_t, std::string> Names;
   std::unordered_map<uint32_t, uint32_t> Pointee, Constants, ConstType, Size,
@@ -820,6 +822,11 @@ specializeDynamicShared(std::vector<uint32_t> &W,
   std::unordered_map<uint32_t, uint32_t> SharedVars; // static var -> bytes
   std::unordered_map<uint32_t, uint32_t> DynVars;    // var -> element bytes
   std::vector<std::pair<std::string, std::vector<uint32_t>>> Entries;
+  std::vector<uint32_t> EntryFns;
+  std::unordered_set<uint32_t> Aggregates;
+  std::unordered_map<uint32_t, uint32_t> FnPrivate; // function -> bytes
+  std::unordered_map<uint32_t, std::vector<uint32_t>> Callees;
+  uint32_t Fn = 0;
   auto Valid = [&](size_t I) {
     return (W[I] >> 16) != 0 && I + (W[I] >> 16) <= W.size();
   };
@@ -837,6 +844,7 @@ specializeDynamicShared(std::vector<uint32_t> &W,
                                (Wc - 3) * 4));
       size_t Words = Name.size() / 4 + 1;
       Entries.push_back({Name, std::vector<uint32_t>(A + 2 + Words, A + Wc - 1)});
+      EntryFns.push_back(A[1]);
     } else if (Op == 5 /*OpName*/ && Wc >= 3)
       Names[A[0]] = std::string(reinterpret_cast<const char *>(&A[1]),
                                 strnlen(reinterpret_cast<const char *>(&A[1]),
@@ -853,10 +861,12 @@ specializeDynamicShared(std::vector<uint32_t> &W,
       Align[A[0]] = Size[A[1]] * (A[2] == 3 ? 4 : A[2]);
     } else if (Op == 28 /*OpTypeArray*/ && Wc >= 4) {
       Arrays[A[0]] = {A[1], A[2]};
+      Aggregates.insert(A[0]);
       uint32_t EA = std::max(Align[A[1]], 1u);
       Size[A[0]] = (Size[A[1]] + EA - 1) / EA * EA * Constants[A[2]];
       Align[A[0]] = EA;
     } else if (Op == 30 /*OpTypeStruct*/) { // Natural alignment.
+      Aggregates.insert(A[0]);
       uint32_t &S = Size[A[0]], &Al = Align[A[0]];
       Al = 1;
       for (uint32_t M = 1; M + 1 < Wc; ++M) {
@@ -871,6 +881,13 @@ specializeDynamicShared(std::vector<uint32_t> &W,
     else if (Op == 43 /*OpConstant*/ && Wc >= 4) {
       Constants[A[1]] = A[2];
       ConstType[A[1]] = A[0];
+    } else if (Op == 54 /*OpFunction*/ && Wc >= 5) {
+      Fn = A[1];
+    } else if (Op == 57 /*OpFunctionCall*/ && Wc >= 4) {
+      Callees[Fn].push_back(A[2]);
+    } else if (Op == 59 /*OpVariable*/ && Wc >= 4 && A[2] == 7 /*Function*/) {
+      if (Aggregates.count(Pointee[A[0]]))
+        FnPrivate[Fn] += Size[Pointee[A[0]]];
     } else if (Op == 59 /*OpVariable*/ && Wc >= 4 && A[2] == 4 /*Workgroup*/) {
       auto Arr = Arrays.find(Pointee[A[0]]);
       if (Names[A[1]].rfind(ChipVulkanDynSharedName, 0) == 0 &&
@@ -892,6 +909,16 @@ specializeDynamicShared(std::vector<uint32_t> &W,
       if (auto It = DynVars.find(Id); It != DynVars.end())
         ElemBytes[Name] = It->second;
     }
+  for (size_t E = 0; E < Entries.size(); ++E) {
+    std::vector<uint32_t> Reached{EntryFns[E]};
+    std::unordered_set<uint32_t> Seen{EntryFns[E]};
+    for (size_t I = 0; I < Reached.size(); ++I) {
+      PrivateBytes[Entries[E].first] += FnPrivate[Reached[I]];
+      for (uint32_t Callee : Callees[Reached[I]])
+        if (Seen.insert(Callee).second)
+          Reached.push_back(Callee);
+    }
+  }
   if (DynPtrs.empty())
     return 0;
 
@@ -1883,7 +1910,8 @@ void CHIPModuleVulkan::compile(chipstar::Device *ChipDev) {
     std::vector<uint32_t> Words(SizeBytes / sizeof(uint32_t));
     std::memcpy(Words.data(), SrcBin.data(), SizeBytes);
     DynSharedElemBytes_ = specializeDynamicShared(Words, StaticSharedBytes_,
-                                                  DynElemBytes_, DynSpecId_);
+                                                  DynElemBytes_,
+                                                  PrivateBytes_, DynSpecId_);
     dropUnsupportedFloatModes(Words, ChipDevice_->getFloatControls());
     dropExportLinkage(Words);
     lowerUnsupportedAtomics(Words, *ChipDevice_, LockBinding_);
@@ -2264,6 +2292,7 @@ hipError_t CHIPKernelVulkan::getAttributes(hipFuncAttributes *Attr) {
   Attr->ptxVersion = 10;
   Attr->maxThreadsPerBlock = Dev->getAttr(hipDeviceAttributeMaxThreadsPerBlock);
   Attr->sharedSizeBytes = Module_->getStaticSharedBytes(getName());
+  Attr->localSizeBytes = Module_->getPrivateBytes(getName());
   Attr->maxDynamicSharedSizeBytes = static_cast<int>(
       Module_->maxDynamicSharedBytes(getName()));
   return hipSuccess;
