@@ -3154,8 +3154,21 @@ void CHIPDeviceVulkan::populateDevicePropertiesImpl() {
           ? static_cast<int>(SubgroupProperties_.subgroupSize)
           : CHIP_DEFAULT_WARP_SIZE;
 
-  // Vulkan does not report a compute unit count; use the queue family count.
-  HipDeviceProps_.multiProcessorCount = static_cast<int>(QFamCount);
+  // Drivers leave the structs of extensions they lack zeroed.
+  VkPhysicalDeviceShaderSMBuiltinsPropertiesNV NV{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SM_BUILTINS_PROPERTIES_NV};
+  VkPhysicalDeviceShaderCorePropertiesAMD AMD{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CORE_PROPERTIES_AMD, &NV};
+  VkPhysicalDeviceProperties2 Props2{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &AMD};
+  vkGetPhysicalDeviceProperties2(PhysicalDevice_, &Props2);
+  uint32_t ComputeUnits =
+      NV.shaderSMCount + AMD.shaderEngineCount *
+                             AMD.shaderArraysPerEngineCount *
+                             AMD.computeUnitsPerShaderArray;
+  // Other vendors report no count; use the queue family count.
+  HipDeviceProps_.multiProcessorCount =
+      static_cast<int>(ComputeUnits ? ComputeUnits : QFamCount);
 
   HipDeviceProps_.major = 2;
   HipDeviceProps_.minor = 0;
