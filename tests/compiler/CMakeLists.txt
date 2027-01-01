@@ -392,6 +392,8 @@ endif()
 # workaround (#1738, #1742). Read their headers before acting.
 if(CHIP_USE_NATIVE_VULKAN_SPIRV)
   add_shell_test(TestVulkanTwoReturns.bash)
+  add_shell_test(TestVulkanExitGuard.bash)
+  add_shell_test(CanaryVulkanStructurizerExitGuard.bash)
   add_shell_test(CanaryVulkanStructurizerSelectionMerge.bash)
   add_shell_test(TestVulkanEndlessLoop.bash)
   add_shell_test(CanaryVulkanEndlessLoop.bash)
