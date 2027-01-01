@@ -5125,7 +5125,8 @@ class HipVulkanRetypeArraysPass
   // The element type for Is: their narrowest type or a wider atomic's, if the
   // others are plain loads and stores of a whole number or a part of it.
   static Type *uniformType(ArrayRef<Instruction *> Is, uint64_t Total,
-                           const DataLayout &DL, Type *PtrAs = nullptr) {
+                           const DataLayout &DL, Type *PtrAs = nullptr,
+                           Type *Widest = nullptr) {
     // PtrAs: the type pointer loads and stores are about to be moved as.
     auto TypeOf = [&](Instruction *I) {
       Type *A = accessType(I);
@@ -5148,6 +5149,8 @@ class HipVulkanRetypeArraysPass
       if (!isa<LoadInst, StoreInst>(I) &&
           DL.getTypeAllocSize(TypeOf(I)) > DL.getTypeAllocSize(T))
         T = TypeOf(I);
+    if (Widest && DL.getTypeAllocSize(Widest) < DL.getTypeAllocSize(T))
+      T = Widest;
     uint64_t Size = DL.getTypeAllocSize(T);
     if (!isPowerOf2_64(Size) || Total % Size || T->isAggregateType())
       return nullptr;
@@ -5424,8 +5427,12 @@ public:
         return T->isIntOrIntVectorTy() || T->isFPOrFPVectorTy();
       };
       bool Agg = isa<ArrayType>(VT) || (isa<StructType>(VT) && Numbers(VT));
-      if (GV.getAddressSpace() != SPIRV_WORKGROUP_AS || GV.isDeclaration() ||
-          !(Agg || VT->isIntOrIntVectorTy() || VT->isFPOrFPVectorTy()))
+      // A constant table is read by its accesses' type as well (#3172).
+      bool Table = !GV.getAddressSpace() && GV.isConstant() &&
+                   GV.hasDefinitiveInitializer() && Agg && Numbers(VT);
+      if (!Table &&
+          (GV.getAddressSpace() != SPIRV_WORKGROUP_AS || GV.isDeclaration() ||
+           !(Agg || VT->isIntOrIntVectorTy() || VT->isFPOrFPVectorTy())))
         continue;
       SmallVector<Instruction *, 8> Accesses, Markers;
       SetVector<Value *> Derived;
@@ -5441,22 +5448,41 @@ public:
       for (Instruction *I : Accesses)
         ByFunction[I->getFunction()].push_back(I);
       uint64_t Total = DL.getTypeAllocSize(GV.getValueType());
+      // A table's 8 byte loads can be 4 byte aligned: read it as words.
+      Type *Widest = Table ? Type::getInt32Ty(M.getContext()) : nullptr;
+      // A table's values as ArrTy; null if they hold an address, say.
+      auto Refold = [&](ArrayType *ArrTy) -> Constant * {
+        uint64_t Size = DL.getTypeAllocSize(ArrTy->getElementType());
+        SmallVector<Constant *, 32> Elements;
+        for (uint64_t Off = 0; Off < Total; Off += Size) {
+          Elements.push_back(ConstantFoldLoadFromConst(GV.getInitializer(),
+                                                       ArrTy->getElementType(),
+                                                       APInt(64, Off), DL));
+          if (!Elements.back())
+            return nullptr;
+        }
+        return ConstantArray::get(ArrTy, Elements);
+      };
       if (!all_of(make_second_range(ByFunction), [&](auto &Is) {
-            return uniformType(Is, Total, DL);
+            Type *T = uniformType(Is, Total, DL, nullptr, Widest);
+            return T &&
+                   (!Table ||
+                    Refold(ArrayType::get(T, Total / DL.getTypeAllocSize(T))));
           }))
         continue;
       DenseMap<Value *, Value *> Memo;
       for (auto &[F, Is] : ByFunction) {
-        Type *T = uniformType(Is, Total, DL);
+        Type *T = uniformType(Is, Total, DL, nullptr, Widest);
         auto *ArrTy = ArrayType::get(T, Total / DL.getTypeAllocSize(T));
         // A scalar stays one: its accesses' zero index folds to it.
         Type *NewTy = Agg || ArrTy->getNumElements() != 1
                           ? ArrTy
                           : T;
+        Constant *Init = Table ? Refold(ArrTy) : PoisonValue::get(NewTy);
         auto *NewGV = new GlobalVariable(
-            M, NewTy, false, GlobalValue::InternalLinkage,
-            PoisonValue::get(NewTy), GV.getName() + "." + F->getName(), &GV,
-            GlobalValue::NotThreadLocal, SPIRV_WORKGROUP_AS);
+            M, NewTy, Table, GlobalValue::InternalLinkage, Init,
+            GV.getName() + "." + F->getName(), &GV, GlobalValue::NotThreadLocal,
+            GV.getAddressSpace());
         NewGV->setAlignment(
             std::max(GV.getPointerAlignment(DL), DL.getABITypeAlign(T)));
         rewrite(&GV, NewGV, ArrTy, Is, DL, Memo);
