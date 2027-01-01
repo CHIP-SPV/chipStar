@@ -149,6 +149,15 @@ set_tests_properties(cucc-relocatable-device-code-true PROPERTIES
   ENVIRONMENT CHIP_CUCC_VERBOSE=1
   PASS_REGULAR_EXPRESSION "Executing: .*hipcc .*-fgpu-rdc.*")
 
+# Host code calls max/min on float and double arguments.
+add_test(NAME cucc-host-minmax
+  COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc host-minmax.cu -o ${CMAKE_CURRENT_BINARY_DIR}/host-minmax && ${CMAKE_CURRENT_BINARY_DIR}/host-minmax"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# A .cpp is host code to nvcc: CUDA's max/min must not clash with its own.
+add_compile_test(NAME cucc-host-minmax-cpp
+  COMPILE_OPTIONS "host-minmax.cpp -c -o /dev/null")
+
 # Test that cucc translates --device-c to -fgpu-rdc -c
 add_compile_test(NAME cucc-device-c
   COMPILE_OPTIONS "--device-c hello.cu -o /dev/null")
