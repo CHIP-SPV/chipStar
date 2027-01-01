@@ -4,6 +4,7 @@ void test(cudaStream_t s, cudaMemPool_t pool) {
   void *h;
   void *v;
   float *f;
+  size_t pitch;
   cudaMallocHost(&h, 64);
   cudaHostGetDevicePointer(&f, h, 0);
   cudaHostGetDevicePointer(&v, h, 0);
@@ -16,4 +17,6 @@ void test(cudaStream_t s, cudaMemPool_t pool) {
   cudaMallocAsync(&v, 64, pool, s);
   cudaMallocFromPoolAsync(&f, 64, pool, s);
   cudaMallocFromPoolAsync(&v, 64, pool, s);
+  cudaMallocPitch(&f, &pitch, 64, 4);
+  cudaMallocPitch(&v, &pitch, 64, 4);
 }

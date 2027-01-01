@@ -156,8 +156,8 @@ set_tests_properties(cucc-device-c PROPERTIES
   ENVIRONMENT CHIP_CUCC_VERBOSE=1
   PASS_REGULAR_EXPRESSION "Executing: .*hipcc .*-fgpu-rdc.*-c.*")
 
-# Typed (T **) overloads of cudaHostGetDevicePointer, cudaMallocAsync and
-# cudaMallocFromPoolAsync, and the pool form of cudaMallocAsync.
+# Typed (T **) overloads of cudaHostGetDevicePointer, cudaMallocAsync,
+# cudaMallocFromPoolAsync and cudaMallocPitch; pool form of cudaMallocAsync.
 add_compile_test(NAME cucc-typed-overloads
   COMPILE_OPTIONS "-c TestFix3149TypedOverloads.cu -o /dev/null")
 
