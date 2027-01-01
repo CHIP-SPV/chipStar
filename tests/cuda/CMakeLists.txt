@@ -170,6 +170,11 @@ set_tests_properties(cucc-relocatable-device-code-true-compile PROPERTIES
   ENVIRONMENT CHIP_CUCC_VERBOSE=1
   PASS_REGULAR_EXPRESSION "Executing: .*hipcc .*-fgpu-rdc.*-c.*")
 
+# cuComplex.h, included before cuda_runtime.h.
+add_test(NAME TestFix3189CuComplex
+  COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc TestFix3189CuComplex.cu -o ${CMAKE_CURRENT_BINARY_DIR}/cu-complex && ${CMAKE_CURRENT_BINARY_DIR}/cu-complex"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
 # cucc objects must link into a PIE executable.
 if(UNIX AND NOT APPLE)
   add_test(NAME TestFix2045CuccPie
