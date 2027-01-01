@@ -4700,7 +4700,11 @@ CHIPQueueVulkan::launchImpl(chipstar::ExecItem *ExecItem) {
     Kernel->setSliceThreads(Want * BlockThreads);
   }
   // After the submit, so that a drain that sees it waits for this launch.
-  Module->PrintfPending = true;
+  // Only a kernel that binds the buffer can print or abort.
+  if (std::any_of(Refl->Buffers.begin(), Refl->Buffers.end(), [](auto &B) {
+        return B.DevGlobalName == "__hipspv_printf_buf";
+      }))
+    Module->PrintfPending = true;
   if (LaunchEvent)
     LaunchEvent->Msg = "KernelLaunch";
   return LaunchEvent;
