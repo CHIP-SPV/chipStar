@@ -163,6 +163,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFnPtrNullCheck.hip)
   # Native Vulkan only: its lowering of a null shared pointer.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedNullPointer.hip)
+  # Native Vulkan only: it counts private memory from the SPIR-V.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanLocalSize.hip)
   # Native Vulkan only: its retype of shared memory.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPackedSharedStruct.hip)
   # Native Vulkan only: it prunes large modules; the Mali OpenCL driver
