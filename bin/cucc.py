@@ -433,6 +433,10 @@ def main():
     # This tells our CUDA/HIP headers to adjust their code for CUDA compilation.
     hipcc_args.append("-D__CHIP_CUDA_COMPATIBILITY__")
 
+    # Lets cuda_runtime.h add what nvcc declares for CUDA inputs only.
+    if languages & {"cu", "cuda"}:
+        hipcc_args.append("-D__CHIP_CUCC_CUDA_INPUT__")
+
     # Handle -std option. It should be ineffective for C inputs (nvcc
     # behavior).  NOTE: this does not behave correctly for mixed C and
     # C/CUDA input cases currently.
