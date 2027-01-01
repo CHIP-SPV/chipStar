@@ -165,6 +165,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedNullPointer.hip)
   # Native Vulkan only: its retype of shared memory.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanPackedSharedStruct.hip)
+  # Native Vulkan only: virtual bases need its constant vtable lowering.
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanVirtualBase.hip)
   # Native Vulkan only: its lowering of pointer parameters.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanVolatilePointerParam.hip
     TestVulkanPointerInMemory.hip TestVulkanManagedPointerInMemory.hip)
