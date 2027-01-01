@@ -2260,8 +2260,9 @@ CHIPKernelVulkan::~CHIPKernelVulkan() = default;
 hipError_t CHIPKernelVulkan::getAttributes(hipFuncAttributes *Attr) {
   chipstar::Device *Dev = ::Backend->getActiveDevice();
   *Attr = hipFuncAttributes{};
-  Attr->binaryVersion = 10;
-  Attr->ptxVersion = 10;
+  // Follows __CUDA_ARCH__ (200) in cuda_runtime.h.
+  Attr->binaryVersion = 20;
+  Attr->ptxVersion = 20;
   Attr->maxThreadsPerBlock = Dev->getAttr(hipDeviceAttributeMaxThreadsPerBlock);
   Attr->sharedSizeBytes = Module_->getStaticSharedBytes(getName());
   Attr->maxDynamicSharedSizeBytes = static_cast<int>(

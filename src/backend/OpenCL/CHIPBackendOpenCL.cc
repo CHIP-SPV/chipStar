@@ -1359,7 +1359,8 @@ std::string CHIPKernelOpenCL::getName() { return Name_; }
 
 hipError_t CHIPKernelOpenCL::getAttributes(hipFuncAttributes *Attr) {
 
-  Attr->binaryVersion = 10;
+  // Follows __CUDA_ARCH__ (200) in cuda_runtime.h.
+  Attr->binaryVersion = 20;
   Attr->cacheModeCA = 0;
 
   Attr->constSizeBytes = 0; // TODO
@@ -1371,7 +1372,7 @@ hipError_t CHIPKernelOpenCL::getAttributes(hipFuncAttributes *Attr) {
 
   Attr->numRegs = 0;
   Attr->preferredShmemCarveout = 0;
-  Attr->ptxVersion = 10;
+  Attr->ptxVersion = 20;
 
   return hipSuccess;
 }
