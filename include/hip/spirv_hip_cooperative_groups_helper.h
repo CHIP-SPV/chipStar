@@ -239,10 +239,9 @@ __CG_STATIC_QUALIFIER__ dim3 block_dim() {
 
 namespace tiled_group {
 
-// enforce ordering for memory intructions
-__CG_STATIC_QUALIFIER__ void sync() {
-  __builtin_amdgcn_fence(__ATOMIC_ACQ_REL, "agent");
-}
+// orders the lanes' memory accesses; without it the compiler drops stores
+// other lanes read
+__CG_STATIC_QUALIFIER__ void sync() { __syncwarp(); }
 
 } // namespace tiled_group
 
