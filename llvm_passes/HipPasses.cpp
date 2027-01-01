@@ -2777,19 +2777,32 @@ public:
   }
 };
 
-// Volatile on a private pointer variable that is only loaded and stored has
-// no observer on a device, and keeps a `T *volatile` parameter in memory,
-// where the buffer argument lowering cannot follow the pointer.
+// Volatile on a private variable that is only loaded and stored has no observer
+// on a device. It keeps a `T *volatile` parameter in memory, where the buffer
+// argument lowering cannot follow the pointer, and a shared memory address kept
+// as an integer, which comes back as a device address.
 class HipVulkanDropPrivateVolatilePass
     : public HipRequiredPassInfoMixin<HipVulkanDropPrivateVolatilePass> {
+  // Whether V is computed from the address of shared memory.
+  static bool isFromSharedAddress(Value *V) {
+    if (auto *P = dyn_cast<PtrToIntOperator>(V))
+      return getUnderlyingObject(P->getPointerOperand())
+                 ->getType()
+                 ->getPointerAddressSpace() == SPIRV_WORKGROUP_AS;
+    auto *O = dyn_cast<Operator>(V);
+    return O && (Instruction::isBinaryOp(O->getOpcode()) ||
+                 Instruction::isCast(O->getOpcode())) &&
+           any_of(O->operands(), [](Value *Op) {
+             return isFromSharedAddress(Op);
+           });
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     bool Changed = false;
     for (Instruction &I : instructions(F)) {
-      // Pointers only: other volatile locals, such as the counter of a delay
-      // loop, compile as they are.
       auto *AI = dyn_cast<AllocaInst>(&I);
-      if (!AI || !AI->getAllocatedType()->isPointerTy())
+      if (!AI)
         continue;
       // The accesses, directly or through casts of the address.
       SmallVector<Instruction *, 8> Accesses;
@@ -2806,7 +2819,13 @@ public:
           else if (!II || !II->isLifetimeStartOrEnd())
             Escapes = true;
         }
-      if (Escapes)
+      // Other volatile locals, such as the counter of a delay loop, compile as
+      // they are.
+      if (Escapes || (!AI->getAllocatedType()->isPointerTy() &&
+                      none_of(Accesses, [](Instruction *A) {
+                        auto *SI = dyn_cast<StoreInst>(A);
+                        return SI && isFromSharedAddress(SI->getValueOperand());
+                      })))
         continue;
       for (Instruction *A : Accesses) {
         if (auto *LI = dyn_cast<LoadInst>(A); LI && LI->isVolatile())
