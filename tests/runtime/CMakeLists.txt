@@ -235,7 +235,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
 endif()
 # Native Vulkan only: its lowering of pointers stored in shared memory.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedPointerSlots.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedPointerSlots.hip
+    TestVulkanSharedGlobalPointer.hip)
 endif()
 # Native Vulkan only: its retyping of private struct arrays.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
