@@ -296,7 +296,8 @@ void CHIPEventLevel0::reset() {
   UserEvent_ = false;
 
   EventStatus_ = EVENT_STATUS_INIT;
-  Timestamp_ = 0;
+  if (Timestamp_)
+    *Timestamp_ = 0;
   HostTimestamp_ = 0;
   DeviceTimestamp_ = 0;
   SignalEnqueued_ = false;
@@ -376,7 +377,8 @@ void CHIPEventLevel0::reRecordReset() {
 
   TrackCalled_ = false;
   EventStatus_ = EVENT_STATUS_INIT;
-  Timestamp_ = 0;
+  if (Timestamp_)
+    *Timestamp_ = 0;
   HostTimestamp_ = 0;
   DeviceTimestamp_ = 0;
   SignalEnqueued_ = false;
@@ -386,6 +388,14 @@ void CHIPEventLevel0::reRecordReset() {
 ze_event_handle_t &CHIPEventLevel0::peek() {
   isDeletedSanityCheck();
   return Event_;
+}
+
+uint64_t *CHIPEventLevel0::getTimestampSlot() {
+  if (!Timestamp_)
+    Timestamp_ = (uint64_t *)((CHIPContextLevel0 *)ChipContext_)
+                     ->allocateImpl(sizeof(uint64_t), alignof(uint64_t),
+                                    hipMemoryType::hipMemoryTypeHost);
+  return Timestamp_;
 }
 
 CHIPEventLevel0::~CHIPEventLevel0() {
@@ -409,6 +419,10 @@ CHIPEventLevel0::~CHIPEventLevel0() {
       zeEventPoolDestroy(Slot.first);
   }
   RetiredSlots_.clear();
+
+  // Not freeImpl: it skips the free on contexts chipStar does not own.
+  if (Timestamp_)
+    zeMemFree(((CHIPContextLevel0 *)ChipContext_)->get(), Timestamp_);
 
   zeStatus = zeEventDestroy(Event_);
   assert(zeStatus == ZE_RESULT_SUCCESS);
@@ -513,13 +527,6 @@ void CHIPQueueLevel0::recordEvent(chipstar::Event *ChipEvent) {
   auto TimestampWriteCompleteLz = std::static_pointer_cast<CHIPEventLevel0>(
       Backend->createEventShared(this->ChipContext_, chipstar::EventFlags(),
                                  "recordEvent:timestampWrite"));
-  auto TimestampMemcpyCompleteLz = std::static_pointer_cast<CHIPEventLevel0>(
-      Backend->createEventShared(this->ChipContext_, chipstar::EventFlags(),
-                                 "recordEvent:timestampMemcpy"));
-
-  // Mark that this event will be signaled by the upcoming memcpy operation so
-  // that lifetime checks treating "SignalEnqueued_" are satisfied.
-  TimestampMemcpyCompleteLz->SignalEnqueued_ = true;
 
   auto [EventsToWaitOn, EventLocks] =
       addDependenciesQueueSync(TimestampWriteCompleteLz);
@@ -538,29 +545,19 @@ void CHIPQueueLevel0::recordEvent(chipstar::Event *ChipEvent) {
   // The application must not call this function from
   // simultaneous threads with the same command list handle.
   zeStatus = zeCommandListAppendWriteGlobalTimestamp(
-      CommandListCopy, (uint64_t *)getSharedBufffer(),
+      CommandListCopy, ChipEventLz->getTimestampSlot(),
       TimestampWriteCompleteLz->peek(), EventsToWaitOn.size(),
       EventsToWaitOn.data());
   CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeCommandListAppendWriteGlobalTimestamp);
 
-  // The application must not call this function from
-  // simultaneous threads with the same command list handle.
-  zeStatus = zeCommandListAppendMemoryCopy(
-      CommandListCopy, &ChipEventLz->getTimestamp(), getSharedBufffer(),
-      sizeof(uint64_t), TimestampMemcpyCompleteLz->peek(), 1,
-      &TimestampWriteCompleteLz->peek());
-  CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeCommandListAppendMemoryCopy);
-
   // Prevent these events from getting collection
-  TimestampMemcpyCompleteLz->addDependency(TimestampWriteCompleteLz);
   Backend->trackEvent(TimestampWriteCompleteLz);
-  Backend->trackEvent(TimestampMemcpyCompleteLz);
 
   zeStatus = zeCommandListAppendBarrier(CommandList, ChipEventLz->get(), 1,
-                                        &TimestampMemcpyCompleteLz->get());
+                                        &TimestampWriteCompleteLz->get());
   CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeCommandListAppendBarrier);
 
-  ChipEventLz->addDependency(TimestampMemcpyCompleteLz);
+  ChipEventLz->addDependency(TimestampWriteCompleteLz);
 
   auto RecordEventComplete = Backend->createEventShared(
       ChipCtxLz_, chipstar::EventFlags(), "recordEvent:complete");
@@ -568,10 +565,9 @@ void CHIPQueueLevel0::recordEvent(chipstar::Event *ChipEvent) {
       std::static_pointer_cast<CHIPEventLevel0>(RecordEventComplete);
   zeStatus =
       zeCommandListAppendBarrier(CommandList, RecordEventCompleteLz->get(), 1,
-                                 &TimestampMemcpyCompleteLz->get());
+                                 &TimestampWriteCompleteLz->get());
   CHIPERR_CHECK_LOG_AND_THROW_TABLE(zeCommandListAppendBarrier);
   RecordEventCompleteLz->addDependency(TimestampWriteCompleteLz);
-  RecordEventCompleteLz->addDependency(TimestampMemcpyCompleteLz);
 
   executeCommandList(CommandList, RecordEventCompleteLz);
 
@@ -650,7 +646,7 @@ unsigned long CHIPEventLevel0::getFinishTime() {
   // (shifting by 64 bits is UB for 64-bit types)
   uint64_t mask = (TimestampValidBits >= 64) ? UINT64_MAX 
                                               : (((uint64_t)1 << TimestampValidBits) - 1);
-  uint64_t T = (Timestamp_ & mask);
+  uint64_t T = ((Timestamp_ ? *Timestamp_ : 0) & mask);
   T = T * TimerResolution;
 
   return T;
@@ -1002,11 +998,6 @@ std::vector<ze_event_handle_t> CHIPQueueLevel0::getEventListHandles(
 CHIPQueueLevel0::~CHIPQueueLevel0() {
   logTrace("~CHIPQueueLevel0() {}", (void *)this);
 
-  if (SharedBuf_) {
-    ChipCtxLz_->freeImpl(SharedBuf_);
-    SharedBuf_ = nullptr;
-  }
-
   if (PatternBuffer3D_) {
     ChipCtxLz_->freeImpl(PatternBuffer3D_);
     PatternBuffer3D_ = nullptr;
@@ -1297,12 +1288,6 @@ CHIPQueueLevel0::CHIPQueueLevel0(CHIPDeviceLevel0 *ChipDev,
   QueueDescriptorCopy_ = ChipDev->getNextCopyQueueDesc(Priority);
   CommandListDescCopy_ = ChipDev->getCommandListCopyDesc();
 
-  SharedBuf_ =
-      ChipCtxLz_->allocateImpl(32, 8, hipMemoryType::hipMemoryTypeHost);
-
-  // Initialize the uint64_t part as 0
-  *(uint64_t *)this->SharedBuf_ = 0;
-
   // Pattern buffer will be allocated lazily on first use
   PatternBuffer3D_ = nullptr;
 
@@ -1326,12 +1311,6 @@ CHIPQueueLevel0::CHIPQueueLevel0(CHIPDeviceLevel0 *ChipDev,
   QueueProperties_ = ChipDev->getComputeQueueProps();
   QueueDescriptor_ = ChipDev->getNextComputeQueueDesc();
   CommandListDesc_ = ChipDev->getCommandListComputeDesc();
-
-  SharedBuf_ =
-      ChipCtxLz_->allocateImpl(32, 8, hipMemoryType::hipMemoryTypeHost);
-
-  // Initialize the uint64_t part as 0
-  *(uint64_t *)this->SharedBuf_ = 0;
 
   // Pattern buffer will be allocated lazily on first use
   PatternBuffer3D_ = nullptr;
