@@ -162,7 +162,7 @@ Entry load(const std::string &CacheDir, std::string_view BackendTag,
            const std::string &Key);
 
 /// Store a compiled binary under CacheDir/BackendTag/Key. Atomic
-/// (pid+counter temp file, full-write check, fsync, rename). Never throws,
+/// (pid+counter temp file, full-write check, rename). Never throws,
 /// never aborts: on any failure it logs at debug level, removes its temp
 /// file, and returns false.
 bool store(const std::string &CacheDir, std::string_view BackendTag,
