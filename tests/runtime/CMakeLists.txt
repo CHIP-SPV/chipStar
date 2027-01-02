@@ -542,6 +542,10 @@ set_tests_properties(TestFixStdCmathFloatLibcalls PROPERTIES
   ENVIRONMENT "CHIP_LOGLEVEL=warn"
   FAIL_REGULAR_EXPRESSION "FAIL;Missing definition for")
 
+# __ballot_sync with a partial mask must not print a device warning (#3077).
+set_tests_properties(TestFix1723BallotSync PROPERTIES
+  FAIL_REGULAR_EXPRESSION "FAIL;Partial mask")
+
 # CHIP_DEVICE_TYPE must be unset: combined with CHIP_PLATFORM it aborts before main.
 set_source_files_properties(TestFix315PlatformOutOfRange.hip PROPERTIES LANGUAGE CXX)
 add_executable(TestFix315PlatformOutOfRange TestFix315PlatformOutOfRange.hip)

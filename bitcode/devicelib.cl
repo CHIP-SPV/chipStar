@@ -1017,9 +1017,6 @@ EXPORT OVLD ulong __chip_ballot_sync(unsigned mask, int predicate) {
   } else if (mask == 0xFFFFFFFF) {
     return __chip_ballot(predicate);
   } else {
-    if (get_sub_group_local_id() == 0) {
-      printf("warning: Partial mask in __ballot_sync is not fully supported\n");
-    }
     return __chip_ballot(predicate) & mask;
   }
 }
