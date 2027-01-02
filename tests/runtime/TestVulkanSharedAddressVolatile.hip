@@ -3,22 +3,22 @@
 #include <cstdio>
 
 // A shared memory address kept in a volatile integer stays a shared address.
-__global__ void k(double *out, int off) {
+__global__ void k(uint64_t *out, int off) {
   extern __shared__ char sh[];
   volatile uintptr_t v = ((uintptr_t)(sh + off) + 7) & ~(uintptr_t)7;
-  double *d = (double *)v;
+  uint64_t *d = (uint64_t *)v;
   d[threadIdx.x] = threadIdx.x;
   out[threadIdx.x] = d[threadIdx.x];
 }
 
 int main() {
-  double *Out, H[64] = {};
+  uint64_t *Out, H[64] = {};
   hipMalloc(&Out, sizeof(H));
-  k<<<1, 64, 65 * sizeof(double)>>>(Out, 3);
+  k<<<1, 64, 65 * sizeof(uint64_t)>>>(Out, 3);
   hipMemcpy(H, Out, sizeof(H), hipMemcpyDeviceToHost);
   for (int i = 0; i < 64; i++)
     if (H[i] != i) {
-      printf("FAIL %d: %f\n", i, H[i]);
+      printf("FAIL %d: %llu\n", i, (unsigned long long)H[i]);
       return 1;
     }
   puts("PASSED");
