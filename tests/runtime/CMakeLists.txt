@@ -142,7 +142,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV OR APPLE)
 endif()
 # Apple GPUs under native Vulkan have no 64-bit buffer atomics (chipStar#2173).
 if(CHIP_USE_NATIVE_VULKAN_SPIRV AND APPLE)
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2799SignedLLMinMax.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestFix2799SignedLLMinMax.hip
+    TestFix3219SignedLLAtomics.hip)
 endif()
 # Native Vulkan only: its lowering of division.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
