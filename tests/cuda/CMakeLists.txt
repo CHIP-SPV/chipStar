@@ -169,3 +169,7 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# cooperative_groups.h must be chipStar's, not NVIDIA's.
+add_compile_test(NAME TestFix3066CooperativeGroups
+  COMPILE_OPTIONS "-fsyntax-only TestFix3066CooperativeGroups.cu")
