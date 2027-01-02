@@ -115,6 +115,9 @@ add_compile_test(NAME TestFix2680HostAllocNames
 add_compile_test(NAME cucc-devattr-names
   COMPILE_OPTIONS "-c TestFix3150DevAttrNames.cu -o /dev/null")
 
+add_compile_test(NAME TestFix3207Deviceptr
+  COMPILE_OPTIONS "-c TestFix3207Deviceptr.cu -o /dev/null")
+
 # Test accidental inclusion of NVidia's cuda_runtime.h which is simulated by
 # defining its include guard macro.
 add_compile_test(NAME cucc-accidental-nvidia-header-inclusion
