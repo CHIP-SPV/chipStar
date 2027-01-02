@@ -24,3 +24,7 @@
 // we include both driver & runtime in the same header
 
 #include <cuda_runtime.h>
+
+#ifndef CUDA_VERSION
+#define CUDA_VERSION CUDART_VERSION
+#endif

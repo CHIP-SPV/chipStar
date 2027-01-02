@@ -169,3 +169,10 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# cuda.h must define CUDA_VERSION, unless the command line already does.
+add_compile_test(NAME TestFix3063CudaVersion
+  COMPILE_OPTIONS "-fsyntax-only TestFix3063CudaVersion.cu")
+add_compile_test(NAME TestFix3063CudaVersionCommandLine
+  COMPILE_OPTIONS
+  "-fsyntax-only -DCUDA_VERSION=1234 -DEXPECT_COMMAND_LINE_VALUE TestFix3063CudaVersion.cu")
