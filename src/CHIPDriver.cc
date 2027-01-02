@@ -40,6 +40,7 @@ std::mutex ApiMtx;
 #include <string>
 #include <memory>
 #include <cstdlib>
+#include <unistd.h>
 
 #include "backend/backends.hh"
 #include "Utils.hh"
@@ -168,7 +169,12 @@ static void createBackendObject() {
   }
 }
 
+// The process that owns the backend; a forked child inherits only its memory.
+static pid_t InitPid = 0;
+bool CHIPInForkedChild() { return InitPid && getpid() != InitPid; }
+
 void CHIPInitializeCallOnce() {
+  InitPid = getpid();
   logDebug("CHIPDriver Initialize");
 
   if (ChipEnvVars.getBackend().getType() == BackendType::Default) {
@@ -234,6 +240,8 @@ extern void CHIPInitialize() {
 }
 
 void CHIPUninitializeCallOnce() {
+  if (CHIPInForkedChild())
+    return;
   logDebug("Uninitializing CHIP...");
   if (ChipEnvVars.getSkipUninit()) {
     logWarn("Uninitialization skipped");

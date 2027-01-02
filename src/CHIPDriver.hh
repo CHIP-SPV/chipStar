@@ -93,6 +93,9 @@ extern void CHIPInitialize();
  */
 extern void CHIPUninitialize();
 
+/// A forked child must not tear down the GPU state it inherited.
+bool CHIPInForkedChild();
+
 /**
  * @brief
  * Singleton backend initialization function called via std::call_once
