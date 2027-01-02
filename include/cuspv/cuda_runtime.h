@@ -734,10 +734,16 @@ static inline cudaError_t cudaGetDeviceFlags(unsigned int *Flags) {
 
 //####################
 static inline cudaError_t cudaDriverGetVersion(int *DriverVersion) {
-  return hipDriverGetVersion(DriverVersion);
+  if (!DriverVersion)
+    return cudaErrorInvalidValue;
+  *DriverVersion = CUDART_VERSION;
+  return cudaSuccess;
 }
 static inline cudaError_t cudaRuntimeGetVersion(int *RuntimeVersion) {
-  return hipRuntimeGetVersion(RuntimeVersion);
+  if (!RuntimeVersion)
+    return cudaErrorInvalidValue;
+  *RuntimeVersion = CUDART_VERSION;
+  return cudaSuccess;
 }
 static inline cudaError_t cudaGetLastError(void) { return hipGetLastError(); }
 static inline cudaError_t cudaPeekAtLastError(void) {
