@@ -169,3 +169,8 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# cudaFuncGetAttributes versions match __CUDA_ARCH__.
+add_test(NAME TestFix3186PtxVersion
+  COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc TestFix3186PtxVersion.cu -o ${CMAKE_CURRENT_BINARY_DIR}/ptx-version && ${CMAKE_CURRENT_BINARY_DIR}/ptx-version"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
