@@ -41,7 +41,6 @@ ANY:
     Unit_hipGetSymbolAddressAndSize_Validation_UnitDeviceTests: 'Failed'
     Unit_hipLaunchHostFunc_multistreams_StreamTest: 'Failed'
     Unit_hipLaunchKernel_Negative_Parameters_ExecutionControlTest: 'Failed'
-    Unit_hipStreamCreateWithFlags_Default_StreamTest: 'Failed'
     Unit_hipStreamWaitEvent_UninitializedStream_Negative_StreamTest: 'Failed'
     Unit_kernel_trigger_UnitDeviceTests: 'Failed'
     Unit_NonHost_Printf_BufferAvailability_PrintfTest: 'Failed'
