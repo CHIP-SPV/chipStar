@@ -84,6 +84,10 @@ add_compile_test(NAME cucc-xcompiler-opt
 add_compile_test(NAME TestFix2679ErrorMacros
   COMPILE_OPTIONS "-fsyntax-only -c error-macros.cu")
 
+add_test(NAME TestFix3222CudaVersions
+  COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc TestFix3222CudaVersions.cu -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix3222CudaVersions && ${CMAKE_CURRENT_BINARY_DIR}/TestFix3222CudaVersions"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
 # Check --version response can be user defined. A use case is for
 # masquerading as another compiler (see docs/Usage.md: Configuring
 # CMake-based CUDA Projects).
