@@ -5,7 +5,8 @@
 
 texture<float4> Tex;
 
-__global__ void k(int *Out) { *Out = Tex.normalized + 42; }
+// Tex holds no defined value; the branch never taken only keeps it in use.
+__global__ void k(int *Out) { *Out = Out ? 42 : Tex.normalized; }
 
 int main() {
   int *D, R = 0;
