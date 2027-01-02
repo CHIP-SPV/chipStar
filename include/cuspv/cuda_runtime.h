@@ -62,6 +62,25 @@
 #include <cstring>
 // Host float math overloads (e.g. modf(float, float *)), as CUDA's headers.
 #include <math.h>
+// CUDA's host max/min on float and double; devicelib has the device ones.
+#ifdef __CHIP_CUCC_CUDA_INPUT__
+static inline __host__ float max(float a, float b) { return fmaxf(a, b); }
+static inline __host__ float min(float a, float b) { return fminf(a, b); }
+static inline __host__ double max(double a, double b) { return fmax(a, b); }
+static inline __host__ double min(double a, double b) { return fmin(a, b); }
+static inline __host__ double max(float a, double b) {
+  return fmax((double)a, b);
+}
+static inline __host__ double min(float a, double b) {
+  return fmin((double)a, b);
+}
+static inline __host__ double max(double a, float b) {
+  return fmax(a, (double)b);
+}
+static inline __host__ double min(double a, float b) {
+  return fmin(a, (double)b);
+}
+#endif
 #else
 #warning "cuda_runtime.h is not C compatible"
 #endif
