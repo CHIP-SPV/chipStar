@@ -642,6 +642,8 @@ extern "C++" inline __device__ unsigned long
 atomicMin_block(unsigned long *address, unsigned long val) {
   return atomicMin(address, val);
 }
+// CUDA has no float/double atomicMin/atomicMax, so no _block forms either.
+#ifndef __CHIP_CUDA_COMPATIBILITY__
 extern "C++" inline __device__ float atomicMin_block(float *address,
                                                      float val) {
   return atomicMin(address, val);
@@ -650,6 +652,7 @@ extern "C++" inline __device__ double atomicMin_block(double *address,
                                                       double val) {
   return atomicMin(address, val);
 }
+#endif
 extern "C++" inline __device__ int atomicMax_block(int *address, int val) {
   return atomicMax(address, val);
 }
@@ -665,6 +668,7 @@ extern "C++" inline __device__ unsigned long
 atomicMax_block(unsigned long *address, unsigned long val) {
   return atomicMax(address, val);
 }
+#ifndef __CHIP_CUDA_COMPATIBILITY__
 extern "C++" inline __device__ float atomicMax_block(float *address,
                                                      float val) {
   return atomicMax(address, val);
@@ -673,6 +677,7 @@ extern "C++" inline __device__ double atomicMax_block(double *address,
                                                       double val) {
   return atomicMax(address, val);
 }
+#endif
 extern "C++" inline __device__ int atomicCAS_block(int *address, int compare,
                                                    int val) {
   return atomicCAS(address, compare, val);
