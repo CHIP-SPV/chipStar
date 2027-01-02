@@ -169,3 +169,7 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# cudaDeviceProp must not hide the fields of hipDeviceProp_t.
+add_compile_test(NAME TestFix3069DeviceProp
+  COMPILE_OPTIONS "-fsyntax-only TestFix3069DeviceProp.cu")
