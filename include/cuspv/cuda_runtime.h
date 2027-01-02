@@ -183,6 +183,16 @@
 #define cudaErrorRuntimeMemory hipErrorRuntimeMemory
 #define cudaErrorRuntimeOther hipErrorRuntimeOther
 #define cudaErrorTbd hipErrorTbd
+#define cudaErrorCudartUnloading hipErrorDeinitialized
+#define cudaErrorInvalidKernelImage hipErrorInvalidImage
+#define cudaErrorDeviceUninitialized hipErrorInvalidContext
+#define cudaErrorUnmapBufferObjectFailed hipErrorUnmapFailed
+#define cudaErrorNoKernelImageForDevice hipErrorNoBinaryForGpu
+#define cudaErrorECCUncorrectable hipErrorECCNotCorrectable
+#define cudaErrorDeviceAlreadyInUse hipErrorContextAlreadyInUse
+#define cudaErrorInvalidPtx hipErrorInvalidKernelFile
+#define cudaErrorSymbolNotFound hipErrorNotFound
+#define cudaErrorLaunchTimeout hipErrorLaunchTimeOut
 #define cudaMemcpyDefault hipMemcpyDefault
 #define cudaMemcpyHostToDevice hipMemcpyHostToDevice
 #define cudaMemcpyDeviceToHost hipMemcpyDeviceToHost
@@ -385,6 +395,67 @@ using cudaError_t = hipError_t;
 // HIP has no equivalent; a constant, not a macro, so case labels do not warn.
 static constexpr cudaError_t cudaErrorDevicesUnavailable =
     static_cast<cudaError_t>(46);
+// Likewise for the CUDA error codes HIP lacks.
+#define CHIP_CUDA_ERROR(Name, Value)                                           \
+  static constexpr cudaError_t cudaError##Name = static_cast<cudaError_t>(Value)
+CHIP_CUDA_ERROR(InvalidHostPointer, 16);
+CHIP_CUDA_ERROR(InvalidTexture, 18);
+CHIP_CUDA_ERROR(InvalidTextureBinding, 19);
+CHIP_CUDA_ERROR(InvalidChannelDescriptor, 20);
+CHIP_CUDA_ERROR(AddressOfConstant, 22);
+CHIP_CUDA_ERROR(TextureFetchFailed, 23);
+CHIP_CUDA_ERROR(TextureNotBound, 24);
+CHIP_CUDA_ERROR(SynchronizationError, 25);
+CHIP_CUDA_ERROR(InvalidFilterSetting, 26);
+CHIP_CUDA_ERROR(InvalidNormSetting, 27);
+CHIP_CUDA_ERROR(MixedDeviceExecution, 28);
+CHIP_CUDA_ERROR(NotYetImplemented, 31);
+CHIP_CUDA_ERROR(MemoryValueTooLarge, 32);
+CHIP_CUDA_ERROR(StubLibrary, 34);
+CHIP_CUDA_ERROR(CallRequiresNewerDriver, 36);
+CHIP_CUDA_ERROR(InvalidSurface, 37);
+CHIP_CUDA_ERROR(DuplicateVariableName, 43);
+CHIP_CUDA_ERROR(DuplicateTextureName, 44);
+CHIP_CUDA_ERROR(DuplicateSurfaceName, 45);
+CHIP_CUDA_ERROR(IncompatibleDriverContext, 49);
+CHIP_CUDA_ERROR(LaunchMaxDepthExceeded, 65);
+CHIP_CUDA_ERROR(LaunchFileScopedTex, 66);
+CHIP_CUDA_ERROR(LaunchFileScopedSurf, 67);
+CHIP_CUDA_ERROR(SyncDepthExceeded, 68);
+CHIP_CUDA_ERROR(LaunchPendingCountExceeded, 69);
+CHIP_CUDA_ERROR(DeviceNotLicensed, 102);
+CHIP_CUDA_ERROR(SoftwareValidityNotEstablished, 103);
+CHIP_CUDA_ERROR(StartupFailure, 127);
+CHIP_CUDA_ERROR(NvlinkUncorrectable, 220);
+CHIP_CUDA_ERROR(JitCompilerNotFound, 221);
+CHIP_CUDA_ERROR(UnsupportedPtxVersion, 222);
+CHIP_CUDA_ERROR(JitCompilationDisabled, 223);
+CHIP_CUDA_ERROR(UnsupportedExecAffinity, 224);
+CHIP_CUDA_ERROR(LaunchIncompatibleTexturing, 703);
+CHIP_CUDA_ERROR(TooManyPeers, 711);
+CHIP_CUDA_ERROR(HardwareStackError, 714);
+CHIP_CUDA_ERROR(IllegalInstruction, 715);
+CHIP_CUDA_ERROR(MisalignedAddress, 716);
+CHIP_CUDA_ERROR(InvalidAddressSpace, 717);
+CHIP_CUDA_ERROR(InvalidPc, 718);
+CHIP_CUDA_ERROR(NotPermitted, 800);
+CHIP_CUDA_ERROR(SystemNotReady, 802);
+CHIP_CUDA_ERROR(SystemDriverMismatch, 803);
+CHIP_CUDA_ERROR(CompatNotSupportedOnDevice, 804);
+CHIP_CUDA_ERROR(MpsConnectionFailed, 805);
+CHIP_CUDA_ERROR(MpsRpcFailure, 806);
+CHIP_CUDA_ERROR(MpsServerNotReady, 807);
+CHIP_CUDA_ERROR(MpsMaxClientsReached, 808);
+CHIP_CUDA_ERROR(MpsMaxConnectionsReached, 809);
+CHIP_CUDA_ERROR(MpsClientTerminated, 810);
+CHIP_CUDA_ERROR(CdpNotSupported, 811);
+CHIP_CUDA_ERROR(CdpVersionMismatch, 812);
+CHIP_CUDA_ERROR(Timeout, 909);
+CHIP_CUDA_ERROR(ExternalDevice, 911);
+CHIP_CUDA_ERROR(InvalidClusterSize, 912);
+#undef CHIP_CUDA_ERROR
+// Does not fit hipError_t.
+static constexpr int cudaErrorApiFailureBase = 10000;
 using cudaEvent_t = hipEvent_t;
 using cudaFuncAttribute = hipFuncAttribute;
 #define cudaFuncAttributeMaxDynamicSharedMemorySize                            \

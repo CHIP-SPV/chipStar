@@ -169,3 +169,7 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# cuda_runtime.h must define every cudaError_t value of CUDA 12.0.
+add_compile_test(NAME TestFix3070ErrorCodes
+  COMPILE_OPTIONS "-fsyntax-only -Werror=switch TestFix3070ErrorCodes.cu")
