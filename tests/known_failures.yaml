@@ -123,7 +123,6 @@ ANY:
     Unit_hipStreamPerThreadTst_StrmQuery_StreamPerThreadTest: 'Timeout'
     Unit_hipStreamWaitEvent_Default_StreamTest: 'Timeout'
     Unit_hipStreamWaitEvent_DifferentStreams_StreamTest: 'Timeout'
-    Unit_hipStreamWaitEvent_Negative_StreamTest: 'Timeout'
     Unit_hipStrmPerThrdDefault_StreamPerThreadTest: 'Timeout'
     Unit_Host_Printf_PrintfTest: 'Timeout'
     Unit_Kernel_Launch_bounds_Negative_OutOfBounds_LaunchBoundsTest: 'Failed'
