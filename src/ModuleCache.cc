@@ -382,8 +382,8 @@ bool store(const std::string &CacheDir, std::string_view BackendTag,
     return true;
   };
 
-  bool Ok =
-      WriteAll(Header, HeaderSize) && WriteAll(Data, Size) && ::fsync(Fd) == 0;
+  // No fsync (40 ms on a hard disk): load() rejects a torn entry.
+  bool Ok = WriteAll(Header, HeaderSize) && WriteAll(Data, Size);
   Ok = (::close(Fd) == 0) && Ok; // NFS can surface write errors at close
   if (Ok)
     Ok = ::rename(Temp.c_str(), Final.c_str()) == 0;
