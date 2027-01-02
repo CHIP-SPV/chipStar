@@ -188,6 +188,12 @@ if(UNIX AND NOT APPLE)
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
 
+add_test(NAME TestFix2963GpuOverlap
+  COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc TestFix2963GpuOverlap.cu -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix2963GpuOverlap && ${CMAKE_CURRENT_BINARY_DIR}/TestFix2963GpuOverlap 2>&1"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+set_tests_properties(TestFix2963GpuOverlap PROPERTIES
+  PASS_REGULAR_EXPRESSION "PASS")
+
 # chipStar's <cuda_profiler_api.h> must be found, not NVIDIA's.
 add_compile_test(NAME TestFix2681ProfilerApi
   COMPILE_OPTIONS "-fsyntax-only -c profiler-api.cu")
