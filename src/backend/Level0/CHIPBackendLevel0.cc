@@ -617,7 +617,7 @@ bool CHIPEventLevel0::updateFinishStatus(bool ThrowErrorIfNotReady) {
   }
 
   if (zeStatus == ZE_RESULT_NOT_READY && ThrowErrorIfNotReady) {
-    CHIPERR_LOG_AND_THROW("chipstar::Event Not Ready", hipErrorNotReady);
+    throw CHIPNotReady();
   }
   if (zeStatus == ZE_RESULT_SUCCESS) {
     EventStatus_ = EVENT_STATUS_RECORDED;
