@@ -98,6 +98,7 @@ void SPVFuncInfo::visitClientArgsImpl(void **ClientArgList,
     const auto &ArgTI = ArgTypeInfo_[KernelArgIdx];
     auto ArgKind = ArgTI.Kind;
     auto ArgSize = ArgTI.Size;
+    auto ArgAlign = ArgTI.Alignment;
 
     if (ArgKind == SPVTypeKind::PODByRef) {
       // Users' POV the kernel argument is passed by value.
@@ -117,9 +118,11 @@ void SPVFuncInfo::visitClientArgsImpl(void **ClientArgList,
       continue;
 
     // Map kernel argument types to types as defined in HIP source code.
-    if (ArgKind == SPVTypeKind::Image)
+    if (ArgKind == SPVTypeKind::Image) {
       // Image argument replaced hipTextureObject_t argument.
       ArgKind = SPVTypeKind::Pointer;
+      ArgSize = ArgAlign = sizeof(void *);
+    }
 
     auto *ArgData = !ClientArgList ? nullptr : ClientArgList[ArgListIndex];
 
@@ -127,7 +130,9 @@ void SPVFuncInfo::visitClientArgsImpl(void **ClientArgList,
     assert((!ClientArgList || ArgData) && "nullptr in the argument list");
 
     ClientArg CArg{
-        {{ArgKind, ArgTI.StorageClass, ArgSize}, ArgListIndex, ArgData}};
+        {{ArgKind, ArgTI.StorageClass, ArgSize, ArgAlign},
+         ArgListIndex,
+         ArgData}};
     Visitor(CArg);
     ArgListIndex++;
   }
@@ -181,9 +186,9 @@ void SPVFuncInfo::visitKernelArgsImpl(void **ClientArgList,
       assert(ArgData && "nullptr in the argument list");
     }
 
-    KernelArg KArg{{{ArgKind, ArgTI.StorageClass, ArgSize, ArgTI.DevGlobalName,
-                     ArgTI.PushConstOffset, ArgTI.Binding, ArgTI.ByvalArgIndex,
-                     ArgTI.ByvalOffset},
+    KernelArg KArg{{{ArgKind, ArgTI.StorageClass, ArgSize, ArgTI.Alignment,
+                     ArgTI.DevGlobalName, ArgTI.PushConstOffset, ArgTI.Binding,
+                     ArgTI.ByvalArgIndex, ArgTI.ByvalOffset},
                     ArgIndex, ArgData}};
     Visitor(KArg);
 
