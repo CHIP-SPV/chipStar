@@ -43,6 +43,7 @@ namespace chipstar {
 class Queue;
 class Event;
 class ExecItem;
+class Kernel;
 } // namespace chipstar
 
 class CHIPGraph;
@@ -292,8 +293,10 @@ private:
   /// pointer to start of the kernel argument data for each kernel argument.
   std::vector<void *> ArgList_;
 
-  hipKernelNodeParams Params_;
+  hipKernelNodeParams Params_{};
   chipstar::ExecItem *ExecItem_ = nullptr;
+  /// Set for hipModule kernels, which have no host pointer to look up.
+  chipstar::Kernel *ModuleKernel_ = nullptr;
 
 public:
   /// Stored for Get/CopyAttributes; no backend acts on these hints.
@@ -310,6 +313,9 @@ public:
   CHIPGraphNodeKernel(const void *HostFunction, dim3 GridDim, dim3 BlockDim,
                       void **Args, size_t SharedMem);
 
+  CHIPGraphNodeKernel(chipstar::Kernel *ModuleKernel, dim3 GridDim,
+                      dim3 BlockDim, void **Args, size_t SharedMem);
+
   virtual ~CHIPGraphNodeKernel() override;
 
   virtual void execute(chipstar::Queue *Queue) const override;
@@ -323,9 +329,11 @@ public:
    *
    * Copies the argument bytes, so Params.kernelParams only has to stay valid
    * for the call, and rebuilds the exec item so that the next execute()
-   * launches with these parameters.
+   * launches with these parameters. ModuleKernel is the kernel of a hipModule;
+   * without it an unchanged Params.func keeps the node's current kernel.
    */
-  void setParams(const hipKernelNodeParams &Params);
+  void setParams(const hipKernelNodeParams &Params,
+                 chipstar::Kernel *ModuleKernel = nullptr);
   /**
    * @brief Createa a copy of this node
    * Must copy over all the arguments

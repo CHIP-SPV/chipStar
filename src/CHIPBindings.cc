@@ -7034,17 +7034,9 @@ static inline hipError_t hipModuleLaunchKernelInternal(
   dim3 Block(BlockDimX, BlockDimY, BlockDimZ);
 
   auto ChipKernel = static_cast<chipstar::Kernel *>(Kernel);
-  auto *ChipModule = ChipKernel->getModule();
-  auto *Device = Backend->getActiveDevice();
-  {
-    LOCK(Device->DeviceVarMtx);
-    ChipModule->prepareDeviceVariablesNoLock(Device, ChipQueue);
-  }
 
-  if (KernelParams)
-    ChipQueue->launchKernel(ChipKernel, Grid, Block, KernelParams,
-                            SharedMemBytes);
-  else {
+  std::vector<void *> ParamBuffer;
+  if (!KernelParams) {
     // Convert the "extra" argument passing style to KernelParams's
     // format (an array of pointers to the argument data) for avoiding
     // adding another argument processing logic in the downstream.
@@ -7066,15 +7058,24 @@ static inline hipError_t hipModuleLaunchKernelInternal(
     if (!ExtraArgBuf) // Null argument pointer.
       return hipErrorInvalidValue;
 
-    auto ChipKernel = static_cast<chipstar::Kernel *>(Kernel);
-
     auto *FuncInfo = ChipKernel->getFuncInfo();
-    auto ParamBuffer = convertExtraArgsToPointerArray(ExtraArgBuf, *FuncInfo);
-
-    ChipQueue->launchKernel(ChipKernel, Grid, Block, ParamBuffer.data(),
-                            SharedMemBytes);
+    ParamBuffer = convertExtraArgsToPointerArray(ExtraArgBuf, *FuncInfo);
+    KernelParams = ParamBuffer.data();
   }
 
+  if (ChipQueue->captureIntoGraph<CHIPGraphNodeKernel>(
+          ChipKernel, Grid, Block, KernelParams, SharedMemBytes))
+    return hipSuccess;
+
+  auto *ChipModule = ChipKernel->getModule();
+  auto *Device = Backend->getActiveDevice();
+  {
+    LOCK(Device->DeviceVarMtx);
+    ChipModule->prepareDeviceVariablesNoLock(Device, ChipQueue);
+  }
+
+  ChipQueue->launchKernel(ChipKernel, Grid, Block, KernelParams,
+                          SharedMemBytes);
   handleAbortRequest(*ChipQueue, *ChipKernel->getModule());
   return hipSuccess;
 }
