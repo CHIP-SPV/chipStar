@@ -602,6 +602,8 @@ public:
   virtual ~CHIPQueueVulkan() override;
 
   virtual void recordEvent(chipstar::Event *Event) override;
+  virtual void addCallback(hipStreamCallback_t Callback,
+                           void *UserData) override;
   virtual bool isEmptyQueue() override { return IsEmptyQueue_.load(); }
   virtual std::shared_ptr<chipstar::Event>
   memCopyAsyncImpl(void *Dst, const void *Src, size_t Size,

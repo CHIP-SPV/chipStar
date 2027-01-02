@@ -597,11 +597,10 @@ CHIPCallbackDataVulkan::CHIPCallbackDataVulkan(hipStreamCallback_t CallbackF,
                                                 chipstar::Queue *ChipQueue)
     : chipstar::CallbackData(CallbackF, CallbackArgs, ChipQueue) {
   GpuReady = ChipQueue->enqueueMarkerImpl();
-  // Later submits on the queue wait on the GPU until the callback has run.
-  auto *QVk = static_cast<CHIPQueueVulkan *>(ChipQueue);
-  DoneValue = QVk->reserveTimelineValue();
   if (GpuReady)
     GpuReady->Msg = "CallbackGpuReady";
+  // CHIPQueueVulkan::addCallback reserves DoneValue after queueing so a failed
+  // enqueue never advances TimelineValue_ or signals ahead of GpuReady.
 }
 
 // ============================================================================
@@ -3515,6 +3514,22 @@ CHIPQueueVulkan::CHIPQueueVulkan(chipstar::Device *ChipDevice,
 
   // Every stream shares one VkQueue, so there is only one priority.
   (void)Priority;
+}
+
+void CHIPQueueVulkan::addCallback(hipStreamCallback_t Callback,
+                                  void *UserData) {
+  std::unique_ptr<CHIPCallbackDataVulkan> CallbackData(
+      static_cast<CHIPCallbackDataVulkan *>(
+          ::Backend->createCallbackData(Callback, UserData, this)));
+  {
+    LOCK(::Backend->CallbackQueueMtx);
+    ::Backend->CallbackQueue.push(CallbackData.get());
+    // Reserve after push succeeds while holding CallbackQueueMtx so the event
+    // monitor cannot observe DoneValue == 0 and a failed push never advances
+    // TimelineValue_ or signals ahead of GpuReady.
+    CallbackData->DoneValue = reserveTimelineValue();
+  }
+  CallbackData.release();
 }
 
 CHIPQueueVulkan::~CHIPQueueVulkan() {
