@@ -1601,8 +1601,8 @@ public:
               return Cmp && isa<ConstantPointerNull>(Cmp->getOperand(1));
             }))
           NullChecked.push_back(LI);
-    if (!Changed && Calls.empty() && Targets.empty() && NullChecked.empty())
-      return PreservedAnalyses::all();
+    if (Calls.empty() && Targets.empty() && NullChecked.empty())
+      return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
 
     for (auto [F, Id] : Targets)
       F->replaceUsesWithIf(ConstantExpr::getIntToPtr(Id, F->getType()),
@@ -1622,13 +1622,6 @@ public:
 
     for (LoadInst *Load : NullChecked)
       loadAsInteger(Load);
-
-    // Compare a number still dressed as a pointer, such as a kernel argument,
-    // as the integer it is.
-    for (Function &F : M)
-      for (Instruction &I : make_early_inc_range(instructions(F)))
-        if (auto *Cmp = dyn_cast<ICmpInst>(&I))
-          compareAsIntegers(Cmp);
 
     for (CallInst *CI : Calls) {
       IRBuilder<> B(CI);
@@ -1684,54 +1677,29 @@ public:
   }
 
 private:
-  // The number of the function V stands for, or 0 for null, if V is constant.
-  static Constant *number(Value *V) {
-    if (isa<ConstantPointerNull>(V))
-      return ConstantInt::get(Type::getInt64Ty(V->getContext()), 0);
-    auto *CE = dyn_cast<ConstantExpr>(V);
-    return CE && CE->getOpcode() == Instruction::IntToPtr &&
-                   CE->getOperand(0)->getType()->isIntegerTy(64)
-               ? CE->getOperand(0)
-               : nullptr;
-  }
-
-  static void compareAsIntegers(ICmpInst *Cmp) {
-    auto AsInteger = [](Value *V) -> Value * {
-      auto *I = dyn_cast<IntToPtrInst>(V);
-      return I && I->getOperand(0)->getType()->isIntegerTy(64)
-                 ? I->getOperand(0)
-                 : number(V);
-    };
-    Value *Op0 = Cmp->getOperand(0), *Op1 = Cmp->getOperand(1);
-    if (!Op0->getType()->isPointerTy() ||
-        Op0->getType()->getPointerAddressSpace() ||
-        (!isa<IntToPtrInst>(Op0) && !isa<IntToPtrInst>(Op1)))
-      return;
-    Value *A = AsInteger(Op0), *B = AsInteger(Op1);
-    if (!A || !B)
-      return;
-    Cmp->replaceAllUsesWith(
-        IRBuilder<>(Cmp).CreateICmp(Cmp->getPredicate(), A, B));
-    Cmp->eraseFromParent();
-    for (Value *Op : {Op0, Op1})
-      if (auto *I = dyn_cast<IntToPtrInst>(Op); I && I->use_empty())
-        I->eraseFromParent();
-  }
-
   // The integer to store when SI stores a function's number, or one of a
   // select's two, else null.
   static Value *storedNumber(StoreInst *SI) {
+    auto Number = [](Value *V) -> Constant * {
+      if (isa<ConstantPointerNull>(V))
+        return ConstantInt::get(Type::getInt64Ty(V->getContext()), 0);
+      auto *CE = dyn_cast<ConstantExpr>(V);
+      return CE && CE->getOpcode() == Instruction::IntToPtr &&
+                     CE->getOperand(0)->getType()->isIntegerTy(64)
+                 ? CE->getOperand(0)
+                 : nullptr;
+    };
     Value *V = SI->getValueOperand();
     if (!V->getType()->isPointerTy() || V->getType()->getPointerAddressSpace())
       return nullptr;
     if (auto *Sel = dyn_cast<SelectInst>(V)) {
       Value *T = Sel->getTrueValue(), *F = Sel->getFalseValue();
-      Constant *TN = number(T), *FN = number(F);
+      Constant *TN = Number(T), *FN = Number(F);
       if (!TN || !FN || (!isa<ConstantExpr>(T) && !isa<ConstantExpr>(F)))
         return nullptr;
       return IRBuilder<>(SI).CreateSelect(Sel->getCondition(), TN, FN);
     }
-    return number(V);
+    return Number(V);
   }
 
   // Loaded as an integer, a function pointer in a struct or a device variable
@@ -3826,6 +3794,47 @@ public:
 // and aligned (Kokkos' scratch allocator) is computed as an offset instead.
 class HipVulkanSharedIntToPtrPass
     : public HipRequiredPassInfoMixin<HipVulkanSharedIntToPtrPass> {
+  // The integer behind a generic pointer that only stands for a number, such
+  // as a function pointer argument, or null.
+  static Value *asInteger(Value *V) {
+    auto *I64 = Type::getInt64Ty(V->getContext());
+    if (isa<ConstantPointerNull>(V))
+      return ConstantInt::get(I64, 0);
+    auto *O = dyn_cast<Operator>(V);
+    return O && O->getOpcode() == Instruction::IntToPtr &&
+                   O->getOperand(0)->getType() == I64
+               ? O->getOperand(0)
+               : nullptr;
+  }
+
+  // Logical SPIR-V cannot make such a pointer, so use the number itself.
+  static bool dropFunctionPointerCasts(Function &F) {
+    bool Changed = false;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      Value *New = nullptr;
+      if (isa<PtrToIntInst>(I) || isa<ICmpInst>(I)) {
+        Value *Op = I.getOperand(0);
+        if (!Op->getType()->isPointerTy() ||
+            Op->getType()->getPointerAddressSpace())
+          continue;
+        if (auto *Cmp = dyn_cast<ICmpInst>(&I)) {
+          Value *Op1 = I.getOperand(1);
+          Value *A = asInteger(Op), *B = asInteger(Op1);
+          if (A && B && (isa<IntToPtrInst>(Op) || isa<IntToPtrInst>(Op1)))
+            New = IRBuilder<>(Cmp).CreateICmp(Cmp->getPredicate(), A, B);
+        } else if (isa<IntToPtrInst>(Op) && I.getType()->isIntegerTy(64)) {
+          New = asInteger(Op);
+        }
+      }
+      if (!New)
+        continue;
+      I.replaceAllUsesWith(New);
+      I.eraseFromParent();
+      Changed = true;
+    }
+    return Changed;
+  }
+
   // The variable V points into, or null. Sets Align to what V's masks assume.
   static GlobalVariable *sharedBase(Value *V, uint64_t &Align) {
     if (auto *P = dyn_cast<PtrToIntOperator>(V)) {
@@ -3895,7 +3904,7 @@ class HipVulkanSharedIntToPtrPass
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
-    bool Changed = false;
+    bool Changed = dropFunctionPointerCasts(F);
     // A constant integer round trip cancels out; address spaces are not
     // inferred through it.
     for (Instruction &I : instructions(F))
