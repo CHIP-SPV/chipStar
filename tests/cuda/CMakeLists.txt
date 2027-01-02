@@ -136,6 +136,9 @@ add_compile_test(NAME cucc-host-modf
 add_compile_test(NAME cucc-cuda-thread-apis
   COMPILE_OPTIONS "-c cuda-thread-apis.cu -o /dev/null")
 
+add_compile_test(NAME TestFix3206SincosFloat
+  COMPILE_OPTIONS "-c TestFix3206SincosFloat.cu -o /dev/null")
+
 # Match nvcc's -x behavior. It applies globally unlike in other compilers.
 # DISABLED: hipcc does not currently process '-x hip cuda-inside.cpp
 #           cuda-inside.c' line correctly.
