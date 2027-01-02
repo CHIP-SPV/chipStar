@@ -190,16 +190,13 @@ __HIP_OVERLOAD2(double, pow)
 
 namespace std {
 __HIP_OVERLOAD1(long, lrint);
-__HIP_OVERLOAD1(double, lgamma);
 __HIP_OVERLOAD1(double, erfc);
-__HIP_OVERLOAD1(double, erf);
 __HIP_OVERLOAD1(double, tanh);
 __HIP_OVERLOAD1(double, cosh);
 __HIP_OVERLOAD1(double, sinh);
 __HIP_OVERLOAD1(double, atan);
 __HIP_OVERLOAD1(double, acos);
 __HIP_OVERLOAD1(double, asin);
-__HIP_OVERLOAD1(double, tan);
 
 // libstdc++ pulls the C `modf` into std with a using-declaration, which covers
 // the double overload, but its float overload is a host-only inline. The device
