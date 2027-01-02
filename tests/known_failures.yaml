@@ -230,7 +230,6 @@ ANY:
     Unit_hipGraph_BasicFunctional_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipMemsetAsync_QueueJobsMultithreaded_MultiThreadTest: 'Failed'
     Unit_hipStreamAddCaptureDependencies_Positive_Functional_GraphsTest2: 'All HIP graph API and stream capture tests'
-    Unit_hipStreamBeginCapture_Negative_CheckingSyncDuringCapture_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipStreamBeginCapture_StreamSync_OngoingCapture_MThread_GraphsTest1: 'All HIP graph API and stream capture tests'
     Unit_hipStreamEndCapture_Negative_Thread_GraphsTest2: 'All HIP graph API and stream capture tests'
     Unit_hipStreamEndCapture_Thread_Negative_GraphsTest2: 'All HIP graph API and stream capture tests'
