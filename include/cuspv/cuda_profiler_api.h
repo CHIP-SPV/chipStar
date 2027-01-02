@@ -26,12 +26,8 @@
 
 #include <cuda_runtime.h>
 
-// The HIP functions are deprecated, the CUDA ones are not; they return
-// hipErrorNotSupported.
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-static inline cudaError_t cudaProfilerStart(void) { return hipProfilerStart(); }
-static inline cudaError_t cudaProfilerStop(void) { return hipProfilerStop(); }
-#pragma GCC diagnostic pop
+// No profiler is ever attached, so there is nothing to start or stop.
+static inline cudaError_t cudaProfilerStart(void) { return cudaSuccess; }
+static inline cudaError_t cudaProfilerStop(void) { return cudaSuccess; }
 
 #endif
