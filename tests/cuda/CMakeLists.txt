@@ -99,6 +99,9 @@ add_compile_test(NAME TestFix2785CuccNvccReleaseLine
 set_tests_properties(TestFix2785CuccNvccReleaseLine PROPERTIES
   PASS_REGULAR_EXPRESSION "release [0-9]+\\.[0-9]+, V[0-9]+\\.[0-9]+\\.[0-9]+")
 
+add_compile_test(NAME TestFix3207DriverApi
+  COMPILE_OPTIONS "-c TestFix3207DriverApi.cu -o /dev/null")
+
 # -g must reach the compiler and not be taken as an abbreviation of -gencode.
 add_compile_test(NAME TestFix2677CuccDebug
   COMPILE_OPTIONS "-Xcompiler -g -Xcompiler=-Wall hello.cu -c -o /dev/null")
