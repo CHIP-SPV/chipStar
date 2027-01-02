@@ -2007,6 +2007,20 @@ static void validateDevicePtr(bool IsDevice, const char *Role,
   }
 }
 
+// Kernel syncs overwrite a registered buffer's device range from its host range.
+void chipstar::Queue::copyToRegisteredHost(const chipstar::AllocationInfo *AI,
+                                           const void *Ptr, size_t Size) {
+  if (!AI || !AI->IsHostRegistered || !AI->DevPtr)
+    return;
+  auto *Dev = static_cast<const char *>(AI->DevPtr);
+  auto *P = static_cast<const char *>(Ptr);
+  if (P < Dev || P >= Dev + AI->Size)
+    return;
+  size_t Offset = P - Dev;
+  memCopyAsyncImpl(static_cast<char *>(AI->HostPtr) + Offset, Ptr,
+                   std::min(Size, AI->Size - Offset), hipMemcpyDeviceToHost);
+}
+
 hipError_t chipstar::Queue::memCopy(void *Dst, const void *Src, size_t Size,
                                     hipMemcpyKind Kind) {
 
@@ -2029,6 +2043,7 @@ hipError_t chipstar::Queue::memCopy(void *Dst, const void *Src, size_t Size,
   validateDevicePtr(SrcDev, "source", SrcAllocInfo);
 
   ChipEvent = memCopyAsyncImpl(Dst, Src, Size, Kind);
+  copyToRegisteredHost(DstAllocInfo, Dst, Size);
 
   mapHostAlloc(this, SrcAllocInfo);
   mapHostAlloc(this, DstAllocInfo);
@@ -2056,6 +2071,7 @@ void chipstar::Queue::memCopyAsync(void *Dst, const void *Src, size_t Size,
   validateDevicePtr(SrcDev, "source", SrcAllocInfo);
 
   std::shared_ptr<chipstar::Event> ChipEvent = memCopyAsyncImpl(Dst, Src, Size, Kind);
+  copyToRegisteredHost(DstAllocInfo, Dst, Size);
 
   mapHostAlloc(this, SrcAllocInfo);
   mapHostAlloc(this, DstAllocInfo);
@@ -2078,6 +2094,7 @@ void chipstar::Queue::memCopyAsync2D(void *Dst, size_t DPitch, const void *Src,
   // perform the copy
   for (size_t i = 0; i < Height; ++i) {
     ChipEvent = memCopyAsyncImpl(Dst, Src, Width, Kind);
+    copyToRegisteredHost(DstAllocInfo, Dst, Width);
     ChipEvent->Msg = "memCopyAsync2D";
     Src = (char *)Src + SPitch;
     Dst = (char *)Dst + DPitch;

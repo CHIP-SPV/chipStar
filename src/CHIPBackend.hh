@@ -2517,6 +2517,8 @@ public:
                    hipMemcpyKind Kind) = 0;
   void memCopyAsync(void *Dst, const void *Src, size_t Size,
                     hipMemcpyKind Kind);
+  void copyToRegisteredHost(const chipstar::AllocationInfo *AI, const void *Ptr,
+                            size_t Size);
   void memCopyAsync2D(void *Dst, size_t DPitch, const void *Src, size_t SPitch,
                       size_t Width, size_t Height, hipMemcpyKind Kind);
 
