@@ -411,6 +411,10 @@ static void emitGlobalVarInitBody(Module &M, IRBuilder<> &Builder,
   assert(GVar->getValueType()->isIntegerTy(64));
   assert(OriginalGVar->hasInitializer());
 
+  // Nothing to write, and Vulkan cannot store an undef struct holding a pointer.
+  if (isa<UndefValue>(OriginalGVar->getInitializer()))
+    return;
+
   // GVar is i64; load and convert to pointer.
   auto *PtrAS = PointerType::get(M.getContext(), SpirvCrossWorkGroupAS);
 
