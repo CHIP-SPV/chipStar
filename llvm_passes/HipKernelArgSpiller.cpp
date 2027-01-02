@@ -123,7 +123,7 @@ static size_t getArgumentSize(const Argument &Arg) {
   auto &DL = Arg.getParent()->getParent()->getDataLayout();
   if (Arg.hasByValAttr()) // Byval pointees travel in the kernel arg buffer.
     return DL.getTypeStoreSize(Arg.getParamByValType());
-  return DL.getTypeStoreSize(Arg.getType());
+  return DL.getTypeAllocSize(Arg.getType());
 }
 
 static bool canSpill(const Argument &Arg) {
@@ -327,7 +327,10 @@ static bool spillKernelArgs(Function *F) {
     size_t AllocSize = AllocSizeInBits / 8u;
     B.CreateMemCpy(LocalCopy, LocalCopy->getAlign(), NewArg, SrcAlign,
                    AllocSize);
-    CallArgs.push_back(LocalCopy);
+    // The original takes a non-byval argument by value, not by pointer.
+    CallArgs.push_back(OrigArg.hasByValAttr()
+                           ? static_cast<Value *>(LocalCopy)
+                           : B.CreateLoad(AllocaTy, LocalCopy));
   }
 
   auto *Call = B.CreateCall(F, CallArgs); // Call the original kernel.
