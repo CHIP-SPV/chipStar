@@ -49,6 +49,19 @@ add_compile_test(NAME cucc-user-atomic-minmax
 add_compile_test(NAME cucc-device-headers
   COMPILE_OPTIONS "-c device-headers.cu -o /dev/null")
 
+# nvcc's -prec-div/-prec-sqrt and -Xptxas/--ptxas-options must be accepted.
+add_compile_test(NAME TestFix2962CuccPrecDiv
+  COMPILE_OPTIONS
+  "-prec-div=false -prec-sqrt=false --prec-div=true --prec-sqrt true \
+  hello.cu -c -o /dev/null")
+
+add_compile_test(NAME TestFix2962CuccXptxas
+  COMPILE_OPTIONS
+  "-Xptxas -v --ptxas-options=-O3 -Xptxas=-dlcm=ca hello.cu -c -o /dev/null")
+# A leaked '-v' would make cucc verbose.
+set_tests_properties(TestFix2962CuccXptxas PROPERTIES
+  FAIL_REGULAR_EXPRESSION "#\\$ TOP=")
+
 # nvcc allows and ignores '-std=c++##' for C inputs.
 add_compile_test(NAME cucc-std-plus-c-input
   COMPILE_OPTIONS "-std=c++17 some.c -E -o /dev/null")

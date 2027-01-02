@@ -256,6 +256,32 @@ def expand_options_file(path: str) -> List[str]:
     return opts
 
 
+def drop_ignored_nvcc_options(argv: List[str]) -> List[str]:
+    """Drop -prec-div/-prec-sqrt/-Xptxas options (and values) before argparse sees them.
+
+    As argparse options they would break abbreviations such as -p, and
+    argparse would take the '-v' of '-Xptxas -v' as --verbose.
+    """
+    out = []
+    args_iter = iter(argv)
+    for arg in args_iter:
+        name = arg.split("=", 1)[0]
+        has_value = "=" in arg
+        if name in ("-Xptxas", "--ptxas-options"):
+            if not has_value:
+                next(args_iter, None)
+        elif name in ("-prec-div", "--prec-div", "-prec-sqrt", "--prec-sqrt"):
+            warn(f"Ignored option '{name}'")
+            if not has_value:
+                # Peek: only consume a following true/false.
+                nxt = next(args_iter, None)
+                if nxt not in ("true", "false") and nxt is not None:
+                    out.append(nxt)
+        else:
+            out.append(arg)
+    return out
+
+
 def filter_args_for_hipcc(arg_list: List[str]) -> List[str]:
     """Filter out arguments on the way to hipcc.
     """
@@ -414,6 +440,7 @@ def main():
 
     # argparse would read -g as an abbreviation of -gencode; clang takes --debug as -g.
     argv = ["--debug" if arg == "-g" else arg for arg in argv]
+    argv = drop_ignored_nvcc_options(argv)
     known_args, other_args = prepare_argparser().parse_known_args(argv)
 
     if known_args.default_stream == "per-thread":
