@@ -387,7 +387,7 @@ extern "C++" inline __device__ float __powf(float x, float y) {
 #ifdef CHIP_FAST_MATH
     return native_exp2(y * native_log2(x));
 #else
-    return pow(x, y);
+    return powf(x, y);
 #endif
 }
 
