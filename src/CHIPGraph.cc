@@ -163,7 +163,7 @@ CHIPGraphNodeKernel::CHIPGraphNodeKernel(const CHIPGraphNodeKernel &Other)
   // Other.Params_.kernelParams points into Other's own argument buffer.
   // Going through setParams() gives the copy its own argument bytes, exec
   // item and kernel handle, so it does not depend on Other staying alive.
-  setParams(Other.Params_);
+  setParams(Other.Params_, Other.ModuleKernel_);
 }
 
 CHIPGraphNode *CHIPGraphNodeKernel::clone() const {
@@ -199,12 +199,22 @@ void CHIPGraphNodeMemcpy::execute(chipstar::Queue *Queue) const {
                             hipErrorTbd);
   }
 }
+
+static void prepareModuleVariables(chipstar::Kernel *Kernel,
+                                   chipstar::Device *Dev,
+                                   chipstar::Queue *Queue) {
+  LOCK(Dev->DeviceVarMtx); // chipstar::Module::prepareDeviceVariablesNoLock()
+  Kernel->getModule()->prepareDeviceVariablesNoLock(Dev, Queue);
+}
+
 void CHIPGraphNodeKernel::execute(chipstar::Queue *Queue) const {
   // Ensure the kernel module's device variables are allocated before launch.
   // The normal hipLaunchKernel path does this, but graph-node execution
   // bypasses it — which matters when globals are lowered to kernel arguments
   // (their device address must be bound at launch).
-  if (auto *K = ExecItem_->getKernel())
+  if (ModuleKernel_)
+    prepareModuleVariables(ModuleKernel_, Queue->getDevice(), Queue);
+  else if (auto *K = ExecItem_->getKernel())
     if (const void *HPtr = K->getHostPtr())
       Queue->getDevice()->prepareDeviceVariables(HostPtr(HPtr));
   Queue->launch(ExecItem_);
@@ -229,9 +239,26 @@ CHIPGraphNodeKernel::CHIPGraphNodeKernel(const void *HostFunction, dim3 GridDim,
   setParams(Params);
 }
 
-void CHIPGraphNodeKernel::setParams(const hipKernelNodeParams &Params) {
+CHIPGraphNodeKernel::CHIPGraphNodeKernel(chipstar::Kernel *ModuleKernel,
+                                         dim3 GridDim, dim3 BlockDim,
+                                         void **Args, size_t SharedMem)
+    : CHIPGraphNode(hipGraphNodeTypeKernel) {
+  hipKernelNodeParams Params = {};
+  Params.func = static_cast<hipFunction_t>(ModuleKernel);
+  Params.gridDim = GridDim;
+  Params.blockDim = BlockDim;
+  Params.sharedMemBytes = SharedMem;
+  Params.kernelParams = Args;
+  setParams(Params, ModuleKernel);
+}
+
+void CHIPGraphNodeKernel::setParams(const hipKernelNodeParams &Params,
+                                    chipstar::Kernel *ModuleKernel) {
   auto *Dev = Backend->getActiveDevice();
-  chipstar::Kernel *ChipKernel = Dev->findKernel(HostPtr(Params.func));
+  if (!ModuleKernel && Params.func == Params_.func)
+    ModuleKernel = ModuleKernel_;
+  chipstar::Kernel *ChipKernel =
+      ModuleKernel ? ModuleKernel : Dev->findKernel(HostPtr(Params.func));
   if (!ChipKernel)
     CHIPERR_LOG_AND_THROW("Could not find requested kernel",
                           hipErrorInvalidDeviceFunction);
@@ -251,6 +278,7 @@ void CHIPGraphNodeKernel::setParams(const hipKernelNodeParams &Params) {
   Params_.sharedMemBytes = Params.sharedMemBytes;
   Params_.extra = Params.extra;
   Params_.kernelParams = ArgList_.data();
+  ModuleKernel_ = ModuleKernel;
 
   delete ExecItem_;
   ExecItem_ = Backend->createExecItem(Params_.gridDim, Params_.blockDim,
@@ -264,7 +292,10 @@ void CHIPGraphNodeKernel::setParams(const hipKernelNodeParams &Params) {
   // setupAllArgs() binds implicit device-global address arguments, so the
   // module's device variables must be allocated first. The normal launch path
   // does this, but a graph node is built before any launch.
-  Dev->prepareDeviceVariables(HostPtr(Params_.func));
+  if (ModuleKernel_)
+    prepareModuleVariables(ModuleKernel_, Dev, Dev->getDefaultQueue());
+  else
+    Dev->prepareDeviceVariables(HostPtr(Params_.func));
   ExecItem_->setupAllArgs();
 }
 
