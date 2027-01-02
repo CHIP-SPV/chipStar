@@ -230,6 +230,13 @@ atomicMin_system(unsigned int *address, unsigned int val) {
   return __chip_atomic_min_system_u(address, val);
 }
 
+extern "C" __device__ unsigned long long
+__chip_atomic_min_system_l(unsigned long long *address, unsigned long long val);
+extern "C++" inline __device__ unsigned long long
+atomicMin_system(unsigned long long *address, unsigned long long val) {
+  return __chip_atomic_min_system_l(address, val);
+}
+
 extern "C" __device__ long long __chip_atomic_min_system_ll(long long *address, long long val);
 extern "C++" inline __device__ long long atomicMin_system(long long *address, long long val) {
   return __chip_atomic_min_system_ll(address, val);
@@ -288,6 +295,13 @@ __chip_atomic_max_system_u(unsigned int *address, unsigned int val);
 extern "C++" inline __device__ unsigned int
 atomicMax_system(unsigned int *address, unsigned int val) {
   return __chip_atomic_max_system_u(address, val);
+}
+
+extern "C" __device__ unsigned long long
+__chip_atomic_max_system_l(unsigned long long *address, unsigned long long val);
+extern "C++" inline __device__ unsigned long long
+atomicMax_system(unsigned long long *address, unsigned long long val) {
+  return __chip_atomic_max_system_l(address, val);
 }
 
 extern "C" __device__ long long __chip_atomic_max_system_ll(long long *address, long long val);
@@ -431,6 +445,11 @@ atomicAnd(unsigned long long *address, unsigned long long val) {
   return __chip_atomic_and_l(address, val);
 }
 
+extern "C++" inline __device__ long long
+atomicAnd(long long *address, long long val) {
+  return atomicAnd(reinterpret_cast<unsigned long long *>(address), val);
+}
+
 extern "C" __device__ int __chip_atomic_and_system_i(int *address, int val);
 extern "C++" inline __device__ int atomicAnd_system(int *address, int val) {
   return __chip_atomic_and_system_i(address, val);
@@ -448,6 +467,11 @@ __chip_atomic_and_system_l(unsigned long long *address, unsigned long long val);
 extern "C++" inline __device__ unsigned long long
 atomicAnd_system(unsigned long long *address, unsigned long long val) {
   return __chip_atomic_and_system_l(address, val);
+}
+
+extern "C++" inline __device__ long long
+atomicAnd_system(long long *address, long long val) {
+  return atomicAnd_system(reinterpret_cast<unsigned long long *>(address), val);
 }
 
 extern "C" __device__ int __chip_atomic_or_i(int *address, int val);
@@ -469,6 +493,11 @@ atomicOr(unsigned long long int *address, unsigned long long val) {
   return __chip_atomic_or_l(address, val);
 }
 
+extern "C++" inline __device__ long long
+atomicOr(long long *address, long long val) {
+  return atomicOr(reinterpret_cast<unsigned long long *>(address), val);
+}
+
 extern "C" __device__ int __chip_atomic_or_system_i(int *address, int val);
 extern "C++" inline __device__ int atomicOr_system(int *address, int val) {
   return __chip_atomic_or_system_i(address, val);
@@ -486,6 +515,11 @@ __chip_atomic_or_system_l(unsigned long long *address, unsigned long long val);
 extern "C++" inline __device__ unsigned long long
 atomicOr_system(unsigned long long *address, unsigned long long val) {
   return __chip_atomic_or_system_l(address, val);
+}
+
+extern "C++" inline __device__ long long
+atomicOr_system(long long *address, long long val) {
+  return atomicOr_system(reinterpret_cast<unsigned long long *>(address), val);
 }
 
 extern "C" __device__ int __chip_atomic_xor_i(int *address, int val);
@@ -507,6 +541,11 @@ atomicXor(unsigned long long *address, unsigned long long val) {
   return __chip_atomic_xor_l(address, val);
 }
 
+extern "C++" inline __device__ long long
+atomicXor(long long *address, long long val) {
+  return atomicXor(reinterpret_cast<unsigned long long *>(address), val);
+}
+
 extern "C" __device__ int __chip_atomic_xor_system_i(int *address, int val);
 extern "C++" inline __device__ int atomicXor_system(int *address, int val) {
   return __chip_atomic_xor_system_i(address, val);
@@ -524,6 +563,11 @@ __chip_atomic_xor_system_l(unsigned long long *address, unsigned long long val);
 extern "C++" inline __device__ unsigned long long
 atomicXor_system(unsigned long long *address, unsigned long long val) {
   return __chip_atomic_xor_system_l(address, val);
+}
+
+extern "C++" inline __device__ long long
+atomicXor_system(long long *address, long long val) {
+  return atomicXor_system(reinterpret_cast<unsigned long long *>(address), val);
 }
 
 // Undocumented
@@ -638,6 +682,10 @@ extern "C++" inline __device__ unsigned long long
 atomicMin_block(unsigned long long *address, unsigned long long val) {
   return atomicMin(address, val);
 }
+extern "C++" inline __device__ long long
+atomicMin_block(long long *address, long long val) {
+  return atomicMin(address, val);
+}
 extern "C++" inline __device__ unsigned long
 atomicMin_block(unsigned long *address, unsigned long val) {
   return atomicMin(address, val);
@@ -662,6 +710,10 @@ atomicMax_block(unsigned int *address, unsigned int val) {
 }
 extern "C++" inline __device__ unsigned long long
 atomicMax_block(unsigned long long *address, unsigned long long val) {
+  return atomicMax(address, val);
+}
+extern "C++" inline __device__ long long
+atomicMax_block(long long *address, long long val) {
   return atomicMax(address, val);
 }
 extern "C++" inline __device__ unsigned long
@@ -707,6 +759,10 @@ extern "C++" inline __device__ unsigned long long
 atomicAnd_block(unsigned long long *address, unsigned long long val) {
   return atomicAnd(address, val);
 }
+extern "C++" inline __device__ long long
+atomicAnd_block(long long *address, long long val) {
+  return atomicAnd(address, val);
+}
 extern "C++" inline __device__ int atomicOr_block(int *address, int val) {
   return atomicOr(address, val);
 }
@@ -718,6 +774,10 @@ extern "C++" inline __device__ unsigned long long
 atomicOr_block(unsigned long long *address, unsigned long long val) {
   return atomicOr(address, val);
 }
+extern "C++" inline __device__ long long
+atomicOr_block(long long *address, long long val) {
+  return atomicOr(address, val);
+}
 extern "C++" inline __device__ int atomicXor_block(int *address, int val) {
   return atomicXor(address, val);
 }
@@ -727,6 +787,10 @@ atomicXor_block(unsigned int *address, unsigned int val) {
 }
 extern "C++" inline __device__ unsigned long long
 atomicXor_block(unsigned long long *address, unsigned long long val) {
+  return atomicXor(address, val);
+}
+extern "C++" inline __device__ long long
+atomicXor_block(long long *address, long long val) {
   return atomicXor(address, val);
 }
 
