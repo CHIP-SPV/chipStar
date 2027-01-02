@@ -169,3 +169,7 @@ if(UNIX AND NOT APPLE)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   set_tests_properties(cucc-implicit-dlink PROPERTIES PASS_REGULAR_EXPRESSION "PASS")
 endif()
+
+# A C file must compile without the C++ cuda_runtime.h forced include.
+add_compile_test(NAME TestFix3064CFile
+  COMPILE_OPTIONS "-c TestFix3064CFile.c -o /dev/null")

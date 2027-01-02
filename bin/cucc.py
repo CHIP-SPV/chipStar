@@ -207,7 +207,7 @@ def determine_input_languages(arg_list: List[str], xmode: Optional[str] = None) 
             modes.add('c')
         elif ext == ".cu":
             modes.add('cuda')
-        elif ext in {'.cpp', '.cc'}:
+        elif ext in {'.cpp', '.cc', '.cxx'}:
             modes.add('c++')
 
     return modes
@@ -424,8 +424,10 @@ def main():
     languages = determine_input_languages(other_args, known_args.x)
 
     hipcc_args = [get_hipcc(), "-isystem", get_cuda_include_dir()]
-    hipcc_args.append("-include")
-    hipcc_args.append(get_cuda_include_dir()+"/cuda_runtime.h")
+    # cuda_runtime.h is C++, so a C-only compilation must not include it.
+    if languages != {'c'}:
+        hipcc_args.append("-include")
+        hipcc_args.append(get_cuda_include_dir()+"/cuda_runtime.h")
 
     hipcc_args.append("-D__NVCC__")
 
