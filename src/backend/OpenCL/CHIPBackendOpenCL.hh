@@ -544,6 +544,7 @@ public:
   launchImpl(chipstar::ExecItem *ExecItem) override;
   virtual void addCallback(hipStreamCallback_t Callback,
                            void *UserData) override;
+  virtual void keepAliveUntilDone(std::shared_ptr<void> Obj) override;
   virtual void finish() override;
   void memFill(void *Dst, size_t Size, const void *Pattern,
                size_t PatternSize) override;
