@@ -164,7 +164,8 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   # Native Vulkan only: that backend marks floating-point arithmetic exact.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFloatNoRearrange.hip)
   # Native Vulkan only: elsewhere a function pointer needs an INTEL extension.
-  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFnPtrNullCheck.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanFnPtrNullCheck.hip
+    TestVulkanFnPtrArgCompare.hip)
   # Native Vulkan only: its lowering of a null shared pointer.
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedNullPointer.hip)
   # Native Vulkan only: it counts private memory from the SPIR-V.

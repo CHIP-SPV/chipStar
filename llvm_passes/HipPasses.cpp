@@ -1601,8 +1601,8 @@ public:
               return Cmp && isa<ConstantPointerNull>(Cmp->getOperand(1));
             }))
           NullChecked.push_back(LI);
-    if (Calls.empty() && Targets.empty() && NullChecked.empty())
-      return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+    if (!Changed && Calls.empty() && Targets.empty() && NullChecked.empty())
+      return PreservedAnalyses::all();
 
     for (auto [F, Id] : Targets)
       F->replaceUsesWithIf(ConstantExpr::getIntToPtr(Id, F->getType()),
@@ -1622,6 +1622,13 @@ public:
 
     for (LoadInst *Load : NullChecked)
       loadAsInteger(Load);
+
+    // Compare a number still dressed as a pointer, such as a kernel argument,
+    // as the integer it is.
+    for (Function &F : M)
+      for (Instruction &I : make_early_inc_range(instructions(F)))
+        if (auto *Cmp = dyn_cast<ICmpInst>(&I))
+          compareAsIntegers(Cmp);
 
     for (CallInst *CI : Calls) {
       IRBuilder<> B(CI);
@@ -1677,29 +1684,54 @@ public:
   }
 
 private:
+  // The number of the function V stands for, or 0 for null, if V is constant.
+  static Constant *number(Value *V) {
+    if (isa<ConstantPointerNull>(V))
+      return ConstantInt::get(Type::getInt64Ty(V->getContext()), 0);
+    auto *CE = dyn_cast<ConstantExpr>(V);
+    return CE && CE->getOpcode() == Instruction::IntToPtr &&
+                   CE->getOperand(0)->getType()->isIntegerTy(64)
+               ? CE->getOperand(0)
+               : nullptr;
+  }
+
+  static void compareAsIntegers(ICmpInst *Cmp) {
+    auto AsInteger = [](Value *V) -> Value * {
+      auto *I = dyn_cast<IntToPtrInst>(V);
+      return I && I->getOperand(0)->getType()->isIntegerTy(64)
+                 ? I->getOperand(0)
+                 : number(V);
+    };
+    Value *Op0 = Cmp->getOperand(0), *Op1 = Cmp->getOperand(1);
+    if (!Op0->getType()->isPointerTy() ||
+        Op0->getType()->getPointerAddressSpace() ||
+        (!isa<IntToPtrInst>(Op0) && !isa<IntToPtrInst>(Op1)))
+      return;
+    Value *A = AsInteger(Op0), *B = AsInteger(Op1);
+    if (!A || !B)
+      return;
+    Cmp->replaceAllUsesWith(
+        IRBuilder<>(Cmp).CreateICmp(Cmp->getPredicate(), A, B));
+    Cmp->eraseFromParent();
+    for (Value *Op : {Op0, Op1})
+      if (auto *I = dyn_cast<IntToPtrInst>(Op); I && I->use_empty())
+        I->eraseFromParent();
+  }
+
   // The integer to store when SI stores a function's number, or one of a
   // select's two, else null.
   static Value *storedNumber(StoreInst *SI) {
-    auto Number = [](Value *V) -> Constant * {
-      if (isa<ConstantPointerNull>(V))
-        return ConstantInt::get(Type::getInt64Ty(V->getContext()), 0);
-      auto *CE = dyn_cast<ConstantExpr>(V);
-      return CE && CE->getOpcode() == Instruction::IntToPtr &&
-                     CE->getOperand(0)->getType()->isIntegerTy(64)
-                 ? CE->getOperand(0)
-                 : nullptr;
-    };
     Value *V = SI->getValueOperand();
     if (!V->getType()->isPointerTy() || V->getType()->getPointerAddressSpace())
       return nullptr;
     if (auto *Sel = dyn_cast<SelectInst>(V)) {
       Value *T = Sel->getTrueValue(), *F = Sel->getFalseValue();
-      Constant *TN = Number(T), *FN = Number(F);
+      Constant *TN = number(T), *FN = number(F);
       if (!TN || !FN || (!isa<ConstantExpr>(T) && !isa<ConstantExpr>(F)))
         return nullptr;
       return IRBuilder<>(SI).CreateSelect(Sel->getCondition(), TN, FN);
     }
-    return Number(V);
+    return number(V);
   }
 
   // Loaded as an integer, a function pointer in a struct or a device variable
