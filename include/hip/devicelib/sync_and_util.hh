@@ -75,6 +75,11 @@ extern "C++" inline __device__ int __any(int predicate) {
   return __chip_any(predicate);
 }
 
+extern "C++" __device__ int __chip_any_sync(unsigned mask, int predicate); // Custom
+extern "C++" inline __device__ int __any_sync(unsigned mask, int predicate) {
+  return __chip_any_sync(mask, predicate);
+}
+
 extern "C++" __device__  unsigned __chip_lane_id(); // Custom
 extern "C++" inline __device__ unsigned __lane_id() {
   return __chip_lane_id();
