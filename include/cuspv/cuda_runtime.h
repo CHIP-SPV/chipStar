@@ -89,6 +89,17 @@
 #define __CUDACC__
 #endif
 
+#ifdef __HIP__
+// Device only: a host form would clash with an application's own in .cpp
+// files, which nvcc accepts.
+static inline __device__ void sincos(float x, float *s, float *c) {
+  sincosf(x, s, c);
+}
+static inline __device__ void sincospi(float x, float *s, float *c) {
+  sincospif(x, s, c);
+}
+#endif
+
 #ifndef __align__
 #define __align__(X)  __attribute__((aligned(X)))
 #endif
