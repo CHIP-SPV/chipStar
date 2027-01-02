@@ -12,3 +12,11 @@ echo "Step #1"
 ${HIPCC} -c ${SRC_DIR}/TestHipccCompileThenLinkKernel.cpp -o TestHipccCompileThenLinkKernel.cc.o
 echo "Step #2"
 ${HIPCC}  TestHipccCompileThenLinkKernel.cc.o ${SRC_DIR}/TestHipccCompileThenLinkMain.cpp -o TestHipccCompileAndLink
+echo "Step #3"
+${HIPCC} ${SRC_DIR}/TestHipccCompileThenLinkMain.cpp -MD -MQ x.o TestHipccCompileThenLinkKernel.cc.o -o TestHipccCompileAndLink
+echo "Step #4"
+ar rcs libTestHipccCompileAndLink.a TestHipccCompileThenLinkKernel.cc.o
+${HIPCC} ${SRC_DIR}/TestHipccCompileThenLinkMain.cpp libTestHipccCompileAndLink.a -o TestHipccCompileAndLink
+echo "Step #5"
+${HIPCC} -shared -fPIC ${SRC_DIR}/TestHipccCompileThenLinkKernel.cpp -o libTestHipccCompileAndLink.so
+${HIPCC} ${SRC_DIR}/TestHipccCompileThenLinkMain.cpp ./libTestHipccCompileAndLink.so -o TestHipccCompileAndLink
