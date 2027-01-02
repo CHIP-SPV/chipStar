@@ -180,6 +180,13 @@ endif()
 add_compile_test(NAME TestFix2800FuncSetAttribute
   COMPILE_OPTIONS "-c TestFix2800FuncSetAttribute.cu -o /dev/null")
 
+# cudaPointerGetAttributes must report an unknown pointer as unregistered.
+if(UNIX AND NOT APPLE)
+  add_test(NAME TestFix3104PointerAttributesUnregistered
+    COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc TestFix3104PointerAttributesUnregistered.cu -o ${CMAKE_CURRENT_BINARY_DIR}/TestFix3104PointerAttributesUnregistered && ${CMAKE_CURRENT_BINARY_DIR}/TestFix3104PointerAttributesUnregistered"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
 # nvcc device-links -dc objects implicitly on a plain link.
 if(UNIX AND NOT APPLE)
   add_test(NAME cucc-implicit-dlink
