@@ -96,6 +96,29 @@ static inline __host__ __device__ unsigned long long int min(unsigned long long 
   return (a < b) ? a : b;
 }
 
+static inline __host__ __device__ long long int max(long long int a, long long int b) {
+  return (a > b) ? a : b;
+}
+static inline __host__ __device__ unsigned long long int max(unsigned long long int a,
+                                                             long long int b) {
+  return max(a, static_cast<unsigned long long int>(b));
+}
+static inline __host__ __device__ unsigned long long int max(long long int a,
+                                                             unsigned long long int b) {
+  return max(static_cast<unsigned long long int>(a), b);
+}
+static inline __host__ __device__ long long int min(long long int a, long long int b) {
+  return (a < b) ? a : b;
+}
+static inline __host__ __device__ unsigned long long int min(unsigned long long int a,
+                                                             long long int b) {
+  return min(a, static_cast<unsigned long long int>(b));
+}
+static inline __host__ __device__ unsigned long long int min(long long int a,
+                                                             unsigned long long int b) {
+  return min(static_cast<unsigned long long int>(a), b);
+}
+
 static inline __host__ __device__ unsigned long long int ullmax(const unsigned long long int a,
                                          const unsigned long long int b) {
   return (a > b) ? a : b;
