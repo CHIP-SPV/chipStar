@@ -399,7 +399,7 @@ using cudaFuncCache = hipFuncCache_t;
 #define cudaFuncCachePreferEqual hipFuncCachePreferEqual
 using cudaLimit = hipLimit_t;
 using cudaMemoryAdvise = hipMemoryAdvise;
-using cudaMemcpyKind = hipMemcpyKind;
+#define cudaMemcpyKind hipMemcpyKind
 using cudaMemcpy3DParms = hipMemcpy3DParms;
 using cudaMemRangeAttribute = hipMemRangeAttribute;
 using cudaMipmappedArray_const_t = hipMipmappedArray_const_t;
