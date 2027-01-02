@@ -148,7 +148,16 @@ typedef __hip_internal::int64_t __hip_int64_t;
 #if !__CLANG_HIP_RUNTIME_WRAPPER_INCLUDED__
 #define __host__ __attribute__((host))
 #define __device__ __attribute__((device))
+#ifdef __HIP_DEVICE_COMPILE__
+// WORKAROUND(CHIP-SPV/chipStar#806): same as in spirv_hip_host_defines.h.
+#define __global__                                                             \
+  _Pragma("clang diagnostic push")                                             \
+  _Pragma("clang diagnostic ignored \"-Wignored-attributes\"")                 \
+  __attribute__((global, stdcall))                                             \
+  _Pragma("clang diagnostic pop")
+#else
 #define __global__ __attribute__((global))
+#endif
 #define __shared__ __attribute__((shared))
 #define __constant__ __attribute__((constant))
 #endif // !__CLANG_HIP_RUNTIME_WRAPPER_INCLUDED__

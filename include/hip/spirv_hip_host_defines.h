@@ -35,7 +35,19 @@
 #if !__CLANG_HIP_RUNTIME_WRAPPER_INCLUDED__
 #define __host__ __attribute__((host))
 #define __device__ __attribute__((device))
+#ifdef __HIP_DEVICE_COMPILE__
+// WORKAROUND(CHIP-SPV/chipStar#806, llvm/llvm-project#246644): clang puts the
+// SPIR-V kernel convention into the type of a kernel, so it does not convert to
+// a plain function pointer; the ignored stdcall prevents that. Remove when
+// every supported LLVM has the fix.
+#define __global__                                                             \
+  _Pragma("clang diagnostic push")                                             \
+  _Pragma("clang diagnostic ignored \"-Wignored-attributes\"")                 \
+  __attribute__((global, stdcall))                                             \
+  _Pragma("clang diagnostic pop")
+#else
 #define __global__ __attribute__((global))
+#endif
 #define __shared__ __attribute__((shared))
 #define __constant__ __attribute__((constant))
 #endif  // !__CLANG_HIP_RUNTIME_WRAPPER_INCLUDED__
