@@ -3794,6 +3794,47 @@ public:
 // and aligned (Kokkos' scratch allocator) is computed as an offset instead.
 class HipVulkanSharedIntToPtrPass
     : public HipRequiredPassInfoMixin<HipVulkanSharedIntToPtrPass> {
+  // The integer behind a generic pointer that only stands for a number, such
+  // as a function pointer argument, or null.
+  static Value *asInteger(Value *V) {
+    auto *I64 = Type::getInt64Ty(V->getContext());
+    if (isa<ConstantPointerNull>(V))
+      return ConstantInt::get(I64, 0);
+    auto *O = dyn_cast<Operator>(V);
+    return O && O->getOpcode() == Instruction::IntToPtr &&
+                   O->getOperand(0)->getType() == I64
+               ? O->getOperand(0)
+               : nullptr;
+  }
+
+  // Logical SPIR-V cannot make such a pointer, so use the number itself.
+  static bool dropFunctionPointerCasts(Function &F) {
+    bool Changed = false;
+    for (Instruction &I : make_early_inc_range(instructions(F))) {
+      Value *New = nullptr;
+      if (isa<PtrToIntInst>(I) || isa<ICmpInst>(I)) {
+        Value *Op = I.getOperand(0);
+        if (!Op->getType()->isPointerTy() ||
+            Op->getType()->getPointerAddressSpace())
+          continue;
+        if (auto *Cmp = dyn_cast<ICmpInst>(&I)) {
+          Value *Op1 = I.getOperand(1);
+          Value *A = asInteger(Op), *B = asInteger(Op1);
+          if (A && B && (isa<IntToPtrInst>(Op) || isa<IntToPtrInst>(Op1)))
+            New = IRBuilder<>(Cmp).CreateICmp(Cmp->getPredicate(), A, B);
+        } else if (isa<IntToPtrInst>(Op) && I.getType()->isIntegerTy(64)) {
+          New = asInteger(Op);
+        }
+      }
+      if (!New)
+        continue;
+      I.replaceAllUsesWith(New);
+      I.eraseFromParent();
+      Changed = true;
+    }
+    return Changed;
+  }
+
   // The variable V points into, or null. Sets Align to what V's masks assume.
   static GlobalVariable *sharedBase(Value *V, uint64_t &Align) {
     if (auto *P = dyn_cast<PtrToIntOperator>(V)) {
@@ -3863,7 +3904,7 @@ class HipVulkanSharedIntToPtrPass
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
-    bool Changed = false;
+    bool Changed = dropFunctionPointerCasts(F);
     // A constant integer round trip cancels out; address spaces are not
     // inferred through it.
     for (Instruction &I : instructions(F))
