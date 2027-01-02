@@ -433,7 +433,11 @@ using cudaSurfaceObject_t = hipSurfaceObject_t;
 
 // CUDA driver API
 using CUdevice = hipDevice_t;
-using CUdeviceptr = hipDeviceptr_t;
+#if defined(_WIN64) || defined(__LP64__)
+using CUdeviceptr = unsigned long long;
+#else
+using CUdeviceptr = unsigned int;
+#endif
 using CUarray_format = hipArray_Format;
 using CUcontext = hipCtx_t;
 using CUmodule = hipModule_t;
@@ -1059,27 +1063,27 @@ cudaMemcpyFromArray(void *Dst, cudaArray_const_t SrcArray, size_t WOffset,
 static inline cudaError_t cuMemcpyDtoDAsync(CUdeviceptr Dst, CUdeviceptr Src,
                                             size_t SizeBytes,
                                             cudaStream_t Stream __dparm(0)) {
-  return hipMemcpyDtoDAsync(Dst, Src, SizeBytes, Stream);
+  return hipMemcpyDtoDAsync((void *)Dst, (void *)Src, SizeBytes, Stream);
 }
 static inline cudaError_t cuMemcpyDtoD(CUdeviceptr Dst, CUdeviceptr Src,
                           size_t SizeBytes) {
-  return hipMemcpyDtoD(Dst, Src, SizeBytes);
+  return hipMemcpyDtoD((void *)Dst, (void *)Src, SizeBytes);
 }
-static inline cudaError_t cuMemcpyHtoDAsync(CUdeviceptr Dst, void *Src,
+static inline cudaError_t cuMemcpyHtoDAsync(CUdeviceptr Dst, const void *Src,
                                             size_t SizeBytes,
                                             cudaStream_t Stream __dparm(0)) {
-  return hipMemcpyHtoDAsync(Dst, Src, SizeBytes, Stream);
+  return hipMemcpyHtoDAsync((void *)Dst, Src, SizeBytes, Stream);
 }
-static inline cudaError_t cuMemcpyHtoD(CUdeviceptr Dst, void *Src, size_t
-SizeBytes) { return hipMemcpyHtoD(Dst, Src, SizeBytes);
+static inline cudaError_t cuMemcpyHtoD(CUdeviceptr Dst, const void *Src, size_t
+SizeBytes) { return hipMemcpyHtoD((void *)Dst, Src, SizeBytes);
 }
 static inline cudaError_t cuMemcpyDtoHAsync(void *Dst, CUdeviceptr Src,
                                             size_t SizeBytes,
                                             cudaStream_t Stream __dparm(0)) {
-  return hipMemcpyDtoHAsync(Dst, Src, SizeBytes, Stream);
+  return hipMemcpyDtoHAsync(Dst, (void *)Src, SizeBytes, Stream);
 }
 static inline cudaError_t cuMemcpyDtoH(void *Dst, CUdeviceptr Src, size_t
-SizeBytes) { return hipMemcpyDtoH(Dst, Src, SizeBytes);
+SizeBytes) { return hipMemcpyDtoH(Dst, (void *)Src, SizeBytes);
 }
 static inline cudaError_t cuMemcpyAtoH(void *Dst, cudaArray *SrcArray, size_t
 SrcOffset, size_t Count) { return hipMemcpyAtoH(Dst, SrcArray, SrcOffset,
@@ -1242,7 +1246,7 @@ static inline cudaError_t cudaSetupArgument(const void *Arg, size_t Size,
 static inline cudaError_t cuModuleGetGlobal(CUdeviceptr *Dptr,
                                               size_t *Bytes, CUmodule Hmod,
                                               const char *Name) {
-  return hipModuleGetGlobal(Dptr, Bytes, Hmod, Name);
+  return hipModuleGetGlobal((void **)Dptr, Bytes, Hmod, Name);
 }
 static inline cudaError_t cuModuleLoadData(CUmodule *Module,
                                            const void *Image) {
