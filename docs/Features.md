@@ -64,7 +64,7 @@ CUDA features not present in HIP are unsupported unless explicitly stated otherw
 
 #### Unsupported / unavailable
 
-* __activemask(), threadfence_system()
+* threadfence_system()
 
 * clock(), clock64()
 
@@ -98,6 +98,8 @@ CUDA features not present in HIP are unsupported unless explicitly stated otherw
 * device intrinsics are mapped to OpenCL's default functions to reduce rounding error differences
 
 * Warp functions (__all, __any, __ballot): only the non-sync versions are supported
+
+* __activemask(): returns 32 bits, and in divergent code it is not supported on PoCL
 
 * Shuffle functions (__shfl_{up,down,xor}): only the non-sync versions are supported
 

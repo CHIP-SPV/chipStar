@@ -1,4 +1,4 @@
-// Test an unsupported device function.
+// Test __activemask through cuda_runtime.h.
 
 #include <cuda_runtime.h>
 __global__ void test(unsigned *Mask) {

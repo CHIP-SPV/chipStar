@@ -1,20 +1,3 @@
-
-function(add_legacy_compile_test)
-  set(options)
-  set(args NAME COMPILE_OPTIONS)
-  set(list_args SOURCES)
-  cmake_parse_arguments(
-    PARSE_ARGV 0
-    "TEST" # variable prefix
-    "${options}"
-    "${args}"
-    "${list_args}")
-
-  add_test(NAME ${TEST_NAME}
-    COMMAND bash -c "${CMAKE_BINARY_DIR}/bin/cucc ${TEST_COMPILE_OPTIONS} ${TEST_SOURCES} 2>&1"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-endfunction()
-
 function(add_compile_test)
   set(options)
   set(args NAME COMPILE_OPTIONS)
@@ -32,12 +15,7 @@ function(add_compile_test)
 
 endfunction()
 
-add_legacy_compile_test(NAME activemask SOURCES activemask.cu
-  # '-c' option is a kludge fix for C++ based hipcc. This test worked
-  # without the option with the previous perl-based hipcc.
-  COMPILE_OPTIONS "-fsyntax-only -c")
-set_tests_properties(activemask PROPERTIES
-  PASS_REGULAR_EXPRESSION "error: '__activemask' is unavailable: unsupported in chipStar")
+add_compile_test(NAME cucc-activemask COMPILE_OPTIONS "activemask.cu -c -o /dev/null")
 
 add_compile_test(NAME cucc-hello COMPILE_OPTIONS "hello.cu -o /dev/null")
 
