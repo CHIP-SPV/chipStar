@@ -803,22 +803,8 @@ static inline cudaError_t cudaStreamAddCallback(cudaStream_t Stream,
 //################
 
 UNAVAILABLE
-static inline cudaError_t
-cuDevicePrimaryCtxGetState(CUdevice Device, unsigned int *Flags, int *Active);
-UNAVAILABLE
-static inline cudaError_t cuDevicePrimaryCtxRelease(CUdevice Device);
-UNAVAILABLE
-static inline cudaError_t cuDevicePrimaryCtxRetain(CUcontext *Context,
-                                                   CUdevice Device);
-UNAVAILABLE
-static inline cudaError_t cuDevicePrimaryCtxReset(CUdevice Device);
-UNAVAILABLE
 static inline cudaError_t cuDevicePrimaryCtxSetFlags(CUdevice Device,
                                                      unsigned int Flags);
-
-UNAVAILABLE
-static inline cudaError_t cuMemGetAddressRange(CUdeviceptr *Base, size_t *Size,
-                                               CUdeviceptr Ptr);
 
 //#################
 static inline cudaError_t cudaEventCreate(cudaEvent_t *Event) {
@@ -1127,32 +1113,6 @@ static inline cudaError_t cudaMemsetAsync(void *Dst, int Value,
 }
 
 //###################
-
-/*
-static inline cudaError_t cuMemsetD8Async(CUdeviceptr Dest, unsigned char
-Value, size_t Count, cudaStream_t Stream) { return hipMemsetD8Async(Dest, Value,
-Count, Stream);
-}
-static inline cudaError_t cuMemsetD8(CUdeviceptr Dest, unsigned char Value,
-                        size_t SizeBytes) {
-  return hipMemsetD8(Dest, Value, SizeBytes);
-}
-static inline cudaError_t cuMemsetD16Async(CUdeviceptr Dest, unsigned short
-Value, size_t Count, cudaStream_t Stream) { return hipMemsetD16Async(Dest,
-Value, Count, Stream);
-}
-static inline cudaError_t cuMemsetD16(CUdeviceptr Dest, unsigned short Value,
-                         size_t Count) {
-  return hipMemsetD16(Dest, Value, Count);
-}
-static inline cudaError_t cuMemsetD32Async(CUdeviceptr Dst, int Value, size_t
-Count, cudaStream_t Stream) { return hipMemsetD32Async(Dst, Value, Count,
-Stream);
-}
-static inline cudaError_t cuMemsetD32(CUdeviceptr Dst, int Value, size_t
-Count) { return hipMemsetD32(Dst, Value, Count);
-}
-*/
 
 //##################
 template <typename T>
