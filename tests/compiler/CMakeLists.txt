@@ -311,6 +311,7 @@ add_shell_test(TestHipccFp16Include.bash)
 add_shell_test(TestHipcc692Regression.bash)
 add_shell_test(TestHipccFileOrderPreservation.bash)
 add_shell_test(TestHipcc945MacroSpace.bash)
+add_shell_test(TestHipccLinkFlagsAppend.bash)
 add_shell_test(TestHipccArgOrder.bash)
 add_shell_test(TestFix1631HipccClangFallback.bash)
 # Separate compilation and -fgpu-rdc use clang-offload-bundler which calls

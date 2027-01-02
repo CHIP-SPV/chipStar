@@ -122,20 +122,6 @@ export HIPCC_LINK_FLAGS_APPEND="--target=aarch64-linux-gnu --sysroot=/ --gcc-too
 ninja -C "$CROSS" -j"$JOBS" CHIP hipcc.bin hipconfig.bin devicelib_bc LLVMHipPasses
 # Copy only when different so an unchanged tool keeps its mtime.
 for f in hipcc.bin hipconfig.bin; do cmp -s "$NATIVE/bin/$f" "$CROSS/bin/$f" || cp -f "$NATIVE/bin/$f" "$CROSS/bin/$f"; done
-# hipcc drops HIPCC_LINK_FLAGS_APPEND on its -no-hip-rt link path: the
-# no-hip-rt copy of the link flags is taken (hipBin_spirv.h:845) before the
-# append is applied (:878), so a test that hipcc links directly still
-# reaches for the host's /usr/bin/ld. Until that is fixed in HIPCC, wrap
-# hipcc so the retarget flags are on every invocation that links.
-# bin/hipcc is a symlink to hipcc.bin, so write hipcc.wrap and mv it over the link.
-cat > "$CROSS/bin/hipcc.wrap" <<WRAP
-#!/bin/sh
-# No link flags on hipcc's compile-only options: clang warns they are unused.
-for a; do case "\$a" in -c|-E|-S|-M|-MM|-fsyntax-only|--genco|-dc) exec "$CROSS/bin/hipcc.bin" "\$@";; esac; done
-exec "$CROSS/bin/hipcc.bin" "\$@" $HIPCC_LINK_FLAGS_APPEND
-WRAP
-chmod +x "$CROSS/bin/hipcc.wrap"
-cmp -s "$CROSS/bin/hipcc.wrap" "$CROSS/bin/hipcc" && rm "$CROSS/bin/hipcc.wrap" || mv -f "$CROSS/bin/hipcc.wrap" "$CROSS/bin/hipcc"
 # The plugin that compiles every test is this x86 one, so the build-time
 # lowering choice must be made in the NATIVE configure above; the flag on the
 # cross configure only affects the aarch64 plugin that is overwritten here.
