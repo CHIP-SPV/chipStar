@@ -4121,6 +4121,10 @@ class HipVulkanSplitPointerFieldsPass
     return T;
   }
 
+  static bool hasPtr(Type *T) {
+    return T->isPtrOrPtrVectorTy() || any_of(T->subtypes(), hasPtr);
+  }
+
 public:
   PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
     const DataLayout &DL = M.getDataLayout();
@@ -4142,7 +4146,8 @@ public:
           continue;
         SmallVector<std::pair<uint64_t, Type *>, 4> Offs;
         Type *NewT = withoutPtrs(DL, A.getParamByValType(), 0, Offs);
-        if (!Offs.empty())
+        // Function pointers alone still need the argument retyped.
+        if (hasPtr(A.getParamByValType()))
           Split.emplace_back(A.getArgNo(), Offs, NewT);
       }
       if (Split.empty())
@@ -4197,10 +4202,6 @@ public:
                    (uint64_t)R->first < P.first + DL.getTypeStoreSize(P.second);
           });
         };
-        std::function<bool(Type *)> HasPtr = [&](Type *Ty) {
-          return Ty->isPtrOrPtrVectorTy() ||
-                 any_of(Ty->subtypes(), [&](Type *E) { return HasPtr(E); });
-        };
         std::function<void(Value *, std::optional<Span>)> Walk =
             [&](Value *V, std::optional<Span> R) {
               for (User *U : V->users()) {
@@ -4241,7 +4242,7 @@ public:
                   }
                 } else if (auto *St = dyn_cast<StoreInst>(U)) {
                   Type *VT = St->getValueOperand()->getType();
-                  Forward &= St->getPointerOperand() == V && !HasPtr(VT) &&
+                  Forward &= St->getPointerOperand() == V && !hasPtr(VT) &&
                              !Overlaps(R, VT);
                 } else if (auto *II = dyn_cast<IntrinsicInst>(U)) {
                   Forward &= II->isLifetimeStartOrEnd();
