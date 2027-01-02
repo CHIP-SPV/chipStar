@@ -8,6 +8,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <filesystem>
+#include <map>
 #include <string>
 
 struct CacheInfo {
@@ -19,16 +20,23 @@ struct CacheInfo {
 };
 
 static bool Loaded = false;
+// What each cache was created from.
+static std::map<uint64_t, std::string> Initial;
 
 extern "C" int vkCreatePipelineCache(void *D, const CacheInfo *Ci,
                                      const void *A, void *Out) {
   static auto Real = (int (*)(void *, const CacheInfo *, const void *, void *))
       dlsym(RTLD_NEXT, "vkCreatePipelineCache");
   Loaded = Ci->InitialDataSize > 0;
-  return Real(D, Ci, A, Out);
+  int R = Real(D, Ci, A, Out);
+  if (R == 0 && Loaded)
+    Initial[*static_cast<uint64_t *>(Out)].assign(
+        static_cast<const char *>(Ci->InitialData), Ci->InitialDataSize);
+  return R;
 }
 
-// As RADV may: a few bytes short on the first query after loading.
+// As RADV may: a few bytes short on the first query after loading, then the
+// loaded bytes. Other drivers may reorder them, which is not under test.
 extern "C" int vkGetPipelineCacheData(void *D, uint64_t C, size_t *Size,
                                       void *Data) {
   static auto Real = (int (*)(void *, uint64_t, size_t *, void *))dlsym(
@@ -37,6 +45,8 @@ extern "C" int vkGetPipelineCacheData(void *D, uint64_t C, size_t *Size,
   if (!Data && Loaded) {
     Loaded = false;
     *Size -= 16;
+  } else if (Data && Initial.count(C) && *Size == Initial[C].size()) {
+    std::memcpy(Data, Initial[C].data(), *Size);
   }
   return R;
 }
