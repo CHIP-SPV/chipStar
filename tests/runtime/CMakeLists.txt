@@ -244,6 +244,7 @@ if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedPointerSlots.hip
     TestVulkanSharedGlobalPointer.hip)
   list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSharedAddressVolatile.hip)
+  list(REMOVE_ITEM RUNTIME_TEST_SOURCES TestVulkanSelectedPrivateElement.hip)
 endif()
 # Native Vulkan only: its retyping of private struct arrays.
 if(NOT CHIP_USE_NATIVE_VULKAN_SPIRV)

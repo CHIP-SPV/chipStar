@@ -2936,14 +2936,55 @@ class HipVulkanSpeculateSelectLoadsPass
     return P;
   }
 
+  // Moves the GEPs between an access and a select of private pointers into the
+  // select's arms, so that the access is through the select itself.
+  static bool sinkGEPs(Instruction *Access, unsigned PtrIdx) {
+    SmallVector<GetElementPtrInst *, 2> Geps;
+    Value *Base = Access->getOperand(PtrIdx);
+    while (auto *G = dyn_cast<GetElementPtrInst>(Base)) {
+      Geps.push_back(G);
+      Base = G->getPointerOperand();
+    }
+    SmallPtrSet<Value *, 8> Seen;
+    SmallSetVector<AllocaInst *, 4> Vars;
+    if (Geps.empty() || !isa<SelectInst>(Base) ||
+        Base->getType()->getPointerAddressSpace() ||
+        !findVariables(Base, Seen, Vars))
+      return false;
+    IRBuilder<> B(Access);
+    // A select of unreachable code may use itself.
+    std::function<Value *(Value *, unsigned)> Sink = [&](Value *P,
+                                                         unsigned Depth) {
+      if (auto *S = dyn_cast<SelectInst>(P); S && Depth < 8) {
+        Value *T = Sink(S->getTrueValue(), Depth + 1);
+        Value *E = Sink(S->getFalseValue(), Depth + 1);
+        return B.CreateSelect(S->getCondition(), T, E);
+      }
+      for (GetElementPtrInst *G : reverse(Geps)) {
+        Instruction *C = G->clone();
+        C->setOperand(0, P);
+        P = B.Insert(C);
+      }
+      return P;
+    };
+    Access->setOperand(PtrIdx, Sink(Base, 0));
+    return true;
+  }
+
 public:
   PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
     const DataLayout &DL = F.getDataLayout();
+    bool Changed = false;
+    for (Instruction &I : instructions(F)) {
+      if (auto *L = dyn_cast<LoadInst>(&I); L && L->isSimple())
+        Changed |= sinkGEPs(L, LoadInst::getPointerOperandIndex());
+      else if (auto *St = dyn_cast<StoreInst>(&I); St && St->isSimple())
+        Changed |= sinkGEPs(St, StoreInst::getPointerOperandIndex());
+    }
     SmallVector<LoadInst *, 8> Work;
     for (Instruction &I : instructions(F))
       if (auto *L = dyn_cast<LoadInst>(&I); L && L->isSimple())
         Work.push_back(L);
-    bool Changed = false;
     // By index: rewriting a nested choice appends the new loads.
     for (unsigned I = 0; I < Work.size(); ++I) {
       LoadInst *L = Work[I];
@@ -3008,7 +3049,9 @@ public:
         if (isa<SelectInst>(St->getPointerOperand()))
           Stores.push_back(St);
       }
-    for (StoreInst *St : Stores) {
+    // By index: a nested choice appends the stores of its arms.
+    for (unsigned I = 0; I < Stores.size(); ++I) {
+      StoreInst *St = Stores[I];
       auto *S = cast<SelectInst>(St->getPointerOperand());
       Instruction *Then, *Else;
       SplitBlockAndInsertIfThenElse(S->getCondition(), St, &Then, &Else);
@@ -3017,6 +3060,8 @@ public:
         auto *C = cast<StoreInst>(St->clone());
         C->setOperand(1, P);
         C->insertBefore(At->getIterator());
+        if (isa<SelectInst>(P))
+          Stores.push_back(C);
       }
       St->eraseFromParent();
     }
