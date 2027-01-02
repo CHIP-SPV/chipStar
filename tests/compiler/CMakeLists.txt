@@ -193,6 +193,30 @@ add_hipcc_test(TestHipccAcceptCcFiles.cc TEST_NAME TestFix1566FopenmpSimd
 
 add_hipcc_test(Test513Regression.hip HIPCC_OPTIONS)
 
+# -ffast-math / --use_fast_math must relax float '/' too (#3145). Check the
+# command line hipcc builds.
+foreach(FM -ffast-math --use_fast_math)
+  set(T "TestFix3145HipccFastMathDiv${FM}")
+  add_hipcc_test(TestAtomicAddNoRet.hip TEST_NAME ${T}
+    HIPCC_OPTIONS ${FM} -fsyntax-only)
+  set_tests_properties(${T} PROPERTIES ENVIRONMENT HIPCC_VERBOSE=1
+    PASS_REGULAR_EXPRESSION "hipcc-cmd: .*-fno-hip-fp32-correctly-rounded-divide-sqrt"
+    FAIL_REGULAR_EXPRESSION "error:;compilation: '-fno-hip-fp32")
+endforeach()
+add_hipcc_test(TestAtomicAddNoRet.hip TEST_NAME TestFix3145HipccNoFastMath
+  HIPCC_OPTIONS -fsyntax-only)
+set_tests_properties(TestFix3145HipccNoFastMath PROPERTIES
+  ENVIRONMENT HIPCC_VERBOSE=1
+  PASS_REGULAR_EXPRESSION "hipcc-cmd: "
+  FAIL_REGULAR_EXPRESSION "error:;fno-hip-fp32-correctly-rounded-divide-sqrt")
+# Not every command compiles for the device; the option must not warn there.
+add_hipcc_test(TestAtomicAddNoRet.hip TEST_NAME TestFix3145HipccFastMathDeps
+  HIPCC_OPTIONS -ffast-math -MM)
+set_tests_properties(TestFix3145HipccFastMathDeps PROPERTIES
+  ENVIRONMENT HIPCC_VERBOSE=1
+  PASS_REGULAR_EXPRESSION "hipcc-cmd: .*-fno-hip-fp32-correctly-rounded-divide-sqrt"
+  FAIL_REGULAR_EXPRESSION "error:;compilation: '-fno-hip-fp32")
+
 # The spilled kernel must call the original one the way it is declared.
 add_shell_test(TestFix1678SpillerCallConv.bash)
 # A large copy out of a constant table folds to constant stores (spm-hip).
